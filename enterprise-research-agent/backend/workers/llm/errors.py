@@ -1,5 +1,7 @@
 """Provider-independent errors that Research Worker can handle."""
 
+from __future__ import annotations
+
 
 class LLMError(Exception):
     """Safe message for the worker; no API key, prompt or raw provider response."""
@@ -18,7 +20,15 @@ class LLMTimeoutError(LLMError):
 
 
 class LLMRateLimitError(LLMError):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after_seconds: float | None = None,
+    ):
+        super().__init__(message, retryable=retryable)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class LLMAPIError(LLMError):

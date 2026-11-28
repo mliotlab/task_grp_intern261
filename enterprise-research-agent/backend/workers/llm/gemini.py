@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable, Sequence
 from typing import TypeVar
@@ -71,13 +72,14 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
                     seconds = float(delay[:-1])
                 except ValueError:
                     continue
-                if seconds < 0:
+                if not math.isfinite(seconds) or seconds < 0:
                     continue
                 # Long per-minute waits belong to RQ job retry scheduling, not in-process sleep.
                 if seconds > fallback:
                     raise LLMRateLimitError(
                         "Gemini quota requires a longer wait.",
                         retryable=True,
+                        retry_after_seconds=seconds,
                     ) from None
                 return max(seconds, fallback)
     return fallback
@@ -144,8 +146,9 @@ class GeminiAdapter:
             )
         except LLMRateLimitError as rate_exc:
             logger.warning(
-                "Gemini rate limit not retried in adapter: status=429 retryable=%s",
+                "Gemini rate limit not retried in adapter: status=429 retryable=%s retry_after=%s",
                 rate_exc.retryable,
+                rate_exc.retry_after_seconds,
             )
             raise
 
@@ -184,9 +187,17 @@ class GeminiAdapter:
             )
             raise LLMAPIError("Cannot connect to Gemini API.", retryable=True) from None
         finally:
-            # Worker đồng bộ tạo 1 client cho mỗi lần gọi nên cần đóng ngay sau khi xong.
-            if model is not None and model.client is not None:
-                model.client.close()
+            # Worker đồng bộ tạo 1 client cho mỗi lần gọi nên cần đóng ngay sau khi xong;
+            # bọc try/except để lỗi đóng kết nối không làm mất kết quả hay che mất lỗi gốc.
+            if model is not None:
+                try:
+                    if model.client is not None:
+                        model.client.close()
+                except Exception as close_exc:
+                    logger.debug(
+                        "Ignored error while closing Gemini client: error_type=%s",
+                        type(close_exc).__name__,
+                    )
         raise LLMAPIError("Gemini did not produce an answer.")
 
     # Bước sinh câu trả lời Markdown có trích dẫn: chỉ lo chuẩn bị messages và kiểm tra đầu ra,

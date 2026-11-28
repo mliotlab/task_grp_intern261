@@ -17,7 +17,7 @@ kiểm tra marker và ánh xạ citation sang metadata trước khi lưu kết q
 Ví dụ nối từ ERA-44:
 
 ```python
-from workers.llm import LLMEvidence, LLMError, get_llm_adapter
+from workers.llm import LLMEvidence, LLMError, LLMRateLimitError, get_llm_adapter
 
 evidence = [
     LLMEvidence(
@@ -32,8 +32,15 @@ try:
     response = get_llm_adapter().generate_answer("Vai trò của PEP là gì?", evidence)
     report_markdown = response.report_markdown
 except LLMError as exc:
-    # ERA-44 cập nhật job failed; retry của RQ theo chính sách riêng.
-    # exc.retryable cho biết lỗi có thể tạm thời, không tự retry mọi lỗi.
+    if not exc.retryable:
+        # Lỗi vĩnh viễn (thiếu key, 401/403, hết quota ngày): ERA-44 ghi status = failed
+        # rồi kết thúc hàm (hoặc đặt job.retries_left = 0) để RQ không retry vô ích.
+        mark_job_failed(str(exc))
+        return
+    # Lỗi tạm thời (timeout, 5xx, 429 theo phút): nếu còn retries_left > 0 thì đưa status
+    # về queued rồi re-raise cho RQ retry (hoặc đọc exc.retry_after_seconds nếu là LLMRateLimitError).
+    if isinstance(exc, LLMRateLimitError) and exc.retry_after_seconds is not None:
+        ...  # Có thể dùng RQ scheduler hẹn lịch theo retry_after_seconds nếu cần.
     raise
 ```
 

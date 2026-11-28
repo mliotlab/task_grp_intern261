@@ -219,6 +219,7 @@ def test_long_retry_delay_fails_without_sleep(evidence, sdk):
     with pytest.raises(LLMRateLimitError, match="longer wait") as caught:
         get_llm_adapter(settings()).generate_answer("Question?", evidence)
     assert caught.value.retryable is True
+    assert caught.value.retry_after_seconds == 60.0
     assert client.invoke.call_count == 1
     sleep.assert_not_called()
 
@@ -232,6 +233,7 @@ def test_daily_quota_is_not_retried(evidence, sdk):
     with pytest.raises(LLMRateLimitError, match="daily quota") as caught:
         get_llm_adapter(settings()).generate_answer("Question?", evidence)
     assert not caught.value.retryable
+    assert caught.value.retry_after_seconds is None
     assert client.invoke.call_count == 1
     sleep.assert_not_called()
 
@@ -315,6 +317,33 @@ def test_error_logs_record_status_without_leaking_secrets(caplog, evidence, sdk)
     assert "retryable=True" in caplog.text
     assert "super-secret-payload" not in caplog.text
     assert "fake-key-only-for-tests" not in caplog.text
+
+
+@pytest.mark.parametrize("bad_delay", ["nans", "infs", "-infs", "-5s"])
+def test_non_finite_or_negative_retry_delay_falls_back_safely(bad_delay, evidence, sdk):
+    client, _, sleep = sdk
+    client.invoke.side_effect = [
+        api_error(429, [{"@type": "google.rpc.RetryInfo", "retryDelay": bad_delay}]),
+        AIMessage(content="Answer [1]."),
+    ]
+    result = get_llm_adapter(settings()).generate_answer("Question?", evidence)
+    assert result.report_markdown == "Answer [1]."
+    sleep.assert_called_once_with(2)
+
+
+def test_client_close_error_does_not_mask_result_or_original_error(evidence, sdk):
+    client, _, _ = sdk
+    client.client.close.side_effect = RuntimeError("socket close failed")
+
+    # 1. Thành công: không bị mất câu trả lời do lỗi đóng client.
+    result = get_llm_adapter(settings()).generate_answer("Question?", evidence)
+    assert result.report_markdown == "Supported answer [1]."
+
+    # 2. Lỗi gốc: không bị RuntimeError của close() đè mất LLMTimeoutError.
+    client.invoke.side_effect = httpx.ReadTimeout("timeout")
+    with pytest.raises(LLMTimeoutError) as caught:
+        get_llm_adapter(settings()).generate_answer("Question?", evidence)
+    assert caught.value.retryable is True
 
 
 @pytest.mark.parametrize(
