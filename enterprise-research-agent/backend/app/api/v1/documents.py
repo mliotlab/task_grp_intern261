@@ -48,6 +48,8 @@ def _to_document_out(doc: Document) -> DocumentOut:
     )
 
 
+# Kiểm tra collection có tồn tại VÀ thuộc quyền sở hữu của user hiện tại hay không.
+# Trả chung lỗi 404 (thay vì 403) để không làm lộ sự tồn tại collection của user khác.
 def _require_owned_collection(
     db: Session, collection_id: uuid.UUID, owner_id: uuid.UUID
 ) -> Collection:
@@ -62,6 +64,16 @@ def _require_owned_collection(
     return collection
 
 
+# Luồng xử lý Upload PDF và đẩy hàng đợi bất đồng bộ (POST /v1/collections/{id}/documents):
+# 1. Kiểm tra quyền sở hữu collection trước khi đọc/lưu file hoặc gọi queue (404 nếu sai).
+# 2. Stream file theo khối 64 KB ra file tạm, kiểm tra dung lượng/rỗng/PDF thật và tính SHA-256.
+# 3. Idempotency: nếu (collection_id, sha256) đã có sẵn thì xóa file tạm và trả lại bản ghi cũ,
+#    không tạo file trùng và không enqueue lại job (kể cả khi worker đang retry bản ghi failed).
+# 4. Chuyển file tạm sang "<doc_uuid>.pdf", lưu metadata trạng thái "queued" và db.commit()
+#    TRƯỚC khi gọi enqueue() để worker luôn đọc thấy bản ghi ngay khi nhận job.
+#    Nếu đụng độ upload song song (IntegrityError), dọn file thua cuộc và trả bản ghi thắng cuộc.
+# 5. Đẩy job vào hàng đợi Redis "ingestion"; nếu Redis lỗi mạng lúc enqueue thì giữ nguyên
+#    trạng thái "queued", ghi log nội bộ và vẫn trả 202 để Reconciler phục hồi (DESIGN.md §4.1).
 @router.post(
     "/collections/{collection_id}/documents",
     response_model=DocumentOut,
@@ -162,6 +174,10 @@ def upload_document(
     return _to_document_out(doc)
 
 
+# Logic liệt kê danh sách tài liệu trong một Collection (GET /v1/collections/{id}/documents):
+# 1. Xác minh collection tồn tại và thuộc về user hiện tại (trả 404 nếu sai).
+# 2. Tính tổng số tài liệu (Page.total) không phụ thuộc limit/offset.
+# 3. Truy vấn phân trang với thứ tự cố định (created_at DESC, id DESC) và ẩn storage_path.
 @router.get("/collections/{collection_id}/documents", response_model=Page[DocumentOut])
 def list_documents(
     collection_id: uuid.UUID,
@@ -195,6 +211,9 @@ def list_documents(
     )
 
 
+# Logic đọc chi tiết & trạng thái xử lý của một tài liệu (GET /v1/documents/{id}):
+# Chỉ trả kết quả (queued / processing / ready / failed) nếu tài liệu thuộc đúng user hiện tại;
+# trả 404 đồng nhất nếu không tìm thấy hoặc thuộc về người dùng khác, không lộ storage_path.
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: uuid.UUID,

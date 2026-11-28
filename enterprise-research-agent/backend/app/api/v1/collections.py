@@ -24,6 +24,11 @@ from app.schemas.document import CollectionCreate, CollectionOut
 router = APIRouter(prefix="/collections", tags=["collections"], responses=error_responses(401, 422))
 
 
+# Logic lấy danh sách Collection của người dùng hiện tại (GET /v1/collections):
+# 1. Xác thực JWT và kiểm tra user còn tồn tại trong DB qua get_current_user.
+# 2. Đếm tổng số collection thuộc user (Page.total độc lập với limit/offset).
+# 3. LEFT OUTER JOIN sang bảng documents để tính chính xác document_count (kể cả = 0).
+# 4. Sắp xếp ổn định theo (created_at DESC, id DESC) để phân trang không bị nhảy dòng.
 @router.get("", response_model=Page[CollectionOut])
 def list_collections(
     page: PageParams = Depends(page_params),
@@ -60,6 +65,10 @@ def list_collections(
     return Page[CollectionOut](items=items, total=total, limit=page.limit, offset=page.offset)
 
 
+# Logic tạo mới Collection (POST /v1/collections):
+# 1. Lấy user đang đăng nhập từ DB và tự gán owner_id phía server (không nhận từ client).
+# 2. Cắt khoảng trắng thừa của name/description và chặn tên rỗng chỉ toàn dấu cách (422).
+# 3. Lưu bản ghi Collection vào PostgreSQL và trả về HTTP 201 kèm document_count = 0.
 @router.post("", response_model=CollectionOut, status_code=status.HTTP_201_CREATED)
 def create_collection(
     body: CollectionCreate,

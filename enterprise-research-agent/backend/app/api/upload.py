@@ -39,6 +39,10 @@ def cleanup_file(path: Path | None) -> None:
         path.unlink(missing_ok=True)
 
 
+# Luồng chuẩn hóa tên file do client gửi lên:
+# 1. Tách bỏ mọi đường dẫn thư mục kiểu Windows/Linux để chống Path Traversal.
+# 2. Xóa ký tự điều khiển ẩn và khoảng trắng thừa ở hai đầu.
+# 3. Bắt buộc đúng phần mở rộng .pdf (phạm vi Sprint 2) và cắt tối đa 255 ký tự.
 def normalize_pdf_filename(raw_filename: str | None) -> str:
     """Sanitize client-supplied filename and enforce the .pdf extension (Sprint 2 scope)."""
     if not raw_filename:
@@ -68,6 +72,8 @@ def normalize_pdf_filename(raw_filename: str | None) -> str:
     return f"{stem[:max_stem]}.pdf"
 
 
+# Kiểm tra MIME type từ multipart header (tách bỏ tham số phụ như charset)
+# và chuẩn hóa về "application/pdf" để khớp với bộ parser của ingestion worker.
 def validate_pdf_content_type(raw_content_type: str | None) -> str:
     """Require an explicit PDF MIME type from the multipart part header."""
     media_type = (raw_content_type or "").split(";", maxsplit=1)[0].strip().lower()
@@ -79,6 +85,11 @@ def validate_pdf_content_type(raw_content_type: str | None) -> str:
     return "application/pdf"
 
 
+# Xác thực nội dung file thực sự là PDF hợp lệ (không chỉ tin đuôi file hay MIME):
+# 1. Kiểm tra chữ ký đầu file phải bắt đầu bằng "%PDF-".
+# 2. Ánh xạ bộ nhớ (mmap + memoryview) và mở thử bằng PyMuPDF để chặn file hỏng,
+#    file không có trang hoặc PDF khóa mật khẩu mở file, đồng thời tránh giữ khóa
+#    file trên Windows khi cần xóa ngay file tạm bị lỗi.
 def _verify_pdf_content(path: Path, header: bytes) -> None:
     """Verify PDF magic header and parseable non-encrypted PDF structure."""
     if not header.startswith(PDF_MAGIC):
@@ -114,6 +125,12 @@ def _verify_pdf_content(path: Path, header: bytes) -> None:
         ) from exc
 
 
+# Luồng đọc và kiểm tra upload PDF theo từng phần (streaming):
+# 1. Kiểm tra sớm tên file (.pdf) và MIME type trước khi chạm vào ổ đĩa.
+# 2. Đọc luồng từng khối 64 KB ghi vào file tạm (.tmp-*.pdf) để giới hạn RAM,
+#    ngắt ngay nếu vượt quá MAX_UPLOAD_MB (413) và vừa đọc vừa tính mã băm SHA-256.
+# 3. Từ chối file rỗng 0 byte (422) và xác thực cấu trúc PDF thật (415).
+# 4. Nếu bất kỳ bước nào lỗi, tự động xóa sạch file tạm trước khi ném ngoại lệ.
 def stage_pdf_upload(
     upload: UploadFile,
     upload_dir: Path,
@@ -183,6 +200,8 @@ def stage_pdf_upload(
     )
 
 
+# Đổi tên nguyên tử (atomic replace) từ file tạm đã kiểm duyệt sang đường dẫn lưu trữ
+# chính thức dạng "<document_uuid>.pdf" để tuyệt đối không dùng tên file của client.
 def promote_staged_file(temp_path: Path, upload_dir: Path, document_id: uuid.UUID) -> Path:
     """Atomically move the validated temporary PDF to its final UUID-named path."""
     dest_path = upload_dir / f"{document_id}.pdf"
