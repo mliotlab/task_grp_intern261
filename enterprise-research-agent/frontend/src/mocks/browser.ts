@@ -1,5 +1,7 @@
 import { setupWorker } from "msw/browser";
 
-import { handlers } from "./handlers";
+import { handlers, seedDemoData } from "./handlers";
+
+seedDemoData();
 
 export const worker = setupWorker(...handlers);
