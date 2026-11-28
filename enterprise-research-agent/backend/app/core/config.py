@@ -31,10 +31,14 @@ class Settings(BaseSettings):
     allowed_extensions: tuple[str, ...] = (".pdf", ".docx", ".md")
 
     # AI (FR-05)
-    llm_provider: Literal["mock", "openai", "ollama", "gemini"] = "mock"
+    llm_provider: Literal["mock", "gemini"] = "mock"
     llm_model: str = "gemini-3.5-flash-lite"
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=45, gt=0, le=120)
+    # Proposed in ADR-0003: at most one retry inside the adapter (two API calls total).
+    llm_max_retries: int = Field(default=1, ge=0, le=1)
+    llm_retry_backoff_seconds: float = Field(default=2, gt=0, le=10)
 
     gemini_api_key: SecretStr | None = None
 
