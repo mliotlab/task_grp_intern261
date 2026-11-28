@@ -68,7 +68,8 @@ LLM_RETRY_BACKOFF_SECONDS=2
 Đổi provider thành `gemini` và đặt `GEMINI_API_KEY` để gọi thật. Model lấy từ ADR
 đã thống nhất; cần xác nhận mentor phê duyệt và project có quyền dùng model đó.
 Adapter không tự đổi model hay chuyển từ Gemini sang mock khi lỗi.
-`openai` và `ollama` chưa được triển khai nên factory báo lỗi cấu hình.
+`openai` và `ollama` chưa được triển khai nên `Settings` từ chối ngay khi nạp cấu hình
+(và `get_llm_adapter()` cũng kiểm tra phòng thủ).
 
 Timeout tính theo từng request, truyền cho LangChain bằng seconds. Với phiên bản
 `langchain-google-genai` 4.5.x đang dùng, `max_retries=1` nghĩa là một lần gọi,
@@ -96,7 +97,6 @@ docker build -t era-llm-smoke ./backend
 docker run --rm --network none --entrypoint python era-llm-smoke scripts/smoke_llm.py
 ```
 
-Image backend hiện bao gồm local embedding nên lần build đầu có thể lâu.
 Smoke test ép dùng mock và tắt mạng container; không kiểm chứng kết nối Gemini thật.
 
 Tài liệu integration: https://docs.langchain.com/oss/python/integrations/chat/google_generative_ai

@@ -116,9 +116,16 @@ def test_blank_evidence_rejected():
 
 
 @pytest.mark.parametrize("provider", ["openai", "ollama"])
-def test_unsupported_provider_fails_explicitly(provider):
+def test_unsupported_provider_rejected_at_settings_load(provider):
+    with pytest.raises(ValidationError):
+        settings(llm_provider=provider)
+
+
+@pytest.mark.parametrize("provider", ["openai", "ollama"])
+def test_unsupported_provider_fails_explicitly_in_factory(provider):
+    invalid_settings = Settings.model_construct(llm_provider=provider)
     with pytest.raises(LLMConfigurationError, match="Unsupported"):
-        get_llm_adapter(settings(llm_provider=provider))
+        get_llm_adapter(invalid_settings)
 
 
 @pytest.mark.parametrize("key", [None, "", "  "])
@@ -209,8 +216,9 @@ def test_long_retry_delay_fails_without_sleep(evidence, sdk):
     client.invoke.side_effect = api_error(
         429, [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "60s"}]
     )
-    with pytest.raises(LLMRateLimitError, match="longer wait"):
+    with pytest.raises(LLMRateLimitError, match="longer wait") as caught:
         get_llm_adapter(settings()).generate_answer("Question?", evidence)
+    assert caught.value.retryable is True
     assert client.invoke.call_count == 1
     sleep.assert_not_called()
 
@@ -280,6 +288,33 @@ def test_langchain_text_blocks_are_returned_as_markdown(evidence, sdk):
     )
     result = get_llm_adapter(settings()).generate_answer("Question?", evidence)
     assert result.report_markdown == "Supported answer [1]."
+
+
+def test_call_with_retry_supports_generic_structured_operations(sdk):
+    client, _, sleep = sdk
+    structured_runner = MagicMock()
+    structured_runner.invoke.side_effect = [api_error(429), {"sub_questions": ["Q1", "Q2"]}]
+    client.with_structured_output.return_value = structured_runner
+
+    adapter = GeminiAdapter(settings())
+    result = adapter._call_with_retry(
+        lambda model: model.with_structured_output(dict).invoke("Split question")
+    )
+    assert result == {"sub_questions": ["Q1", "Q2"]}
+    assert structured_runner.invoke.call_count == 2
+    sleep.assert_called_once_with(2)
+    client.client.close.assert_called_once()
+
+
+def test_error_logs_record_status_without_leaking_secrets(caplog, evidence, sdk):
+    client, _, _ = sdk
+    client.invoke.side_effect = APIError(503, {"error": {"message": "super-secret-payload"}})
+    with caplog.at_level("WARNING"), pytest.raises(LLMAPIError):
+        get_llm_adapter(settings()).generate_answer("Question?", evidence)
+    assert "status=503" in caplog.text
+    assert "retryable=True" in caplog.text
+    assert "super-secret-payload" not in caplog.text
+    assert "fake-key-only-for-tests" not in caplog.text
 
 
 @pytest.mark.parametrize(

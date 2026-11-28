@@ -35,7 +35,7 @@ ingest = ["pymupdf>=1.24",
   "langchain-core>=0.3",
   "langchain-text-splitters>=0.3",]
 
-# Local embedding dependencies. Docker uses the CPU build of PyTorch by default.
+# Local embedding model (pulls PyTorch, several GB). Not installed in the default image.
 embeddings = [
     "sentence-transformers>=3.0",
 ]

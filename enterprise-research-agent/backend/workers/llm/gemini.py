@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import TypeVar
 
 import httpx
 from google.genai.errors import APIError
@@ -23,6 +24,8 @@ from workers.llm.prompts import NO_EVIDENCE, build_messages
 
 logger = logging.getLogger(__name__)
 
+T = TypeVar("T")
+
 # New SDK versions may use httpx2. Handle either transport's exception types.
 try:
     import httpx2
@@ -34,6 +37,11 @@ else:
     NETWORK_ERRORS = (httpx.RequestError, httpx2.RequestError)
 
 
+# Phân tích chi tiết lỗi 429 từ Google (QuotaFailure & RetryInfo):
+# - Hết quota ngày (PerDay) -> dừng hẳn với retryable=False để job kết thúc ngay.
+# - Chờ lâu hơn mức backoff của adapter (ví dụ giới hạn RPM theo phút cần 20s) -> không giữ
+#   worker ngủ lâu trong adapter mà ném lỗi với retryable=True để nhường việc chờ cho RQ.
+# - Trong ngưỡng backoff -> trả về thời gian chờ để adapter thử lại thêm tối đa 1 lần.
 def _rate_limit_delay(exc: APIError, fallback: float) -> float:
     """Honor Google's RetryInfo when present; never wait past the configured bound."""
     details = exc.details if isinstance(exc.details, dict) else {}
@@ -49,7 +57,10 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
         if str(detail.get("@type", "")).endswith("QuotaFailure"):
             quota = str(detail).lower()
             if "perday" in quota or "per_day" in quota:
-                raise LLMRateLimitError("Gemini daily quota exhausted.") from None
+                raise LLMRateLimitError(
+                    "Gemini daily quota exhausted.",
+                    retryable=False,
+                ) from None
     for detail in entries:
         if not isinstance(detail, dict):
             continue
@@ -60,9 +71,14 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
                     seconds = float(delay[:-1])
                 except ValueError:
                     continue
-                # A long/daily quota wait belongs to job scheduling, not this adapter.
-                if not 0 <= seconds <= fallback:
-                    raise LLMRateLimitError("Gemini quota requires a longer wait.") from None
+                if seconds < 0:
+                    continue
+                # Long per-minute waits belong to RQ job retry scheduling, not in-process sleep.
+                if seconds > fallback:
+                    raise LLMRateLimitError(
+                        "Gemini quota requires a longer wait.",
+                        retryable=True,
+                    ) from None
                 return max(seconds, fallback)
     return fallback
 
@@ -76,58 +92,112 @@ class GeminiAdapter:
         if not settings.llm_model.strip():
             raise LLMConfigurationError("LLM_MODEL must not be blank.")
 
+    # Khởi tạo model LangChain với timeout tính theo giây và tắt retry ngầm của SDK
+    # (trong langchain-google-genai 4.5.x, max_retries=1 nghĩa là chỉ gọi đúng 1 lần mỗi lượt).
+    def _create_model(self) -> ChatGoogleGenerativeAI:
+        settings = self.settings
+        api_key = settings.gemini_api_key
+        assert api_key is not None  # Đã kiểm tra trong __init__.
+        return ChatGoogleGenerativeAI(
+            model=settings.llm_model,
+            api_key=api_key.get_secret_value(),
+            vertexai=False,
+            timeout=settings.llm_timeout_seconds,
+            max_retries=1,
+            temperature=0,
+        )
+
+    # Phân loại lỗi API từ Google/LangChain, log cảnh báo an toàn (không chứa key/prompt)
+    # và trả về số giây cần chờ nếu là lỗi 429 tạm thời còn lượt retry trong adapter.
+    def _handle_api_error(
+        self,
+        exc: APIError | ChatGoogleGenerativeAIError,
+        attempt: int,
+    ) -> float:
+        # LangChain bọc SDK ClientError trong __cause__: chỉ đọc mã lỗi, không nối chuỗi gốc.
+        api_error = exc if isinstance(exc, APIError) else exc.__cause__
+        if not isinstance(api_error, APIError):
+            logger.warning(
+                "Gemini non-API error: error_type=%s retryable=%s",
+                type(exc).__name__,
+                False,
+            )
+            raise LLMAPIError("Gemini request failed.") from None
+
+        if api_error.code != 429:
+            retryable = bool(api_error.code and api_error.code >= 500)
+            logger.warning(
+                "Gemini API error: status=%s error_type=%s retryable=%s",
+                api_error.code,
+                type(api_error).__name__,
+                retryable,
+            )
+            raise LLMAPIError(
+                f"Gemini API request failed (HTTP {api_error.code}).",
+                retryable=retryable,
+            ) from None
+
+        try:
+            delay = _rate_limit_delay(
+                api_error,
+                self.settings.llm_retry_backoff_seconds * (2**attempt),
+            )
+        except LLMRateLimitError as rate_exc:
+            logger.warning(
+                "Gemini rate limit not retried in adapter: status=429 retryable=%s",
+                rate_exc.retryable,
+            )
+            raise
+
+        if attempt >= self.settings.llm_max_retries:
+            logger.warning("Gemini rate limit retry budget exhausted: status=429 retryable=True")
+            raise LLMRateLimitError(
+                "Gemini rate limit reached; retry budget exhausted.",
+                retryable=True,
+            ) from None
+
+        return delay
+
+    # Hàm thực thi tổng quát dùng Generic Type T để tái sử dụng cho cả generate_answer()
+    # (trả AIMessage) ở Sprint 2 lẫn with_structured_output() (plan/extract) ở Sprint 3.
+    def _call_with_retry(self, operation: Callable[[ChatGoogleGenerativeAI], T]) -> T:
+        model: ChatGoogleGenerativeAI | None = None
+        try:
+            model = self._create_model()
+            for attempt in range(self.settings.llm_max_retries + 1):
+                try:
+                    return operation(model)
+                except (APIError, ChatGoogleGenerativeAIError) as exc:
+                    delay = self._handle_api_error(exc, attempt)
+                    logger.warning("Gemini HTTP 429; retrying after %.1f seconds", delay)
+                    time.sleep(delay)
+        except TIMEOUT_ERRORS as exc:
+            logger.warning(
+                "Gemini request timed out: error_type=%s retryable=True",
+                type(exc).__name__,
+            )
+            raise LLMTimeoutError("Gemini request timed out.", retryable=True) from None
+        except NETWORK_ERRORS as exc:
+            logger.warning(
+                "Gemini network error: error_type=%s retryable=True",
+                type(exc).__name__,
+            )
+            raise LLMAPIError("Cannot connect to Gemini API.", retryable=True) from None
+        finally:
+            # Worker đồng bộ tạo 1 client cho mỗi lần gọi nên cần đóng ngay sau khi xong.
+            if model is not None and model.client is not None:
+                model.client.close()
+        raise LLMAPIError("Gemini did not produce an answer.")
+
+    # Bước sinh câu trả lời Markdown có trích dẫn: chỉ lo chuẩn bị messages và kiểm tra đầu ra,
+    # toàn bộ vòng đời client / timeout / retry 429 đã ủy quyền cho _call_with_retry().
     def generate_answer(self, question: str, evidence: Sequence[LLMEvidence]) -> LLMResponse:
         messages = build_messages(question, evidence)
         if not evidence:
             return LLMResponse(NO_EVIDENCE, "gemini", self.settings.llm_model)
 
-        settings = self.settings
-        model = None
-        try:
-            # In langchain-google-genai 4.5.x this is TOTAL attempts, not extra retries.
-            # 1 disables SDK retries; 0 would enable Google's default retry budget.
-            model = ChatGoogleGenerativeAI(
-                model=settings.llm_model,
-                api_key=settings.gemini_api_key.get_secret_value(),
-                vertexai=False,
-                timeout=settings.llm_timeout_seconds,  # LangChain takes seconds.
-                max_retries=1,
-                temperature=0,
-            )
-            for attempt in range(settings.llm_max_retries + 1):
-                try:
-                    response = model.invoke(messages)
-                    answer = response.text
-                    if not answer or not answer.strip():
-                        raise LLMAPIError("Gemini returned no answer (empty or blocked).")
-                    return LLMResponse(answer.strip(), "gemini", settings.llm_model)
-                except (APIError, ChatGoogleGenerativeAIError) as exc:
-                    # LangChain wraps SDK ClientError: inspect the original cause,
-                    # not its message, which can contain source text or credentials.
-                    api_error = exc if isinstance(exc, APIError) else exc.__cause__
-                    if not isinstance(api_error, APIError):
-                        raise LLMAPIError("Gemini request failed.") from None
-                    if api_error.code != 429:
-                        raise LLMAPIError(
-                            f"Gemini API request failed (HTTP {api_error.code}).",
-                            retryable=bool(api_error.code and api_error.code >= 500),
-                        ) from None
-                    delay = _rate_limit_delay(
-                        api_error, settings.llm_retry_backoff_seconds * (2**attempt)
-                    )
-                    if attempt >= settings.llm_max_retries:
-                        raise LLMRateLimitError(
-                            "Gemini rate limit reached; retry budget exhausted.",
-                            retryable=True,
-                        ) from None
-                    logger.warning("Gemini HTTP 429; retrying after %.1f seconds", delay)
-                    time.sleep(delay)
-        except TIMEOUT_ERRORS:
-            raise LLMTimeoutError("Gemini request timed out.", retryable=True) from None
-        except NETWORK_ERRORS:
-            raise LLMAPIError("Cannot connect to Gemini API.", retryable=True) from None
-        finally:
-            # This synchronous worker creates one model/client per generation.
-            if model is not None and model.client is not None:
-                model.client.close()
-        raise LLMAPIError("Gemini did not produce an answer.")
+        response = self._call_with_retry(lambda model: model.invoke(messages))
+        answer = response.text
+        if not answer or not answer.strip():
+            raise LLMAPIError("Gemini returned no answer (empty or blocked).")
+        return LLMResponse(answer.strip(), "gemini", self.settings.llm_model)
