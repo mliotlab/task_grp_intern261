@@ -152,7 +152,8 @@ paths:
       tags:
       - collections
       summary: List Collections
-      description: 'TODO(FR-07): only the caller''s collections.'
+      description: Return paginated collections owned by the caller with accurate
+        document counts (FR-07).
       operationId: list_collections_v1_collections_get
       security:
       - HTTPBearer: []
@@ -217,6 +218,7 @@ paths:
       tags:
       - collections
       summary: Create Collection
+      description: Create a new document collection owned by the authenticated user.
       operationId: create_collection_v1_collections_post
       security:
       - HTTPBearer: []
@@ -326,10 +328,8 @@ paths:
       tags:
       - documents
       summary: Upload Document
-      description: "TODO(FR-02, NFR-04, NFR-05):\n1. validate extension + content\
-        \ type and size ≤ MAX_UPLOAD_MB (413 / 415 otherwise);\n2. compute sha256\
-        \ – if the same file already exists in the collection, return it (idempotent);\n\
-        3. save to storage, insert Document(status=queued),\n   enqueue `workers.ingestion.tasks.process_document`."
+      description: Validate and store a PDF, persist queued metadata, and enqueue
+        async ingestion.
       operationId: upload_document_v1_collections__collection_id__documents_post
       security:
       - HTTPBearer: []
@@ -419,6 +419,7 @@ paths:
       tags:
       - documents
       summary: List Documents
+      description: List paginated documents in a collection owned by the caller.
       operationId: list_documents_v1_collections__collection_id__documents_get
       security:
       - HTTPBearer: []
@@ -502,6 +503,7 @@ paths:
       tags:
       - documents
       summary: Get Document
+      description: Return status and metadata of a document owned by the caller.
       operationId: get_document_v1_documents__document_id__get
       security:
       - HTTPBearer: []
