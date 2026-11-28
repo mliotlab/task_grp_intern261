@@ -41,10 +41,8 @@ def _orchestrator(
 def _ask(orch: AgentOrchestrator, message: str):
     return orch.handle(ChatRequest(session_id="s", message=message))
 
-
 def _scripted_lookup(args: dict[str, str] = ORDER_ARGS) -> MockLLM:
     return MockLLM([LLMResponse(tool_calls=[ToolCall("call-1", ORDER_TOOL, args)])])
-
 
 def test_policy_answer_has_verbatim_citation_and_trace(caplog: pytest.LogCaptureFixture) -> None:
     llm = MockLLM(
@@ -87,7 +85,7 @@ def test_bad_policy_citation_returns_fallback(source: str, quote: str) -> None:
     assert not response.citations
     assert not response.handoff
 
-
+    
 def test_empty_retrieval_does_not_invoke_model() -> None:
     llm = MockLLM()
     response = _ask(_orchestrator(llm), "Phí giao hàng là bao nhiêu?")
@@ -147,6 +145,7 @@ def test_order_denial_and_timeout_have_safe_responses() -> None:
     assert not first.actions[0].ok and not second.actions[0].ok
     assert "confirmed" not in second.model_dump_json()
     assert timeout.actions[0].summary == "unavailable"
+
 
 
 def test_provider_error_returns_safe_response(monkeypatch: pytest.MonkeyPatch) -> None:

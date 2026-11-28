@@ -8,7 +8,7 @@
 2. **Đường đồng bộ** (Frontend ↔ API) chỉ làm việc nhanh: xác thực, ghi dữ liệu, đưa tác vụ vào hàng đợi, trả trạng thái.
 3. **Đường bất đồng bộ** (Redis + RQ → hai worker: `worker-ingestion` xử lý tài liệu, `worker-research` chạy research pipeline) làm việc chạy lâu.
 4. **PostgreSQL + pgvector là nơi lưu trạng thái chính thức** của tài liệu và tác vụ. Hàng đợi chỉ chở `id`, nên worker luôn đọc lại dữ liệu từ cơ sở dữ liệu.
-5. Research pipeline gồm 5 bước `plan → retrieve → extract → write → verify_citations`. Mỗi bước được ghi lại vào tác vụ để giao diện hiển thị tiến trình. LLM nằm sau cấu hình `LLM_PROVIDER` (`mock` | `openai` | `ollama` | `gemini`), nên test và CI chạy được với bản giả lập.
+5. Research pipeline gồm 5 bước `plan → retrieve → extract → write → verify_citations`. Mỗi bước được ghi lại vào tác vụ để giao diện hiển thị tiến trình. LLM nằm sau cấu hình `LLM_PROVIDER` (`mock` | `gemini`; các phương án `openai` | `ollama` để mở rộng sau), nên test và CI chạy được với bản giả lập.
 
 ## 2. Mục tiêu và ngoài mục tiêu
 

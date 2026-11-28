@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,18 +31,44 @@ class Settings(BaseSettings):
     allowed_extensions: tuple[str, ...] = (".pdf", ".docx", ".md")
 
     # AI (FR-05)
-    llm_provider: Literal["mock", "openai", "ollama", "gemini"] = "mock"
+    llm_provider: Literal["mock", "gemini"] = "mock"
     llm_model: str = "gemini-3.5-flash-lite"
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=45, gt=0, le=120)
+    # Proposed in ADR-0003: at most one retry inside the adapter (two API calls total).
+    llm_max_retries: int = Field(default=1, ge=0, le=1)
+    llm_retry_backoff_seconds: float = Field(default=2, gt=0, le=10)
 
     gemini_api_key: SecretStr | None = None
 
-    embedding_model: str = "gemini-embedding-2"
-    embedding_dim: int = 384
+    # Embedding (ERA-11)
+    embedding_provider: Literal["gemini", "local"] = "gemini"
+    embedding_model: str = "gemini-embedding-2"  # gemini only
+    local_embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_dim: int = 384  # must match Vector(384)
+    embedding_max_texts_per_minute: int = 80  # gemini only
 
     # Jobs (NFR-04)
     job_max_retries: int = 2
+
+    # Document Chunking (FR-02)
+    chunk_strategy: Literal["baseline", "advanced"] = "advanced"
+    chunk_size: int = 1000
+    chunk_overlap: int = 150
+
+    @model_validator(mode="after")
+    def _check_chunk_params(self) -> Settings:
+        if self.chunk_size <= 0:
+            raise ValueError("CHUNK_SIZE must be > 0")
+        if not 0 <= self.chunk_overlap < self.chunk_size:
+            raise ValueError("CHUNK_OVERLAP must be >= 0 and < CHUNK_SIZE")
+        return self
+
+    # Retrieval (ERA-39)
+    retrieval_top_k: int = Field(default=5, gt=0)
+    retrieval_candidate_k: int = Field(default=20, gt=0)
+    retrieval_rrf_k: int = Field(default=60, gt=0)
 
 
 @lru_cache

@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+
 from datetime import date
 from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
+
 
 from support_agent.guardrails import check_input
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
@@ -33,7 +35,6 @@ ORDER_REQUEST = re.compile(
 class PolicyEvidence(BaseModel):
     source: str
     quote: str = Field(min_length=1)
-
 
 class PolicyReply(BaseModel):
     answer: str
@@ -128,6 +129,7 @@ class AgentOrchestrator:
                 response.handoff = verdict.suggest_handoff
             elif ORDER_ID.search(text) or ORDER_REQUEST.search(_ascii_text(text)):
                 response.answer, response.actions = self._order(text, trace)
+
             else:
                 response.answer, response.citations = self._policy(text, trace)
         except LLMError:
@@ -315,3 +317,4 @@ class AgentOrchestrator:
                 text, f" Đơn vị vận chuyển: {order.carrier}.", f" Carrier: {order.carrier}."
             )
         return answer
+
