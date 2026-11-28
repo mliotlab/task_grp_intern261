@@ -41,9 +41,12 @@ def test_unknown_route_uses_error_format(client: TestClient) -> None:
 
 
 def test_not_implemented_uses_error_format(client: TestClient) -> None:
-    # Collections are still a stub (Sprint 2); a valid token gets past auth without a database.
+    # Delete collection is still a stub; a valid token gets past auth without a database.
     token = create_access_token(str(uuid.uuid4()))
-    resp = client.get("/v1/collections", headers={"Authorization": f"Bearer {token}"})
+    resp = client.delete(
+        f"/v1/collections/{uuid.uuid4()}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     _assert_error(resp, 501, "not_implemented")
 
 
