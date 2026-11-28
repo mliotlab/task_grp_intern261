@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class BoundingBox(BaseModel):
@@ -87,3 +88,18 @@ class AnalysisResult(BaseModel):
     fill_rate: float = Field(ge=0, le=1)
     alert: bool
     timings_ms: dict[str, float] = Field(default_factory=dict)
+
+
+class AlertResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    alert_id: str
+    analysis_id: str
+    reason: Literal["low_fill", "no_detection"]
+    status: Literal["unresolved", "resolved"]
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class ResolveAlertRequest(BaseModel):
+    status: Literal["resolved"]
