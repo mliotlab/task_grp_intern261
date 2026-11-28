@@ -2,16 +2,93 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
+from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.api.deps import PageParams, get_current_user_id, not_implemented, page_params
+from app.api.deps import (
+    PageParams,
+    get_current_user,
+    get_current_user_id,
+    not_implemented,
+    page_params,
+)
 from app.api.errors import error_responses
+from app.db.session import get_db
+from app.models import Collection, Document, ResearchJob, User
 from app.schemas.common import Page
-from app.schemas.research import ResearchAccepted, ResearchCreate, ResearchOut
+from app.schemas.research import (
+    CitationOut,
+    ResearchAccepted,
+    ResearchCreate,
+    ResearchOut,
+    StepOut,
+)
+from workers.queue import enqueue
+from workers.research.tasks import run_research
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/research", tags=["research"], responses=error_responses(401, 422))
+
+
+def _steps(raw: list[dict[str, Any]] | None) -> list[StepOut]:
+    steps: list[StepOut] = []
+    for item in raw or []:
+        try:
+            steps.append(StepOut.model_validate(item))
+        except ValidationError:
+            logger.warning("Skipping malformed research step", extra={"step": "read_steps"})
+    return steps
+
+
+def _citations(db: Session, job: ResearchJob) -> list[CitationOut]:
+    raw = [item for item in job.citations or [] if isinstance(item, dict)]
+    missing: set[uuid.UUID] = set()
+    for item in raw:
+        if not item.get("filename"):
+            try:
+                missing.add(uuid.UUID(str(item.get("document_id"))))
+            except ValueError:
+                continue
+    filenames: dict[str, str] = {}
+    if missing:
+        rows = db.execute(
+            select(Document.id, Document.filename).where(
+                Document.id.in_(missing), Document.owner_id == job.owner_id
+            )
+        ).all()
+        filenames = {str(doc_id): name for doc_id, name in rows}
+
+    citations: list[CitationOut] = []
+    for item in raw:
+        data = dict(item)
+        if not data.get("filename"):
+            data["filename"] = filenames.get(str(data.get("document_id")))
+        try:
+            citations.append(CitationOut.model_validate(data))
+        except ValidationError:
+            logger.warning("Skipping malformed citation", extra={"step": "read_citations"})
+    return citations
+
+
+def _out(db: Session, job: ResearchJob) -> ResearchOut:
+    return ResearchOut(
+        job_id=job.id,
+        question=job.question,
+        status=job.status,
+        steps=_steps(job.steps),
+        report_markdown=job.report_markdown,
+        citations=_citations(db, job),
+        error=job.error,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
 
 
 @router.post(
@@ -21,18 +98,41 @@ router = APIRouter(prefix="/research", tags=["research"], responses=error_respon
     responses=error_responses(404),
 )
 def create_research(
-    body: ResearchCreate, user_id: uuid.UUID = Depends(get_current_user_id)
+    body: ResearchCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> ResearchAccepted:
-    """TODO(FR-03): check collection ownership, insert ResearchJob, enqueue run_research(job_id)."""
-    raise not_implemented("FR-03")
+    collection = db.scalar(
+        select(Collection).where(
+            Collection.id == body.collection_id, Collection.owner_id == user.id
+        )
+    )
+    if collection is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
+
+    job = ResearchJob(owner_id=user.id, collection_id=collection.id, question=body.question.strip())
+    db.add(job)
+    db.commit()
+
+    try:
+        enqueue("research", run_research, str(job.id), job_id=str(job.id))
+    except Exception:
+        logger.exception("Could not enqueue research job", extra={"step": "enqueue"})
+    return ResearchAccepted(job_id=job.id, status=job.status)
 
 
 @router.get("/{job_id}", response_model=ResearchOut, responses=error_responses(404))
 def get_research(
-    job_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)
+    job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> ResearchOut:
-    """TODO(FR-04): status + completed steps; the UI polls this (or use SSE)."""
-    raise not_implemented("FR-04")
+    job = db.scalar(
+        select(ResearchJob).where(ResearchJob.id == job_id, ResearchJob.owner_id == user.id)
+    )
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Research job not found")
+    return _out(db, job)
 
 
 @router.get("", response_model=Page[ResearchOut])

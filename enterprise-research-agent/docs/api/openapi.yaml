@@ -630,8 +630,6 @@ paths:
       tags:
       - research
       summary: Create Research
-      description: 'TODO(FR-03): check collection ownership, insert ResearchJob, enqueue
-        run_research(job_id).'
       operationId: create_research_v1_research_post
       security:
       - HTTPBearer: []
@@ -766,8 +764,6 @@ paths:
       tags:
       - research
       summary: Get Research
-      description: 'TODO(FR-04): status + completed steps; the UI polls this (or use
-        SSE).'
       operationId: get_research_v1_research__job_id__get
       security:
       - HTTPBearer: []
