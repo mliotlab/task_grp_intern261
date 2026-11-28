@@ -23,7 +23,10 @@ def get_redis() -> Redis:
 
 
 def enqueue(
-    queue: QueueName, func: Callable[..., Any], *args: Any, job_id: str | None = None
+    queue: QueueName,
+    func: Callable[..., Any] | str,
+    *args: Any,
+    job_id: str | None = None,
 ) -> str:
     """Enqueue with retries (NFR-04).
 

@@ -22,7 +22,6 @@ import app.api.v1.documents as documents_router
 from app.core.config import get_settings
 from app.core.security import create_access_token
 from app.models import Collection, Document, DocumentStatus, User
-from workers.ingestion.tasks import process_document
 
 pytestmark = pytest.mark.integration
 
@@ -300,7 +299,7 @@ def test_upload_valid_pdf_persists_metadata_uuid_path_and_commits_before_enqueue
     assert len(upload_env.enqueued) == 1
     job_call = upload_env.enqueued[0]
     assert job_call["queue"] == "ingestion"
-    assert job_call["func"] is process_document
+    assert job_call["func"] == "workers.ingestion.tasks.process_document"
     assert job_call["args"] == (out["id"],)
     assert job_call["job_id"] == out["id"]
 
@@ -311,6 +310,7 @@ def test_upload_valid_pdf_persists_metadata_uuid_path_and_commits_before_enqueue
         assert str(stored.collection_id) == col_id
         assert stored.content_type == "application/pdf"
         assert stored.sha256 == expected_sha
+        assert Path(stored.storage_path).is_absolute()
         assert stored.storage_path.endswith(f"{out['id']}.pdf")
         assert "My Report" not in stored.storage_path
         assert Path(stored.storage_path).read_bytes() == pdf_bytes
@@ -581,6 +581,136 @@ def test_storage_and_db_failures_clean_up_files_and_queue_failure_keeps_queued(
         assert doc_c is not None
         assert doc_c.status == DocumentStatus.QUEUED
         assert Path(doc_c.storage_path).is_file()
+
+
+def test_dedupe_db_error_cleans_temp_file_and_ambiguous_commit_preserves_pdf(
+    db_client: TestClient,
+    migrated_engine: Any,
+    upload_env: Any,
+) -> None:
+    _, headers = _register_and_login(db_client, "consistency@example.com")
+    col_resp = db_client.post("/v1/collections", json={"name": "Consistency"}, headers=headers)
+    col_id = col_resp.json()["id"]
+    real_get_db = db_client.app.dependency_overrides[documents_router.get_db]  # type: ignore[attr-defined]
+
+    # Case 1 (3.2): Deduplication SELECT raises OperationalError -> 500 & temp file removed!
+    def fail_dedupe_scalar_db():  # type: ignore[no-untyped-def]
+        gen = real_get_db()
+        session = next(gen)
+        orig_scalar = session.scalar
+        scalar_calls = 0
+
+        def flaky_scalar(*args: Any, **kwargs: Any) -> Any:
+            nonlocal scalar_calls
+            scalar_calls += 1
+            # Call 1 is _require_owned_collection; Call 2 is the dedupe SELECT after staging.
+            if scalar_calls == 2:
+                raise OperationalError("SELECT", {}, Exception("dedupe connection lost"))
+            return orig_scalar(*args, **kwargs)
+
+        session.scalar = flaky_scalar  # type: ignore[method-assign]
+        try:
+            yield session
+        finally:
+            session.scalar = orig_scalar  # type: ignore[method-assign]
+            gen.close()
+
+    db_client.app.dependency_overrides[documents_router.get_db] = fail_dedupe_scalar_db  # type: ignore[attr-defined]
+    try:
+        _assert_era8_error(
+            db_client.post(
+                f"/v1/collections/{col_id}/documents",
+                files={"file": ("dedupe_err.pdf", _make_pdf("dedupe fail"), "application/pdf")},
+                headers=headers,
+            ),
+            500,
+            "internal_error",
+        )
+        assert list(upload_env.upload_dir.iterdir()) == []
+        assert upload_env.enqueued == []
+    finally:
+        db_client.app.dependency_overrides[documents_router.get_db] = real_get_db  # type: ignore[attr-defined]
+
+    # Case 2 (3.1a): DB actually commits on server, then raises transport error on reply
+    # -> API recovers the committed row, preserves <doc_id>.pdf, enqueues, and returns 202!
+    def commit_succeeds_then_drops_reply():  # type: ignore[no-untyped-def]
+        gen = real_get_db()
+        session = next(gen)
+        orig_commit = session.commit
+
+        def commit_then_fail() -> None:
+            orig_commit()
+            raise OperationalError("COMMIT", {}, Exception("network ACK lost after commit"))
+
+        session.commit = commit_then_fail  # type: ignore[method-assign]
+        try:
+            yield session
+        finally:
+            session.commit = orig_commit  # type: ignore[method-assign]
+            gen.close()
+
+    db_client.app.dependency_overrides[documents_router.get_db] = commit_succeeds_then_drops_reply  # type: ignore[attr-defined]
+    try:
+        recovered = db_client.post(
+            f"/v1/collections/{col_id}/documents",
+            files={"file": ("ack_lost.pdf", _make_pdf("committed before drop"), "application/pdf")},
+            headers=headers,
+        )
+        assert recovered.status_code == 202, recovered.text
+        rec_id = recovered.json()["id"]
+        assert (upload_env.upload_dir / f"{rec_id}.pdf").is_file()
+        assert len(upload_env.enqueued) == 1
+        assert upload_env.enqueued[0]["job_id"] == rec_id
+    finally:
+        db_client.app.dependency_overrides[documents_router.get_db] = real_get_db  # type: ignore[attr-defined]
+
+    # Case 3 (3.1b): Commit fails AND verification db.get ALSO fails (outcome truly unknown)
+    # -> returns 500, cleans up any .tmp-* file, and PRESERVES <doc_id>.pdf!
+    def commit_and_verify_both_unreachable():  # type: ignore[no-untyped-def]
+        gen = real_get_db()
+        session = next(gen)
+        orig_commit = session.commit
+        orig_get = session.get
+        commit_failed = False
+
+        def fail_commit() -> None:
+            nonlocal commit_failed
+            commit_failed = True
+            raise OperationalError("COMMIT", {}, Exception("postgres down during commit"))
+
+        def fail_verify_get(entity: Any, ident: Any, **kwargs: Any) -> Any:
+            if commit_failed and entity is Document:
+                raise OperationalError("SELECT", {}, Exception("postgres still unreachable"))
+            return orig_get(entity, ident, **kwargs)
+
+        session.commit = fail_commit  # type: ignore[method-assign]
+        session.get = fail_verify_get  # type: ignore[method-assign]
+        try:
+            yield session
+        finally:
+            session.commit = orig_commit  # type: ignore[method-assign]
+            session.get = orig_get  # type: ignore[method-assign]
+            gen.close()
+
+    db_client.app.dependency_overrides[documents_router.get_db] = (  # type: ignore[attr-defined]
+        commit_and_verify_both_unreachable
+    )
+    try:
+        _assert_era8_error(
+            db_client.post(
+                f"/v1/collections/{col_id}/documents",
+                files={"file": ("unknown.pdf", _make_pdf("unknown outcome"), "application/pdf")},
+                headers=headers,
+            ),
+            500,
+            "internal_error",
+        )
+        names = [p.name for p in upload_env.upload_dir.iterdir()]
+        assert not any(name.startswith(".tmp-") for name in names)
+        # Both Case 2's committed file AND Case 3's preserved unknown-outcome file exist:
+        assert len(names) == 2
+    finally:
+        db_client.app.dependency_overrides[documents_router.get_db] = real_get_db  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------------------

@@ -25,7 +25,6 @@ from app.db.session import get_db
 from app.models import Collection, Document, DocumentStatus, User
 from app.schemas.common import Page
 from app.schemas.document import ChunkOut, DocumentOut
-from workers.ingestion.tasks import process_document
 from workers.queue import enqueue
 
 logger = logging.getLogger(__name__)
@@ -34,6 +33,8 @@ router = APIRouter(tags=["documents"], responses=error_responses(401, 404, 422))
 
 COLLECTION_NOT_FOUND = "Collection not found"
 DOCUMENT_NOT_FOUND = "Document not found"
+# Dùng dotted path để API không phải import các thư viện nặng của ingestion worker lúc khởi động.
+INGEST_TASK_PATH = "workers.ingestion.tasks.process_document"
 
 
 def _to_document_out(doc: Document) -> DocumentOut:
@@ -48,8 +49,7 @@ def _to_document_out(doc: Document) -> DocumentOut:
     )
 
 
-# Kiểm tra collection có tồn tại VÀ thuộc quyền sở hữu của user hiện tại hay không.
-# Trả chung lỗi 404 (thay vì 403) để không làm lộ sự tồn tại collection của user khác.
+# Kiểm tra collection thuộc đúng user hiện tại; trả 404 đồng nhất để không lộ ID của user khác.
 def _require_owned_collection(
     db: Session, collection_id: uuid.UUID, owner_id: uuid.UUID
 ) -> Collection:
@@ -64,16 +64,53 @@ def _require_owned_collection(
     return collection
 
 
-# Luồng xử lý Upload PDF và đẩy hàng đợi bất đồng bộ (POST /v1/collections/{id}/documents):
-# 1. Kiểm tra quyền sở hữu collection trước khi đọc/lưu file hoặc gọi queue (404 nếu sai).
-# 2. Stream file theo khối 64 KB ra file tạm, kiểm tra dung lượng/rỗng/PDF thật và tính SHA-256.
-# 3. Idempotency: nếu (collection_id, sha256) đã có sẵn thì xóa file tạm và trả lại bản ghi cũ,
-#    không tạo file trùng và không enqueue lại job (kể cả khi worker đang retry bản ghi failed).
-# 4. Chuyển file tạm sang "<doc_uuid>.pdf", lưu metadata trạng thái "queued" và db.commit()
-#    TRƯỚC khi gọi enqueue() để worker luôn đọc thấy bản ghi ngay khi nhận job.
-#    Nếu đụng độ upload song song (IntegrityError), dọn file thua cuộc và trả bản ghi thắng cuộc.
-# 5. Đẩy job vào hàng đợi Redis "ingestion"; nếu Redis lỗi mạng lúc enqueue thì giữ nguyên
-#    trạng thái "queued", ghi log nội bộ và vẫn trả 202 để Reconciler phục hồi (DESIGN.md §4.1).
+# Khi 2 request upload cùng 1 file đồng thời chạm uq_document_content, trả về bản ghi thắng cuộc.
+def _resolve_concurrent_upload(db: Session, collection_id: uuid.UUID, sha256: str) -> DocumentOut:
+    """Return the winning document when a concurrent upload hits uq_document_content."""
+    try:
+        winner = db.scalar(
+            select(Document).where(
+                Document.collection_id == collection_id,
+                Document.sha256 == sha256,
+            )
+        )
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Database error while resolving concurrent duplicate upload")
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "Failed to save document metadata",
+        ) from exc
+    if winner is not None:
+        return _to_document_out(winner)
+    raise HTTPException(status.HTTP_404_NOT_FOUND, COLLECTION_NOT_FOUND)
+
+
+# Chỉ xóa dest_path nếu xác nhận chắc chắn bản ghi chưa được commit trong PostgreSQL;
+# nếu commit thực chất đã xong hoặc kết quả bất định thì giữ nguyên file để tránh mất PDF.
+def _verify_committed_document(db: Session, doc_id: uuid.UUID, dest_path: Path) -> Document | None:
+    try:
+        persisted = db.get(Document, doc_id)
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception(
+            "Commit outcome unknown for uploaded document; preserving PDF file",
+            extra={"job_id": str(doc_id)},
+        )
+        return None
+    if persisted is not None:
+        logger.warning(
+            "Recovered uploaded document after ambiguous commit error",
+            extra={"job_id": str(doc_id)},
+        )
+        return persisted
+    cleanup_file(dest_path)
+    logger.exception("Database commit failed; cleaned up uncommitted PDF file")
+    return None
+
+
+# Tách rõ các pha Stage -> Dedupe -> Promote -> Flush -> Commit -> Enqueue (DESIGN.md §4.1):
+# không gọi db.refresh() sau commit và luôn dọn file tạm trong finally.
 @router.post(
     "/collections/{collection_id}/documents",
     response_model=DocumentOut,
@@ -90,28 +127,41 @@ def upload_document(
     _require_owned_collection(db, collection_id, user.id)
 
     settings = get_settings()
+    upload_dir = settings.upload_dir.resolve()
     staged = stage_pdf_upload(
         upload=file,
-        upload_dir=settings.upload_dir,
+        upload_dir=upload_dir,
         max_upload_mb=settings.max_upload_mb,
     )
 
-    # Idempotency check: same content in the same collection returns existing record
-    # without creating duplicate files or duplicate RQ jobs (NFR-04).
-    existing = db.scalar(
-        select(Document).where(
-            Document.collection_id == collection_id,
-            Document.sha256 == staged.sha256,
-        )
-    )
-    if existing is not None:
-        cleanup_file(staged.temp_path)
-        return _to_document_out(existing)
-
-    doc_id = uuid.uuid4()
-    dest_path: Path | None = None
     try:
-        dest_path = promote_staged_file(staged.temp_path, settings.upload_dir, doc_id)
+        try:
+            existing = db.scalar(
+                select(Document).where(
+                    Document.collection_id == collection_id,
+                    Document.sha256 == staged.sha256,
+                )
+            )
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logger.exception("Database error while checking duplicate document")
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Failed to save document metadata",
+            ) from exc
+        if existing is not None:
+            return _to_document_out(existing)
+
+        doc_id = uuid.uuid4()
+        try:
+            dest_path = promote_staged_file(staged.temp_path, upload_dir, doc_id)
+        except OSError as exc:
+            logger.exception("Storage error while moving staged PDF into upload_dir")
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Failed to store uploaded file",
+            ) from exc
+
         doc = Document(
             id=doc_id,
             owner_id=user.id,
@@ -123,49 +173,45 @@ def upload_document(
             storage_path=dest_path.as_posix(),
             status=DocumentStatus.QUEUED,
         )
-        db.add(doc)
-        # Commit metadata before enqueue so the worker immediately sees the row.
-        db.commit()
-        db.refresh(doc)
-    except IntegrityError:
-        # Concurrent upload of the same PDF hit uq_document_content: clean up our file
-        # and return the winning transaction's document record.
-        db.rollback()
+        try:
+            db.add(doc)
+            # INSERT ... RETURNING nạp sẵn created_at trong flush trước khi gửi COMMIT.
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            cleanup_file(dest_path)
+            return _resolve_concurrent_upload(db, collection_id, staged.sha256)
+        except SQLAlchemyError as exc:
+            db.rollback()
+            cleanup_file(dest_path)
+            logger.exception("Database error while flushing uploaded document metadata")
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                "Failed to save document metadata",
+            ) from exc
+
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            cleanup_file(dest_path)
+            return _resolve_concurrent_upload(db, collection_id, staged.sha256)
+        except SQLAlchemyError as exc:
+            db.rollback()
+            persisted = _verify_committed_document(db, doc_id, dest_path)
+            if persisted is None:
+                raise HTTPException(
+                    status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    "Failed to save document metadata",
+                ) from exc
+            doc = persisted
+    finally:
         cleanup_file(staged.temp_path)
-        cleanup_file(dest_path)
-        winner = db.scalar(
-            select(Document).where(
-                Document.collection_id == collection_id,
-                Document.sha256 == staged.sha256,
-            )
-        )
-        if winner is not None:
-            return _to_document_out(winner)
-        raise HTTPException(status.HTTP_404_NOT_FOUND, COLLECTION_NOT_FOUND) from None
-    except SQLAlchemyError as exc:
-        db.rollback()
-        cleanup_file(staged.temp_path)
-        cleanup_file(dest_path)
-        logger.exception("Database error while saving uploaded document metadata")
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "Failed to save document metadata",
-        ) from exc
-    except OSError as exc:
-        db.rollback()
-        cleanup_file(staged.temp_path)
-        cleanup_file(dest_path)
-        logger.exception("Storage error while moving staged PDF into upload_dir")
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "Failed to store uploaded file",
-        ) from exc
 
     try:
-        enqueue("ingestion", process_document, str(doc.id), job_id=str(doc.id))
+        enqueue("ingestion", INGEST_TASK_PATH, str(doc.id), job_id=str(doc.id))
     except Exception:
-        # Per DESIGN.md §4.1: do not overwrite status to failed (Redis may have accepted
-        # the job or a reconciler will pick up the queued row); log and still return 202.
+        # Per DESIGN.md §4.1: keep status=queued, log server-side, and still return 202.
         logger.exception(
             "Failed to enqueue ingestion job; document remains queued",
             extra={"job_id": str(doc.id)},
@@ -174,10 +220,7 @@ def upload_document(
     return _to_document_out(doc)
 
 
-# Logic liệt kê danh sách tài liệu trong một Collection (GET /v1/collections/{id}/documents):
-# 1. Xác minh collection tồn tại và thuộc về user hiện tại (trả 404 nếu sai).
-# 2. Tính tổng số tài liệu (Page.total) không phụ thuộc limit/offset.
-# 3. Truy vấn phân trang với thứ tự cố định (created_at DESC, id DESC) và ẩn storage_path.
+# Trả danh sách tài liệu phân trang ổn định (created_at DESC, id DESC) của collection thuộc user.
 @router.get("/collections/{collection_id}/documents", response_model=Page[DocumentOut])
 def list_documents(
     collection_id: uuid.UUID,
@@ -211,9 +254,7 @@ def list_documents(
     )
 
 
-# Logic đọc chi tiết & trạng thái xử lý của một tài liệu (GET /v1/documents/{id}):
-# Chỉ trả kết quả (queued / processing / ready / failed) nếu tài liệu thuộc đúng user hiện tại;
-# trả 404 đồng nhất nếu không tìm thấy hoặc thuộc về người dùng khác, không lộ storage_path.
+# Trả trạng thái xử lý tài liệu (queued/processing/ready/failed) nếu thuộc user; ẩn storage_path.
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: uuid.UUID,
