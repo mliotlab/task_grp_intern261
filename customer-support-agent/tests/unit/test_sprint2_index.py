@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 
 from support_agent.config import Settings
 from support_agent.llm import LLMResponse, MockLLM
-
 from support_agent.retrieval.ingest import build_index, chunk_text, load_documents
 from support_agent.retrieval.retriever import VectorRetriever
 
