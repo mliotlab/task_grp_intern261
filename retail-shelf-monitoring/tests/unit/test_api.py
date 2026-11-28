@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import services.api.main as api_main
 from services.api.main import (
     app,
     get_analysis_runner,
@@ -19,13 +20,14 @@ from services.api.main import (
 )
 from shelfmon.config import Settings, get_settings
 from shelfmon.persistence.image_storage import ImageStorage
-from shelfmon.schemas import AlertResponse, AnalysisResult, BoundingBox
+from shelfmon.schemas import AlertResponse, AnalysisResult, BoundingBox, ShelfRow
 
 
 def sample_result(
     *, analysis_id: str = "analysis-1", alert: bool = False, product_count: int = 1
 ) -> AnalysisResult:
     boxes = [BoundingBox(x1=1, y1=1, x2=8, y2=8, confidence=0.9)] if product_count else []
+    rows = [ShelfRow(index=0, y1=0, y2=10, boxes=boxes, fill_rate=0.5)] if boxes else []
     return AnalysisResult(
         analysis_id=analysis_id,
         store_id="S001",
@@ -33,7 +35,7 @@ def sample_result(
         model_version="fake-0",
         product_count=product_count,
         boxes=boxes,
-        rows=[],
+        rows=rows,
         gaps=[],
         fill_rate=0.5 if alert else 1.0,
         alert=alert,
@@ -66,7 +68,7 @@ class FakeRepository:
     ) -> None:
         self.saved.append((result, original_image_path, annotated_image_path, config_snapshot))
         if result.alert:
-            reason = "no_detection" if result.product_count == 0 else "low_fill"
+            reason = "no_detection" if not result.rows else "low_fill"
             self.alerts.append(
                 FakeAlert(f"alert-{len(self.alerts) + 1}", result.analysis_id, reason=reason)
             )
@@ -212,15 +214,21 @@ def test_analyze_alert_lifecycle_with_fake_pipeline(
         assert api_client.get("/v1/alerts?status=unresolved").json() == []
 
 
-def test_unavailable_default_annotator_returns_503_without_side_effects(
+def test_unavailable_model_returns_503_without_side_effects(
     api_client: TestClient,
     fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repository, image_storage = fake_api_dependencies
     real_storage = ImageStorage(tmp_path / "images")
     app.dependency_overrides[get_image_storage] = lambda: real_storage
-    app.dependency_overrides.pop(get_image_annotator)
+
+    def unavailable_model(*_args: object) -> None:
+        raise FileNotFoundError("weights unavailable")
+
+    monkeypatch.setattr(api_main, "_load_detector", unavailable_model)
+    app.dependency_overrides.pop(get_analysis_runner)
 
     response = api_client.post(
         "/v1/analyze",
@@ -229,7 +237,7 @@ def test_unavailable_default_annotator_returns_503_without_side_effects(
     )
 
     assert response.status_code == 503
-    assert response.json()["error"]["code"] == "ANNOTATION_NOT_READY"
+    assert response.json()["error"]["code"] == "ANALYSIS_NOT_READY"
     assert repository.saved == []
     assert image_storage.saved == []
     assert not (tmp_path / "images").exists()

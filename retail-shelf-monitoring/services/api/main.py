@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Literal
 
 import cv2
@@ -17,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from shelfmon import __version__
 from shelfmon.config import Settings, get_settings
+from shelfmon.inference.detector import Detector, load_detector
 from shelfmon.persistence.database import create_schema, get_db_session, get_engine
 from shelfmon.persistence.image_storage import ArtifactAlreadyExistsError, ImageStorage
 from shelfmon.persistence.repository import (
@@ -24,6 +28,8 @@ from shelfmon.persistence.repository import (
     MAX_UNRESOLVED_ALERT_LIMIT,
     PersistenceRepository,
 )
+from shelfmon.pipeline import analyze_image
+from shelfmon.postprocess.visualize import draw_annotations
 from shelfmon.schemas import (
     AlertResponse,
     AnalysisResult,
@@ -34,6 +40,7 @@ ALLOWED_CONTENT_TYPES = {"image/jpeg": ".jpg", "image/png": ".png"}
 STORE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 AnalysisRunner = Callable[[np.ndarray, str], AnalysisResult]
 ImageAnnotator = Callable[[np.ndarray, AnalysisResult], np.ndarray]
+logger = logging.getLogger(__name__)
 
 
 class APIError(Exception):
@@ -51,26 +58,41 @@ def get_image_storage() -> ImageStorage:
     return ImageStorage(get_settings().image_dir)
 
 
-def _analysis_not_configured(_: np.ndarray, __: str) -> AnalysisResult:
-    raise APIError(503, "ANALYSIS_NOT_READY", "The analysis pipeline is not configured yet.")
+@lru_cache(maxsize=1)
+def _load_detector(model_dir: Path, model_version: str, device: str, imgsz: int) -> Detector:
+    return load_detector(model_dir, version=model_version, device=device, imgsz=imgsz)
 
 
-def get_analysis_runner() -> AnalysisRunner:
-    """Phase 1 injection point; real #42 pipeline wiring is deferred."""
-    return _analysis_not_configured
+def _analysis_not_ready(_: np.ndarray, __: str) -> AnalysisResult:
+    raise APIError(503, "ANALYSIS_NOT_READY", "The analysis model is not available.")
+
+
+def get_analysis_runner(settings: Annotated[Settings, Depends(get_settings)]) -> AnalysisRunner:
+    """Build the real #42 runner while keeping a replaceable API dependency."""
+    try:
+        detector = _load_detector(
+            settings.model_dir,
+            settings.model_version,
+            settings.device,
+            settings.imgsz,
+        )
+    except Exception as exc:
+        logger.warning("Analysis model could not be loaded: %s", exc)
+        return _analysis_not_ready
+
+    return lambda image, store_id: analyze_image(image, store_id, detector, settings)
 
 
 def get_image_annotator() -> ImageAnnotator:
-    """Phase 1 injection point; real annotation awaits the #42 renderer."""
-
-    def annotate(_: np.ndarray, __: AnalysisResult) -> np.ndarray:
-        raise APIError(
-            503,
-            "ANNOTATION_NOT_READY",
-            "Image annotation is not available until the renderer is implemented.",
-        )
-
-    return annotate
+    """Provide #42's in-memory renderer through the replaceable API dependency."""
+    return lambda image, result: draw_annotations(
+        image,
+        result.boxes,
+        result.gaps,
+        fill_rate=result.fill_rate,
+        rows=result.rows,
+        alert=result.alert,
+    )
 
 
 def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
