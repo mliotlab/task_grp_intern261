@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "20" }
+        with: { node-version: "22" }
       - run: cp .env.example .env
       - run: docker compose up -d --build --wait
       - working-directory: enterprise-research-agent/e2e
