@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     PageParams,
     get_current_user,
-    get_current_user_id,
     not_implemented,
     page_params,
 )
@@ -92,8 +91,6 @@ def create_collection(
 @router.delete(
     "/{collection_id}", status_code=status.HTTP_204_NO_CONTENT, responses=error_responses(404)
 )
-def delete_collection(
-    collection_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)
-) -> None:
+def delete_collection(collection_id: uuid.UUID, user: User = Depends(get_current_user)) -> None:
     """TODO(FR-07): return 404 (not 403) for collections owned by someone else."""
     raise not_implemented("FR-06")

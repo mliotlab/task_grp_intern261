@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     PageParams,
     get_current_user,
-    get_current_user_id,
     not_implemented,
     page_params,
 )
@@ -157,7 +156,7 @@ def get_research(
 def list_research(
     q: str | None = Query(default=None, description="Search in questions (FR-08)"),
     page: PageParams = Depends(page_params),
-    user_id: uuid.UUID = Depends(get_current_user_id),
+    user: User = Depends(get_current_user),
 ) -> Page[ResearchOut]:
     raise not_implemented("FR-08")
 
@@ -167,9 +166,7 @@ def list_research(
     response_model=ResearchOut,
     responses=error_responses(404, 409, messages={409: "Job has already finished"}),
 )
-def cancel_research(
-    job_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)
-) -> ResearchOut:
+def cancel_research(job_id: uuid.UUID, user: User = Depends(get_current_user)) -> ResearchOut:
     raise not_implemented("FR-10")
 
 
@@ -179,7 +176,5 @@ def cancel_research(
     status_code=202,
     responses=error_responses(404, 409, messages={409: "Only failed jobs can be retried"}),
 )
-def retry_research(
-    job_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)
-) -> ResearchAccepted:
+def retry_research(job_id: uuid.UUID, user: User = Depends(get_current_user)) -> ResearchAccepted:
     raise not_implemented("FR-10")

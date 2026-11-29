@@ -6,7 +6,9 @@ import uuid
 
 from fastapi.testclient import TestClient
 
+from app.api.deps import get_current_user
 from app.core.security import create_access_token
+from app.models import User
 
 LIST_PATHS = ("/v1/collections", "/v1/collections/{collection_id}/documents", "/v1/research")
 
@@ -41,12 +43,14 @@ def test_unknown_route_uses_error_format(client: TestClient) -> None:
 
 
 def test_not_implemented_uses_error_format(client: TestClient) -> None:
-    # Delete collection is still a stub; a valid token gets past auth without a database.
-    token = create_access_token(str(uuid.uuid4()))
-    resp = client.delete(
-        f"/v1/collections/{uuid.uuid4()}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    client.app.dependency_overrides[get_current_user] = lambda: User(id=uuid.uuid4())
+    try:
+        resp = client.delete(
+            f"/v1/collections/{uuid.uuid4()}",
+            headers={"Authorization": f"Bearer {create_access_token(str(uuid.uuid4()))}"},
+        )
+    finally:
+        client.app.dependency_overrides.pop(get_current_user)
     _assert_error(resp, 501, "not_implemented")
 
 
