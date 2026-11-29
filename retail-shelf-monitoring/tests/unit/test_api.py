@@ -1,37 +1,392 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import services.api.main as api_main
+from services.api.main import (
+    app,
+    get_analysis_runner,
+    get_image_annotator,
+    get_image_storage,
+    get_repository,
+)
+from shelfmon.config import Settings, get_settings
+from shelfmon.persistence.image_storage import ImageStorage
+from shelfmon.schemas import AlertResponse, AnalysisResult, BoundingBox, ShelfRow
 
-def test_health(api_client: TestClient) -> None:
-    resp = api_client.get("/health")
-    assert resp.status_code == 200
-    body = resp.json()
+
+def sample_result(
+    *, analysis_id: str = "analysis-1", alert: bool = False, product_count: int = 1
+) -> AnalysisResult:
+    boxes = [BoundingBox(x1=1, y1=1, x2=8, y2=8, confidence=0.9)] if product_count else []
+    rows = [ShelfRow(index=0, y1=0, y2=10, boxes=boxes, fill_rate=0.5)] if boxes else []
+    return AnalysisResult(
+        analysis_id=analysis_id,
+        store_id="S001",
+        created_at=datetime.now(UTC),
+        model_version="fake-0",
+        product_count=product_count,
+        boxes=boxes,
+        rows=rows,
+        gaps=[],
+        fill_rate=0.5 if alert else 1.0,
+        alert=alert,
+        timings_ms={"inference": 1.0},
+    )
+
+
+@dataclass
+class FakeAlert:
+    alert_id: str
+    analysis_id: str
+    reason: str = "low_fill"
+    status: str = "unresolved"
+    created_at: datetime = datetime(2026, 1, 1, tzinfo=UTC)
+    resolved_at: datetime | None = None
+
+
+class FakeRepository:
+    def __init__(self) -> None:
+        self.saved: list[tuple[AnalysisResult, str, str, dict[str, Any]]] = []
+        self.alerts: list[FakeAlert] = []
+        self.requested_limits: list[int] = []
+
+    def save_analysis(
+        self,
+        result: AnalysisResult,
+        original_image_path: str,
+        annotated_image_path: str,
+        config_snapshot: dict[str, Any],
+    ) -> None:
+        self.saved.append((result, original_image_path, annotated_image_path, config_snapshot))
+        if result.alert:
+            reason = "no_detection" if not result.rows else "low_fill"
+            self.alerts.append(
+                FakeAlert(f"alert-{len(self.alerts) + 1}", result.analysis_id, reason=reason)
+            )
+
+    def list_unresolved_alerts(self, limit: int = 100) -> list[FakeAlert]:
+        self.requested_limits.append(limit)
+        return [alert for alert in self.alerts if alert.status == "unresolved"][:limit]
+
+    def resolve_alert(self, alert_id: str) -> FakeAlert | None:
+        for alert in self.alerts:
+            if alert.alert_id == alert_id:
+                alert.status = "resolved"
+                alert.resolved_at = datetime.now(UTC)
+                return alert
+        return None
+
+
+class FailingRepository(FakeRepository):
+    def save_analysis(
+        self,
+        result: AnalysisResult,
+        original_image_path: str,
+        annotated_image_path: str,
+        config_snapshot: dict[str, Any],
+    ) -> None:
+        raise RuntimeError("simulated database failure")
+
+
+class FakeImageStorage:
+    def __init__(self) -> None:
+        self.saved: list[tuple[str, str, bytes, str]] = []
+        self.removed: list[tuple[str, ...]] = []
+
+    def save(
+        self,
+        store_id: str,
+        analysis_id: str,
+        original_bytes: bytes,
+        annotated_image: np.ndarray,
+        extension: str,
+    ) -> tuple[str, str]:
+        self.saved.append((store_id, analysis_id, original_bytes, extension))
+        return f"{store_id}/{analysis_id}_original{extension}", (
+            f"{store_id}/{analysis_id}_annotated{extension}"
+        )
+
+    def remove(self, *relative_paths: str) -> None:
+        self.removed.append(relative_paths)
+
+
+@pytest.fixture
+def fake_api_dependencies(api_client: TestClient) -> tuple[FakeRepository, FakeImageStorage]:
+    repository = FakeRepository()
+    image_storage = FakeImageStorage()
+    result = sample_result()
+
+    app.dependency_overrides[get_repository] = lambda: repository
+    app.dependency_overrides[get_image_storage] = lambda: image_storage
+
+    def fake_runner(_image: np.ndarray, store_id: str) -> AnalysisResult:
+        return result.model_copy(update={"store_id": store_id})
+
+    app.dependency_overrides[get_analysis_runner] = lambda: fake_runner
+    app.dependency_overrides[get_image_annotator] = lambda: lambda image, _result: image.copy()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        database_url="sqlite+pysqlite:///:memory:", image_dir="/tmp/rsm-test-images"
+    )
+    yield repository, image_storage
+    app.dependency_overrides.clear()
+
+
+def encode_png() -> bytes:
+    success, encoded = cv2.imencode(".png", np.zeros((16, 16, 3), dtype=np.uint8))
+    assert success
+    return encoded.tobytes()
+
+
+def test_health(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    response = api_client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
     assert body["status"] == "ok"
     assert "model_version" in body
 
 
-def test_analyze_requires_image_and_store_id(api_client: TestClient) -> None:
-    assert api_client.post("/v1/analyze").status_code == 422
+def test_analyze_persists_result_handoff(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["analysis_id"] == "analysis-1"
+    assert len(repository.saved) == 1
+    assert repository.saved[0][1:3] == (
+        "S001/analysis-1_original.png",
+        "S001/analysis-1_annotated.png",
+    )
+    assert image_storage.saved[0][3] == ".png"
+    assert AnalysisResult.model_validate(response.json()).analysis_id == "analysis-1"
 
 
-@pytest.mark.skip(reason="TODO(FR-06, NFR-04): enable when input validation is implemented")
 @pytest.mark.parametrize(
-    ("filename", "content", "content_type", "expected"),
+    ("alert", "product_count", "expected_alert_count", "expected_reason"),
+    [(True, 1, 1, "low_fill"), (False, 1, 0, None), (True, 0, 1, "no_detection")],
+)
+def test_analyze_alert_lifecycle_with_fake_pipeline(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    alert: bool,
+    product_count: int,
+    expected_alert_count: int,
+    expected_reason: str | None,
+) -> None:
+    result = sample_result(alert=alert, product_count=product_count)
+    app.dependency_overrides[get_analysis_runner] = lambda: lambda _image, _store_id: result
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 200
+    assert AnalysisResult.model_validate(response.json()).alert is alert
+    alerts = api_client.get("/v1/alerts?status=unresolved").json()
+    assert len(alerts) == expected_alert_count
+    if expected_reason is not None:
+        assert AlertResponse.model_validate(alerts[0]).reason == expected_reason
+        assert alerts[0]["status"] == "unresolved"
+        resolved = api_client.patch(
+            f"/v1/alerts/{alerts[0]['alert_id']}", json={"status": "resolved"}
+        )
+        assert AlertResponse.model_validate(resolved.json()).resolved_at is not None
+        assert api_client.get("/v1/alerts?status=unresolved").json() == []
+
+
+def test_unavailable_model_returns_503_without_side_effects(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    real_storage = ImageStorage(tmp_path / "images")
+    app.dependency_overrides[get_image_storage] = lambda: real_storage
+
+    def unavailable_model(*_args: object) -> None:
+        raise FileNotFoundError("weights unavailable")
+
+    monkeypatch.setattr(api_main, "_load_detector", unavailable_model)
+    app.dependency_overrides.pop(get_analysis_runner)
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "ANALYSIS_NOT_READY"
+    assert repository.saved == []
+    assert image_storage.saved == []
+    assert not (tmp_path / "images").exists()
+
+
+def test_duplicate_analysis_id_returns_conflict_without_changing_existing_images(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    tmp_path: Path,
+) -> None:
+    repository, _ = fake_api_dependencies
+    storage = ImageStorage(tmp_path / "images")
+    original_path, annotated_path = storage.save(
+        "S001", "analysis-1", b"existing-original", np.zeros((4, 4, 3)), ".png"
+    )
+    app.dependency_overrides[get_image_storage] = lambda: storage
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "ANALYSIS_ID_COLLISION"
+    assert (tmp_path / "images" / original_path).read_bytes() == b"existing-original"
+    assert (tmp_path / "images" / annotated_path).exists()
+    assert repository.saved == []
+
+
+def test_analyze_requires_image_and_store_id(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    response = api_client.post("/v1/analyze")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "content_type", "expected", "code"),
     [
-        ("a.gif", b"GIF89a", "image/gif", 415),
-        ("a.jpg", b"not an image", "image/jpeg", 422),
-        ("a.jpg", b"0" * (11 * 1024 * 1024), "image/jpeg", 413),
+        ("a.gif", b"GIF89a", "image/gif", 415, "UNSUPPORTED_FORMAT"),
+        ("a.jpg", b"not an image", "image/jpeg", 422, "INVALID_IMAGE"),
+        (
+            "a.jpg",
+            b"0" * (10 * 1024 * 1024 + 1),
+            "image/jpeg",
+            413,
+            "IMAGE_TOO_LARGE",
+        ),
     ],
 )
-def test_bad_inputs_return_4xx(
-    api_client: TestClient, filename: str, content: bytes, content_type: str, expected: int
+def test_bad_inputs_return_standard_4xx(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    filename: str,
+    content: bytes,
+    content_type: str,
+    expected: int,
+    code: str,
 ) -> None:
-    resp = api_client.post(
+    response = api_client.post(
         "/v1/analyze",
         files={"image": (filename, content, content_type)},
         data={"store_id": "S001"},
     )
-    assert resp.status_code == expected
-    assert "detail" in resp.json()
+    assert response.status_code == expected
+    assert response.json()["error"]["code"] == code
+
+
+def test_invalid_store_id_is_rejected(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "../outside"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_persistence_failure_removes_saved_images(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    _, image_storage = fake_api_dependencies
+    app.dependency_overrides[get_repository] = lambda: FailingRepository()
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert len(image_storage.removed) == 1
+
+
+def test_alert_lifecycle_http_contract(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    repository, _ = fake_api_dependencies
+    repository.alerts.append(FakeAlert("alert-1", "analysis-1"))
+    alerts_response = api_client.get("/v1/alerts?status=unresolved")
+    assert alerts_response.status_code == 200
+    assert alerts_response.json()[0]["status"] == "unresolved"
+
+    resolve_response = api_client.patch("/v1/alerts/alert-1", json={"status": "resolved"})
+    assert resolve_response.status_code == 200
+    assert resolve_response.json()["status"] == "resolved"
+    resolved_at = datetime.fromisoformat(
+        resolve_response.json()["resolved_at"].replace("Z", "+00:00")
+    )
+    assert resolved_at.utcoffset() == UTC.utcoffset(resolved_at)
+    assert api_client.get("/v1/alerts?status=unresolved").json() == []
+
+
+def test_unresolved_alert_limit_is_bounded_and_validated(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    repository, _ = fake_api_dependencies
+    for index in range(3):
+        repository.alerts.append(FakeAlert(f"alert-{index}", f"analysis-{index}"))
+
+    default_response = api_client.get("/v1/alerts")
+    limited_response = api_client.get("/v1/alerts?limit=2")
+    invalid_response = api_client.get("/v1/alerts?limit=0")
+    excessive_response = api_client.get("/v1/alerts?limit=501")
+
+    assert default_response.status_code == 200
+    assert len(default_response.json()) == 3
+    assert repository.requested_limits[-2:] == [100, 2]
+    assert limited_response.status_code == 200
+    assert len(limited_response.json()) == 2
+    for response in (invalid_response, excessive_response):
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_resolve_unknown_alert_returns_404(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+) -> None:
+    response = api_client.patch("/v1/alerts/missing", json={"status": "resolved"})
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"

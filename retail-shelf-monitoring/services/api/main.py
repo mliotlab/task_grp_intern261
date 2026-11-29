@@ -1,27 +1,135 @@
-"""Shelf analysis API.  Run: uvicorn services.api.main:app --reload  →  http://localhost:8000/docs"""
+"""Shelf monitoring API. Run with ``uvicorn services.api.main:app``."""
 
 from __future__ import annotations
 
+import logging
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+import cv2
+import numpy as np
+from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.orm import Session
 
 from shelfmon import __version__
-from shelfmon.config import get_settings
-from shelfmon.schemas import AnalysisResult
+from shelfmon.config import Settings, get_settings
+from shelfmon.inference.detector import Detector, load_detector
+from shelfmon.persistence.database import create_schema, get_db_session, get_engine
+from shelfmon.persistence.image_storage import ArtifactAlreadyExistsError, ImageStorage
+from shelfmon.persistence.repository import (
+    DEFAULT_UNRESOLVED_ALERT_LIMIT,
+    MAX_UNRESOLVED_ALERT_LIMIT,
+    PersistenceRepository,
+)
+from shelfmon.pipeline import analyze_image
+from shelfmon.postprocess.visualize import draw_annotations
+from shelfmon.schemas import (
+    AlertResponse,
+    AnalysisResult,
+    ResolveAlertRequest,
+)
 
-ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png"}
+ALLOWED_CONTENT_TYPES = {"image/jpeg": ".jpg", "image/png": ".png"}
+STORE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+AnalysisRunner = Callable[[np.ndarray, str], AnalysisResult]
+ImageAnnotator = Callable[[np.ndarray, AnalysisResult], np.ndarray]
+logger = logging.getLogger(__name__)
+
+
+class APIError(Exception):
+    def __init__(self, status_code: int, code: str, message: str) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+def get_repository(session: Annotated[Session, Depends(get_db_session)]) -> PersistenceRepository:
+    return PersistenceRepository(session)
+
+
+def get_image_storage() -> ImageStorage:
+    return ImageStorage(get_settings().image_dir)
+
+
+@lru_cache(maxsize=1)
+def _load_detector(model_dir: Path, model_version: str, device: str, imgsz: int) -> Detector:
+    return load_detector(model_dir, version=model_version, device=device, imgsz=imgsz)
+
+
+def _analysis_not_ready(_: np.ndarray, __: str) -> AnalysisResult:
+    raise APIError(503, "ANALYSIS_NOT_READY", "The analysis model is not available.")
+
+
+def get_analysis_runner(settings: Annotated[Settings, Depends(get_settings)]) -> AnalysisRunner:
+    """Build the real #42 runner while keeping a replaceable API dependency."""
+    try:
+        detector = _load_detector(
+            settings.model_dir,
+            settings.model_version,
+            settings.device,
+            settings.imgsz,
+        )
+    except Exception as exc:
+        logger.warning("Analysis model could not be loaded: %s", exc)
+        return _analysis_not_ready
+
+    return lambda image, store_id: analyze_image(image, store_id, detector, settings)
+
+
+def get_image_annotator() -> ImageAnnotator:
+    """Provide #42's in-memory renderer through the replaceable API dependency."""
+    return lambda image, result: draw_annotations(
+        image,
+        result.boxes,
+        result.gaps,
+        fill_rate=result.fill_rate,
+        rows=result.rows,
+        alert=result.alert,
+    )
+
+
+def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": code, "message": message}},
+    )
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()
+    create_schema(get_engine(settings.database_url))
+    yield
+
 
 app = FastAPI(
     title="Retail Shelf Monitoring API",
     version=__version__,
-    description="Detect products and empty gaps on shelf photos; compute fill rate; raise alerts.",
+    description="Analyze shelf photos and manage low-stock alerts.",
+    lifespan=lifespan,
 )
 
 
-def not_implemented(requirement: str) -> HTTPException:
-    return HTTPException(status_code=501, detail=f"Not implemented yet ({requirement})")
+@app.exception_handler(APIError)
+async def handle_api_error(_: Request, exc: APIError) -> JSONResponse:
+    return _error_response(exc.status_code, exc.code, exc.message)
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_validation_error(_: Request, __: RequestValidationError) -> JSONResponse:
+    return _error_response(422, "VALIDATION_ERROR", "Request fields are invalid.")
+
+
+@app.exception_handler(Exception)
+async def handle_unexpected_error(_: Request, __: Exception) -> JSONResponse:
+    return _error_response(500, "INTERNAL_ERROR", "An unexpected server error occurred.")
 
 
 @app.get("/health", tags=["ops"])
@@ -31,18 +139,99 @@ def health() -> dict[str, str]:
 
 
 @app.post("/v1/analyze", response_model=AnalysisResult, tags=["analysis"])
-async def analyze(
-    image: UploadFile = File(..., description="JPG or PNG, ≤ 10 MB"),
-    store_id: str = Form(..., min_length=1, max_length=64),
+def analyze(
+    image: Annotated[UploadFile, File(description="JPG or PNG, ≤ 10 MB")],
+    store_id: Annotated[str, Form(min_length=1, max_length=64)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    runner: Annotated[AnalysisRunner, Depends(get_analysis_runner)],
+    annotator: Annotated[ImageAnnotator, Depends(get_image_annotator)],
+    repository: Annotated[PersistenceRepository, Depends(get_repository)],
+    image_storage: Annotated[ImageStorage, Depends(get_image_storage)],
 ) -> AnalysisResult:
-    """TODO(FR-01, FR-05, FR-06, NFR-05):
-    1. reject wrong content type (415), > MAX_UPLOAD_MB (413) and undecodable images (422),
-       each with a clear message;
-    2. decode with cv2.imdecode; call pipeline.analyze_image(image, store_id, detector, settings);
-    3. save original + annotated image and the result row (SQLAlchemy); maybe send webhook;
-    4. log request_id, per-step timings, box count and model version as JSON.
-    """
-    raise not_implemented("FR-01")
+    if image.content_type not in ALLOWED_CONTENT_TYPES:
+        raise APIError(415, "UNSUPPORTED_FORMAT", "Only JPG and PNG images are supported.")
+    if not STORE_ID_PATTERN.fullmatch(store_id):
+        raise APIError(
+            422,
+            "VALIDATION_ERROR",
+            "store_id must contain only letters, digits, '_' or '-'.",
+        )
+
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    image_bytes = image.file.read(max_bytes + 1)
+    if len(image_bytes) > max_bytes:
+        raise APIError(
+            413,
+            "IMAGE_TOO_LARGE",
+            f"Image exceeds the {settings.max_upload_mb} MB limit.",
+        )
+
+    decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if decoded is None:
+        raise APIError(422, "INVALID_IMAGE", "The uploaded image could not be decoded.")
+
+    try:
+        result = runner(decoded, store_id)
+        annotated = annotator(decoded, result)
+        original_path, annotated_path = image_storage.save(
+            store_id,
+            result.analysis_id,
+            image_bytes,
+            annotated,
+            ALLOWED_CONTENT_TYPES[image.content_type],
+        )
+        try:
+            repository.save_analysis(
+                result,
+                original_path,
+                annotated_path,
+                {
+                    "conf_threshold": settings.conf_threshold,
+                    "gap_width_multiplier": settings.gap_width_multiplier,
+                    "fill_rate_alert_threshold": settings.fill_rate_alert_threshold,
+                    "max_image_side": settings.max_image_side,
+                },
+            )
+        except Exception:
+            image_storage.remove(original_path, annotated_path)
+            raise
+    except APIError:
+        raise
+    except ArtifactAlreadyExistsError as exc:
+        raise APIError(
+            409,
+            "ANALYSIS_ID_COLLISION",
+            "Analysis ID already has stored image artifacts.",
+        ) from exc
+    except Exception as exc:
+        raise APIError(500, "INTERNAL_ERROR", "Analysis or persistence failed.") from exc
+
+    return result
+
+
+@app.get("/v1/alerts", response_model=list[AlertResponse], tags=["alerts"])
+def list_unresolved_alerts(
+    repository: Annotated[PersistenceRepository, Depends(get_repository)],
+    status: Annotated[Literal["unresolved"], Query()] = "unresolved",
+    limit: Annotated[
+        int,
+        Query(ge=1, le=MAX_UNRESOLVED_ALERT_LIMIT),
+    ] = DEFAULT_UNRESOLVED_ALERT_LIMIT,
+) -> list[AlertResponse]:
+    alerts = repository.list_unresolved_alerts(limit=limit)
+    return [AlertResponse.model_validate(alert) for alert in alerts]
+
+
+@app.patch("/v1/alerts/{alert_id}", response_model=AlertResponse, tags=["alerts"])
+def resolve_alert(
+    alert_id: str,
+    payload: ResolveAlertRequest,
+    repository: Annotated[PersistenceRepository, Depends(get_repository)],
+) -> AlertResponse:
+    alert = repository.resolve_alert(alert_id)
+    if alert is None:
+        raise APIError(404, "NOT_FOUND", "Alert not found.")
+    return AlertResponse.model_validate(alert)
 
 
 @app.get("/v1/analyses", response_model=list[AnalysisResult], tags=["analysis"])
@@ -50,11 +239,11 @@ def list_analyses(
     store_id: str | None = Query(default=None),
     since: datetime | None = Query(default=None),
     until: datetime | None = Query(default=None),
-    limit: int = Query(default=50, le=500),
+    limit: int = Query(default=50, le=500, ge=1),
 ) -> list[AnalysisResult]:
-    raise not_implemented("FR-05")
+    raise APIError(501, "NOT_IMPLEMENTED", "Analysis history endpoint is outside issue #40 scope.")
 
 
 @app.get("/v1/analyses/{analysis_id}/image", response_class=FileResponse, tags=["analysis"])
 def get_annotated_image(analysis_id: str) -> FileResponse:
-    raise not_implemented("FR-02")
+    raise APIError(501, "NOT_IMPLEMENTED", "Image retrieval endpoint is outside issue #40 scope.")
