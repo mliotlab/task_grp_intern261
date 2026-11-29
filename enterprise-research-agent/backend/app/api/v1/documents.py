@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     PageParams,
     get_current_user,
-    get_current_user_id,
     not_implemented,
     page_params,
 )
@@ -274,6 +273,6 @@ def get_document(
 
 
 @router.get("/chunks/{chunk_id}", response_model=ChunkOut)
-def get_chunk(chunk_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id)) -> ChunkOut:
+def get_chunk(chunk_id: uuid.UUID, user: User = Depends(get_current_user)) -> ChunkOut:
     """Source passage behind a citation – the UI opens this when a citation is clicked (FR-06)."""
     raise not_implemented("FR-06")
