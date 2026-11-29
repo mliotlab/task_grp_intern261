@@ -36,24 +36,36 @@ không chấm mức độ nguồn hỗ trợ từng nhận định.
 tra trạng thái/attempt trước khi lưu thành công. Phần này không ghi ResearchJob
 hay thay đổi các quy tắc retry của RQ.
 
-## Kiểm tra
+## Kiểm thử tự động — chuyển sang ERA-45
 
-Tại `backend/`, sau khi cài `.[dev,ingest,llm]`:
+Bộ unit/integration tests của Part A được tách sang task ERA-45. Hai file dưới đây
+đã được gỡ khỏi phạm vi PR Part A và sẽ được đưa trở lại trong PR kiểm thử:
+
+- `backend/tests/unit/test_citations.py`
+- `backend/tests/integration/test_research_pipeline.py`
+
+**Chỉ chạy các lệnh sau khi hai file test đã được khôi phục ở ERA-45.** Tại
+`backend/`, sau khi cài `.[dev,ingest,llm]`:
 
 ```bash
 python -m pytest -q tests/unit/test_citations.py
 python -m pytest -q tests/integration/test_research_pipeline.py
 ```
 
-Integration test yêu cầu `APP_ENV=test`, `DATABASE_URL` trỏ tới PostgreSQL/pgvector
+Integration test này yêu cầu `APP_ENV=test`, `DATABASE_URL` trỏ tới PostgreSQL/pgvector
 test đang chạy và user có quyền tạo DB. Fixture ERA-32 tạo DB ngẫu nhiên, chạy
 Alembic rồi xóa đúng DB tạm khi xong. Không dùng DB dev/production để thử migration.
 
-Test trọn luồng Part A dùng PostgreSQL thật và hybrid retrieval thật. Query embedding
+Bộ test đã viết dùng PostgreSQL thật và hybrid retrieval thật. Query embedding
 được mock **tại `workers.research.retrieve.embed_query`** bằng vector cố định khác
-zero, 384 chiều; model dùng MockAdapter. Không gọi Gemini, tải model E5, cần API key
-hay Redis. Có các case: thành công với metadata citation, corpus rỗng và collection
-của người khác; tài liệu chưa ready/của người khác không lọt vào báo cáo.
+zero, 384 chiều; model dùng MockAdapter. Các case gồm: thành công với metadata
+citation, corpus rỗng và collection của người khác; tài liệu chưa ready/của người
+khác không lọt vào báo cáo. Lượt chạy không cần API key, Gemini thật, model E5 hay Redis.
+
+Trước khi tách test, đã ghi nhận **30 unit tests citation và 3 integration tests
+Part A pass**. Đây là kết quả kiểm chứng trước đó, không có nghĩa PR Part A hiện
+còn chứa hoặc CI đang chạy hai file test này. ERA-45 cần khôi phục và chạy lại
+chúng cùng bộ test mở rộng.
 
 Đây là integration test từ câu hỏi tới báo cáo/citation, chưa phải luồng web/API/RQ
 xuyên suốt. Luồng đó cần Part B và ERA-34; phục hồi crash cần ERA-55.
