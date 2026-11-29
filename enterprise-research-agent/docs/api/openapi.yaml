@@ -630,6 +630,8 @@ paths:
       tags:
       - research
       summary: Create Research
+      description: Create a queued research job for a collection owned by the caller
+        and enqueue it for the research worker.
       operationId: create_research_v1_research_post
       security:
       - HTTPBearer: []
@@ -764,6 +766,8 @@ paths:
       tags:
       - research
       summary: Get Research
+      description: Return status, steps, report and citations of a research job owned
+        by the caller.
       operationId: get_research_v1_research__job_id__get
       security:
       - HTTPBearer: []

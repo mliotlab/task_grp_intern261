@@ -19,6 +19,7 @@ from app.api.deps import (
     page_params,
 )
 from app.api.errors import error_responses
+from app.core.logging import job_id_var, request_id_var
 from app.db.session import get_db
 from app.models import Collection, Document, ResearchJob, User
 from app.schemas.common import Page
@@ -30,9 +31,10 @@ from app.schemas.research import (
     StepOut,
 )
 from workers.queue import enqueue
-from workers.research.tasks import run_research
 
 logger = logging.getLogger(__name__)
+
+RESEARCH_TASK_PATH = "workers.research.tasks.run_research"
 
 router = APIRouter(prefix="/research", tags=["research"], responses=error_responses(401, 422))
 
@@ -96,6 +98,8 @@ def _out(db: Session, job: ResearchJob) -> ResearchOut:
     response_model=ResearchAccepted,
     status_code=status.HTTP_202_ACCEPTED,
     responses=error_responses(404),
+    description="Create a queued research job for a collection owned by the caller and "
+    "enqueue it for the research worker.",
 )
 def create_research(
     body: ResearchCreate,
@@ -110,18 +114,32 @@ def create_research(
     if collection is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Collection not found")
 
-    job = ResearchJob(owner_id=user.id, collection_id=collection.id, question=body.question.strip())
+    job = ResearchJob(owner_id=user.id, collection_id=collection.id, question=body.question)
     db.add(job)
     db.commit()
 
+    token = job_id_var.set(str(job.id))
     try:
-        enqueue("research", run_research, str(job.id), job_id=str(job.id))
+        enqueue(
+            "research",
+            RESEARCH_TASK_PATH,
+            str(job.id),
+            job_id=str(job.id),
+            meta={"request_id": request_id_var.get()},
+        )
     except Exception:
         logger.exception("Could not enqueue research job", extra={"step": "enqueue"})
+    finally:
+        job_id_var.reset(token)
     return ResearchAccepted(job_id=job.id, status=job.status)
 
 
-@router.get("/{job_id}", response_model=ResearchOut, responses=error_responses(404))
+@router.get(
+    "/{job_id}",
+    response_model=ResearchOut,
+    responses=error_responses(404),
+    description="Return status, steps, report and citations of a research job owned by the caller.",
+)
 def get_research(
     job_id: uuid.UUID,
     user: User = Depends(get_current_user),

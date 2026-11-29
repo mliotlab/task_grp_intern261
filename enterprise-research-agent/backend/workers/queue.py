@@ -27,6 +27,7 @@ def enqueue(
     func: Callable[..., Any] | str,
     *args: Any,
     job_id: str | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> str:
     """Enqueue with retries (NFR-04).
 
@@ -40,5 +41,6 @@ def enqueue(
         job_id=job_id,
         retry=Retry(max=settings.job_max_retries, interval=[10, 30]),
         job_timeout=600,
+        meta=meta,
     )
     return job.id

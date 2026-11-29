@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.models.research import JobStatus
 
 
 class ResearchCreate(BaseModel):
-    question: str = Field(min_length=10, max_length=2000)
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)
+    ]
     collection_id: uuid.UUID
     web_search: bool = Field(default=False, description="FR-11 (Could)")
 

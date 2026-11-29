@@ -11,6 +11,7 @@ from rq.job import Job
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core.logging import job_id_var
 from app.core.security import create_access_token
 from app.models import Collection, Document, JobStatus, ResearchJob, User
 from workers.queue import get_redis
@@ -78,7 +79,8 @@ def test_submit_creates_queued_job_and_enqueues_it(
     alice = login("alice@example.com")
     collection_id = make_collection("alice@example.com")
 
-    resp = _submit(db_client, alice, collection_id, question=f"  {QUESTION}  ")
+    headers = {**alice, "X-Request-ID": "req-era34-submit"}
+    resp = _submit(db_client, headers, collection_id, question=f"  {QUESTION}  ")
     assert resp.status_code == 202
     body = resp.json()
     assert body["status"] == "queued"
@@ -97,6 +99,7 @@ def test_submit_creates_queued_job_and_enqueues_it(
     assert queued.origin == "research"
     assert queued.func_name == "workers.research.tasks.run_research"
     assert queued.args == (job_id,)
+    assert queued.meta["request_id"] == "req-era34-submit"
 
 
 def test_get_returns_queued_job_right_after_submit(
@@ -274,6 +277,8 @@ def test_missing_or_invalid_token_is_401(
     "body",
     [
         {"question": "too short", "collection_id": str(uuid.uuid4())},
+        {"question": " " * 10, "collection_id": str(uuid.uuid4())},
+        {"question": "    abc     ", "collection_id": str(uuid.uuid4())},
         {"question": "x" * 2001, "collection_id": str(uuid.uuid4())},
         {"question": QUESTION, "collection_id": "not-a-uuid"},
         {"question": QUESTION},
@@ -295,7 +300,10 @@ def test_invalid_job_id_is_422(db_client: TestClient, login) -> None:
 def test_submit_succeeds_even_if_queue_is_down(
     db_client: TestClient, login, make_collection, monkeypatch
 ) -> None:
+    seen_job_ids = []
+
     def broken_enqueue(*args, **kwargs):
+        seen_job_ids.append(job_id_var.get())
         raise ConnectionError("redis down")
 
     monkeypatch.setattr("app.api.v1.research.enqueue", broken_enqueue)
@@ -303,4 +311,6 @@ def test_submit_succeeds_even_if_queue_is_down(
     resp = _submit(db_client, alice, make_collection("alice@example.com"))
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
+    assert seen_job_ids == [job_id]
+    assert job_id_var.get() is None
     assert db_client.get(f"/v1/research/{job_id}", headers=alice).json()["status"] == "queued"
