@@ -7,14 +7,14 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sqlalchemy import delete, select
+from rq import get_current_job
+from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
 from app.core.logging import job_id_var
@@ -23,7 +23,6 @@ from app.models.document import Chunk, Document, DocumentStatus
 from workers.embedding import embed_chunks
 
 logger = logging.getLogger(__name__)
-STALE_AFTER = timedelta(seconds=700)
 
 
 @dataclass(frozen=True)
@@ -156,28 +155,30 @@ def process_file(path: str, content_type: str) -> list[EmbeddedChunk]:
 # ============================================================
 
 
-def _mark_document_failed(
+PERMANENT_ERRORS = (FileNotFoundError, LookupError, ValueError)
+
+
+def _record_failure(
     document_id: uuid.UUID,
+    attempt: int,
     error: Exception,
-) -> None:
-    """Persist failure status in a separate database transaction."""
-
+    retry: bool,
+) -> bool:
     with get_sessionmaker()() as db:
-        document = db.execute(
-            select(Document).where(Document.id == document_id).with_for_update()
-        ).scalar_one_or_none()
-
-        if document is None:
-            return
-
-        # Do not overwrite a successful result.
-        if document.status == DocumentStatus.READY:
-            return
-
-        document.status = DocumentStatus.FAILED
-        document.error = f"{type(error).__name__}: {error}"
-
+        result = db.execute(
+            update(Document)
+            .where(
+                Document.id == document_id,
+                Document.status == DocumentStatus.PROCESSING,
+                Document.attempts == attempt,
+            )
+            .values(
+                status=DocumentStatus.QUEUED if retry else DocumentStatus.FAILED,
+                error=f"{type(error).__name__}: {error}",
+            )
+        )
         db.commit()
+        return result.rowcount == 1
 
 
 # ============================================================
@@ -188,11 +189,21 @@ def _mark_document_failed(
 def process_document(document_id: str) -> None:
     """Execute the complete ingestion pipeline for one document."""
 
-    job_id_var.set(document_id)
+    token = job_id_var.set(document_id)
+    try:
+        _process_document(document_id)
+    finally:
+        job_id_var.reset(token)
 
+
+def _process_document(document_id: str) -> None:
+    rq_job = get_current_job()
+    rq_has_retries = rq_job is not None and rq_job.should_retry
     started_at = time.perf_counter()
-    claimed = False
-    strategy = get_settings().chunk_strategy
+    attempt: int | None = None
+    settings = get_settings()
+    max_attempts = 1 + settings.job_max_retries
+    strategy = settings.chunk_strategy
 
     try:
         document_uuid = uuid.UUID(document_id)
@@ -209,23 +220,24 @@ def process_document(document_id: str) -> None:
             if document is None:
                 raise LookupError(f"Document not found: {document_id}")
 
-            if document.status == DocumentStatus.READY:
+            if document.status != DocumentStatus.QUEUED:
                 logger.info(
-                    "Document already processed, skipping",
-                    extra={"step": "skip"},
+                    "Document is not queued, skipping",
+                    extra={"step": "skip", "status": document.status.value},
                 )
                 return
 
-            if document.status == DocumentStatus.PROCESSING:
-                age = datetime.now(UTC) - document.updated_at
-                if age < STALE_AFTER:
-                    logger.info(
-                        "Document is already being processed, skipping",
-                        extra={"step": "skip"},
-                    )
-                    return
-                logger.warning("Reclaiming stale PROCESSING document", extra={"step": "reclaim"})
+            if document.attempts >= max_attempts:
+                document.status = DocumentStatus.FAILED
+                document.error = (
+                    document.error
+                    or f"Ingestion did not finish after {document.attempts} attempts."
+                )
+                db.commit()
+                logger.warning("Document attempt budget exhausted", extra={"step": "skip"})
+                return
 
+            document.attempts += 1
             document.status = DocumentStatus.PROCESSING
             document.error = None
 
@@ -233,7 +245,7 @@ def process_document(document_id: str) -> None:
             content_type = document.content_type
 
             db.commit()
-            claimed = True
+            attempt = document.attempts
 
         logger.info(
             "Document processing started",
@@ -270,8 +282,12 @@ def process_document(document_id: str) -> None:
             if document is None:
                 raise LookupError(f"Document was deleted during processing: {document_id}")
 
-            if document.status != DocumentStatus.PROCESSING:
-                raise RuntimeError("Document status changed unexpectedly during processing.")
+            if document.status != DocumentStatus.PROCESSING or document.attempts != attempt:
+                logger.warning(
+                    "Document claim was superseded, discarding result",
+                    extra={"step": "superseded"},
+                )
+                return
 
             db.execute(delete(Chunk).where(Chunk.document_id == document_uuid))
 
@@ -307,20 +323,24 @@ def process_document(document_id: str) -> None:
         )
 
     except Exception as exc:
-        # Step 5: Handle failure
-        if claimed:
-            try:
-                _mark_document_failed(document_uuid, exc)
-            except Exception:
-                logger.exception(
-                    "Failed to update document failure status",
-                    extra={"step": "mark_failed"},
-                )
+        if attempt is None:
+            logger.exception("Document ingestion failed", extra={"step": "failed"})
+            raise
+
+        retry = rq_has_retries and attempt < max_attempts and not isinstance(exc, PERMANENT_ERRORS)
+        try:
+            recorded = _record_failure(document_uuid, attempt, exc, retry)
+        except Exception:
+            logger.exception(
+                "Failed to update document failure status",
+                extra={"step": "mark_failed"},
+            )
+            raise exc from None
 
         logger.exception(
             "Document ingestion failed",
-            extra={"step": "failed"},
+            extra={"step": "failed", "status": "queued" if retry else "failed"},
         )
 
-        # Re-raise so RQ can apply its retry policy.
-        raise
+        if retry and recorded:
+            raise

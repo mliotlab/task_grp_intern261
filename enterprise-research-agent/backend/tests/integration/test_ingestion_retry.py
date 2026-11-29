@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import hashlib
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models import Collection, Document, DocumentStatus, User
+from app.models.document import EMBEDDING_DIM, Chunk
+from workers.ingestion import tasks
+from workers.ingestion.tasks import EmbeddedChunk, process_document
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def factory(migrated_engine: Any, monkeypatch: pytest.MonkeyPatch) -> sessionmaker[Session]:
+    maker = sessionmaker(bind=migrated_engine, expire_on_commit=False)
+    monkeypatch.setattr(tasks, "get_sessionmaker", lambda: maker)
+    return maker
+
+
+@pytest.fixture
+def make_document(factory: sessionmaker[Session], tmp_path: Path):
+    def _make(status: DocumentStatus = DocumentStatus.QUEUED, attempts: int = 0) -> str:
+        pdf = tmp_path / f"{uuid.uuid4().hex}.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        with factory() as db:
+            user = User(email=f"{uuid.uuid4().hex[:8]}@example.com", password_hash=uuid.uuid4().hex)
+            db.add(user)
+            db.flush()
+            collection = Collection(owner_id=user.id, name="Retry")
+            db.add(collection)
+            db.flush()
+            doc = Document(
+                owner_id=user.id,
+                collection_id=collection.id,
+                filename="a.pdf",
+                content_type="application/pdf",
+                size_bytes=8,
+                sha256=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+                storage_path=str(pdf),
+                status=status,
+                attempts=attempts,
+            )
+            db.add(doc)
+            db.commit()
+            return str(doc.id)
+
+    return _make
+
+
+def _rq(monkeypatch: pytest.MonkeyPatch, retries_left: int | None) -> None:
+    job = None if retries_left is None else SimpleNamespace(should_retry=retries_left > 0)
+    monkeypatch.setattr(tasks, "get_current_job", lambda: job)
+
+
+def _fail_with(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def boom(path: str, content_type: str) -> list[EmbeddedChunk]:
+        raise error
+
+    monkeypatch.setattr(tasks, "process_file", boom)
+
+
+def _row(factory: sessionmaker[Session], doc_id: str) -> tuple[DocumentStatus, int, str | None]:
+    with factory() as db:
+        doc = db.get(Document, uuid.UUID(doc_id))
+        return doc.status, doc.attempts, doc.error
+
+
+def test_retryable_error_with_retries_left_requeues_and_raises(
+    factory, make_document, monkeypatch
+) -> None:
+    doc_id = make_document()
+    _rq(monkeypatch, retries_left=2)
+    _fail_with(monkeypatch, ConnectionError("embedding service down"))
+    with pytest.raises(ConnectionError):
+        process_document(doc_id)
+    assert _row(factory, doc_id) == (
+        DocumentStatus.QUEUED,
+        1,
+        "ConnectionError: embedding service down",
+    )
+
+
+def test_last_attempt_marks_failed_without_raising(factory, make_document, monkeypatch) -> None:
+    doc_id = make_document(attempts=2)
+    _rq(monkeypatch, retries_left=1)
+    _fail_with(monkeypatch, ConnectionError("embedding service down"))
+    process_document(doc_id)
+    assert _row(factory, doc_id) == (
+        DocumentStatus.FAILED,
+        3,
+        "ConnectionError: embedding service down",
+    )
+
+
+@pytest.mark.parametrize("retries_left", [None, 0])
+def test_no_rq_retry_left_marks_failed(factory, make_document, monkeypatch, retries_left) -> None:
+    doc_id = make_document()
+    _rq(monkeypatch, retries_left=retries_left)
+    _fail_with(monkeypatch, ConnectionError("down"))
+    process_document(doc_id)
+    assert _row(factory, doc_id)[:2] == (DocumentStatus.FAILED, 1)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ValueError("No extractable text found in the document."), FileNotFoundError("gone")],
+)
+def test_permanent_error_fails_on_first_attempt(factory, make_document, monkeypatch, error) -> None:
+    doc_id = make_document()
+    _rq(monkeypatch, retries_left=2)
+    _fail_with(monkeypatch, error)
+    process_document(doc_id)
+    status, attempts, message = _row(factory, doc_id)
+    assert (status, attempts) == (DocumentStatus.FAILED, 1)
+    assert message is not None and type(error).__name__ in message
+
+
+def test_retry_after_requeue_succeeds_and_clears_error(factory, make_document, monkeypatch) -> None:
+    doc_id = make_document()
+    _rq(monkeypatch, retries_left=2)
+    _fail_with(monkeypatch, ConnectionError("down"))
+    with pytest.raises(ConnectionError):
+        process_document(doc_id)
+
+    chunk = EmbeddedChunk(0, "AC-2 account management", 1, None, [0.0] * EMBEDDING_DIM)
+    monkeypatch.setattr(tasks, "process_file", lambda path, content_type: [chunk])
+    process_document(doc_id)
+    assert _row(factory, doc_id) == (DocumentStatus.READY, 2, None)
+    with factory() as db:
+        count = db.scalar(select(func.count()).where(Chunk.document_id == uuid.UUID(doc_id)))
+    assert count == 1
+
+
+@pytest.mark.parametrize(
+    "status", [DocumentStatus.PROCESSING, DocumentStatus.READY, DocumentStatus.FAILED]
+)
+def test_only_queued_documents_are_claimed(factory, make_document, monkeypatch, status) -> None:
+    doc_id = make_document(status=status, attempts=1)
+    _rq(monkeypatch, retries_left=2)
+    _fail_with(monkeypatch, AssertionError("must not run"))
+    process_document(doc_id)
+    assert _row(factory, doc_id) == (status, 1, None)
+
+
+def test_queued_document_over_attempt_budget_is_failed(factory, make_document, monkeypatch) -> None:
+    doc_id = make_document(attempts=3)
+    _rq(monkeypatch, retries_left=2)
+    _fail_with(monkeypatch, AssertionError("must not run"))
+    process_document(doc_id)
+    assert _row(factory, doc_id) == (
+        DocumentStatus.FAILED,
+        3,
+        "Ingestion did not finish after 3 attempts.",
+    )
+
+
+def test_superseded_claim_does_not_overwrite_newer_attempt(
+    factory, make_document, monkeypatch
+) -> None:
+    doc_id = make_document()
+    _rq(monkeypatch, retries_left=2)
+
+    def reclaimed_meanwhile(path: str, content_type: str) -> list[EmbeddedChunk]:
+        with factory() as db:
+            db.execute(update(Document).where(Document.id == uuid.UUID(doc_id)).values(attempts=2))
+            db.commit()
+        return [EmbeddedChunk(0, "late result", 1, None, [0.0] * EMBEDDING_DIM)]
+
+    monkeypatch.setattr(tasks, "process_file", reclaimed_meanwhile)
+    process_document(doc_id)
+    assert _row(factory, doc_id) == (DocumentStatus.PROCESSING, 2, None)
+    with factory() as db:
+        count = db.scalar(select(func.count()).where(Chunk.document_id == uuid.UUID(doc_id)))
+    assert count == 0
