@@ -30,7 +30,9 @@ Caller được truyền steps riêng, kể cả `[]`. `STEPS` năm bước ch�
 - Evidence khử trùng theo chunk ID, giữ lần xuất hiện đầu tiên để gửi LLM và map `[n]`.
 - Metadata lấy từ evidence, validate bằng `CitationOut`, serialize JSON trước khi trả.
 - Hỗ trợ `[n]`, `[1, 2]`; nhóm được chuẩn hóa thành `[1], [2]`.
-- Marker trùng reference label được escape thành literal; code, link và nguồn đã escape được bỏ qua.
+- Code, nguồn đã escape và mọi link CommonMark (gồm cả `[n]` đơn lẻ khi có định nghĩa `[n]: URL`)
+  được ưu tiên hiểu là link/literal, không tính là citation; riêng khi tách nhóm `[1, 2]`, phần tử
+  trùng reference label được escape thành `\[1]` để không tự sinh shortcut link mới.
 - Có marker đúng lẫn sai: thay phần sai bằng `[trích dẫn không hợp lệ]`, log warning.
 - Không có citation hợp lệ hoặc sai cấu trúc: `ReportContractError`, trừ mẫu từ chối chuẩn.
 - Kiểm tra này xác minh tham chiếu, chưa chứng minh evidence hỗ trợ từng claim về ngữ nghĩa.
