@@ -129,10 +129,12 @@ sequenceDiagram
     end
 ```
 
-**Quy tắc retry (áp dụng cho cả 4.1 và 4.2):** worker chỉ ghi `failed` khi **đã hết lượt thử**. Nếu còn lượt (`rq.get_current_job().retries_left > 0`), worker đưa trạng thái về `queued`, lưu lỗi của lần đó vào `error`, rồi ném lỗi lại để RQ thử tiếp. Nhờ vậy:
+**Quy tắc retry (áp dụng cho cả 4.1 và 4.2):** với lỗi tạm thời, worker đưa trạng thái về `queued`, lưu lỗi của lần đó vào `error`, rồi ném lỗi lại khi còn lượt tự thử lại. Research Worker kiểm tra cả ngân sách attempt trong DB (`attempts < 1 + job_max_retries`) và `rq.get_current_job().should_retry`; lỗi vĩnh viễn hoặc không còn lượt tự thử lại được ghi `failed` ngay. Nhờ vậy:
 - Frontend chỉ dừng polling khi tác vụ thật sự kết thúc (`ready`, `succeeded`, `failed` hoặc `cancelled`).
-- `failed` luôn có nghĩa là "đã hết lượt tự thử lại", nên chạy lại thủ công ở FR-10 không chạy trùng với lượt retry của RQ.
+- `failed` có nghĩa là "không còn tự thử lại" (lỗi vĩnh viễn hoặc hết lượt), nên chạy lại thủ công ở FR-10 không chạy trùng với lượt retry của RQ.
 - Không thêm trạng thái mới, giữ đúng các giá trị trong FR-02 và FR-04.
+
+**Research job đang chờ retry:** `status = queued` vẫn giữ `error` và `steps` của lượt vừa lỗi, có thể gồm bước `failed`. Đây là thông tin của lượt trước, không phải kết luận job đã kết thúc. Frontend tiếp tục polling theo `status` của job và có thể hiển thị lỗi như lý do đang chờ thử lại. Khi worker claim lượt mới thành công, worker tăng `attempts` và reset `error`, `steps`, `report_markdown`, `citations`. Nếu gọi worker trực tiếp ngoài RQ thì không có lượt retry của RQ và lỗi được lưu `failed`.
 
 **API ghi DB trước, enqueue sau.** Nếu enqueue lỗi, API vẫn trả 202 và ghi log lỗi. Bản ghi đã nằm trong DB ở trạng thái `queued`, nên reconciler (Mục 4.5) sẽ enqueue lại.
 
@@ -169,10 +171,10 @@ sequenceDiagram
         W->>W: verify_citations: bỏ hoặc đánh dấu trích dẫn không có chunk hỗ trợ
         W->>DB: report_markdown, citations, status = succeeded
         opt Lỗi ở bất kỳ bước nào
-            alt Còn lượt thử (retries_left > 0)
+            alt Lỗi tạm thời và còn lượt thử trong DB lẫn RQ
                 W->>DB: status = queued, error = lỗi của lần này
                 W-)Q: Ném lỗi lại, RQ thử lại sau 10 s, rồi 30 s
-            else Hết lượt thử
+            else Lỗi vĩnh viễn hoặc không còn lượt tự thử lại
                 W->>DB: status = failed, error
             end
         end
@@ -219,8 +221,8 @@ enqueue("research",  run_research,     str(job.id),      job_id=str(job.id))
 | Đối tượng | Giá trị (enum trong code) | Ghi chú |
 |---|---|---|
 | `documents.status` | `queued` · `processing` · `ready` · `failed` | Đúng 4 giá trị của FR-02. `failed` chỉ ghi khi đã hết lượt thử (Mục 4.1) |
-| `research_jobs.status` | `queued` · `running` · `succeeded` · `failed` · `cancelled` | 4 giá trị của FR-04, thêm `cancelled` cho FR-10 (mentor đã đồng ý, Q1). Hủy là bất đồng bộ: worker dừng ở ranh giới bước kế tiếp. `failed` chỉ ghi khi đã hết lượt thử |
-| Trạng thái từng bước trong `steps` | `running` · `done` · `cancelled` | Do `run_pipeline` ghi |
+| `research_jobs.status` | `queued` · `running` · `succeeded` · `failed` · `cancelled` | 4 giá trị của FR-04, thêm `cancelled` cho FR-10 (mentor đã đồng ý, Q1). Hủy là bất đồng bộ: worker dừng ở ranh giới bước kế tiếp. `failed` khi lỗi vĩnh viễn hoặc không còn lượt tự thử lại |
+| Trạng thái từng bước trong `steps` | `running` · `done` · `cancelled` · `failed` | Runner báo tiến trình; worker lưu `failed` khi bước lỗi. `steps` có thể giữ lỗi lượt trước khi job đang `queued` chờ retry |
 
 ### 4.5 Phục hồi job (reconciler, NFR-04)
 

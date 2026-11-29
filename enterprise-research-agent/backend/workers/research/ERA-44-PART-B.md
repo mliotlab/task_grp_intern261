@@ -17,6 +17,8 @@ queued → running → retrieve → write → verify_citations → succeeded
 
 - Lỗi tạm thời: lưu `queued` rồi raise khi cả DB budget và RQ còn retry; ngoài RQ thì lưu `failed`.
 - Lỗi vĩnh viễn/hết lượt: lưu `failed` rồi return. RQ `finished` không đồng nghĩa nghiệp vụ thành công.
+- Khi chờ retry, `queued` giữ `error`/`steps` lượt trước; FE tiếp tục polling theo status của job. Claim lượt mới reset kết quả và tiến trình cũ (DESIGN §4.1).
+- Job ID không hợp lệ: log cảnh báo rồi return, không truy cập DB hay yêu cầu RQ retry.
 - RQ chờ 10/30 giây; `retry_after_seconds` chỉ được log, chưa điều khiển lịch chờ.
 - Claim commit chưa rõ kết quả: đọc lại; nếu `running` thì dừng, không suy đoán quyền sở hữu.
 - Commit kết quả/lỗi chưa rõ: đọc lại và cập nhật có guard; không xác minh được thì báo execution error.

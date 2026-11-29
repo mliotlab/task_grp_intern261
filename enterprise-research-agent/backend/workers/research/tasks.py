@@ -313,7 +313,9 @@ def run_research(job_id: str) -> None:
         try:
             job_uuid = uuid.UUID(job_id)
         except (ValueError, TypeError, AttributeError):
-            raise ValueError("Invalid research job ID.") from None
+            # Invalid queue payloads cannot recover through another RQ attempt.
+            logger.warning("Research job skipped: invalid UUID.")
+            return
         max_attempts = 1 + get_settings().job_max_retries
         claim = _claim_queued_job(job_uuid, max_attempts, rq_has_retries)
         if claim is None:
