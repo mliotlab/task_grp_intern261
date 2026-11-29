@@ -6,11 +6,13 @@ OpenAPI docs: http://localhost:8000/docs
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
 from support_agent import __version__
 from support_agent.config import get_settings
@@ -23,6 +25,8 @@ from support_agent.retrieval.index import INDEX_FILENAME
 from support_agent.retrieval.retriever import NullRetriever, VectorRetriever
 from support_agent.schemas import ChatRequest, ChatResponse
 from support_agent.tools.defaults import default_registry
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache
@@ -63,10 +67,25 @@ def create_app() -> FastAPI:
     async def add_request_id(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID", uuid.uuid4().hex)
+        incoming_id = (request.headers.get("X-Request-ID") or "").strip()
+        request_id = incoming_id or uuid.uuid4().hex
+        request.state.request_id = request_id
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         return response
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        trace_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
+        logger.error(
+            "unhandled_exception",
+            extra={"trace_id": trace_id, "error_type": type(exc).__name__},
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error", "trace_id": trace_id},
+            headers={"X-Request-ID": trace_id},
+        )
 
     @app.get("/health", tags=["ops"])
     def health() -> dict[str, str]:
@@ -74,9 +93,12 @@ def create_app() -> FastAPI:
 
     @app.post("/v1/chat", response_model=ChatResponse, tags=["chat"])
     def chat(
-        body: ChatRequest, orchestrator: AgentOrchestrator = Depends(get_orchestrator)
+        request: Request,
+        body: ChatRequest,
+        orchestrator: AgentOrchestrator = Depends(get_orchestrator),
     ) -> ChatResponse:
-        return orchestrator.handle(body)
+        trace_id = getattr(request.state, "request_id", None)
+        return orchestrator.handle(body, trace_id=trace_id)
 
     return app
 
