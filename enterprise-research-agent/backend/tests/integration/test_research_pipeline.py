@@ -3,9 +3,8 @@
 RQ/job lifecycle is covered separately in test_research_worker.py.
 """
 
-# ruff: noqa: S106 - seeded test-only password hashes; no authentication in this pipeline test.
-
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -37,8 +36,8 @@ def corpus(migrated_engine, monkeypatch):
     monkeypatch.setattr(pipeline, "get_llm_adapter", MockAdapter)
 
     with factory() as db:
-        owner = User(email="owner@example.test", password_hash="test-hash")
-        other = User(email="other@example.test", password_hash="test-hash")
+        owner = User(email="owner@example.test", password_hash=uuid4().hex)
+        other = User(email="other@example.test", password_hash=uuid4().hex)
         collection = Collection(owner=owner, name="NIST")
         empty = Collection(owner=owner, name="Empty")
         foreign = Collection(owner=other, name="Private")

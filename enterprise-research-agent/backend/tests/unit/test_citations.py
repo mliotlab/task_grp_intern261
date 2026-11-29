@@ -106,12 +106,18 @@ def test_markdown_code_links_and_escapes_are_not_citations(body, sources):
     assert result.report_markdown == report(body)
 
 
-def test_real_reference_link_takes_precedence_over_adjacent_markers(sources):
-    result = normalize_and_validate_citations(
-        report("Claim [3]. Real link [1][2].\n\n[2]: https://example.test"),
-        sources,
-    )
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Claim [3]. Real link [1][2].\n\n[2]: https://example.test",
+        "Claim [3]. Shortcut link [1].\n\n[1]: https://example.test",
+    ],
+)
+def test_real_reference_link_takes_precedence_over_adjacent_markers(body, sources):
+    result = normalize_and_validate_citations(report(body), sources)
     assert [item["marker"] for item in result.citations] == ["[3]"]
+    with pytest.raises(ReportContractError):
+        normalize_and_validate_citations(report("[1].\n\n[1]: https://example.test"), sources)
 
 
 def test_grouped_citations_are_separated_by_commas(sources):

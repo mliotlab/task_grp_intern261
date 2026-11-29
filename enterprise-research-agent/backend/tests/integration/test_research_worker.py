@@ -1,19 +1,19 @@
 """Research worker lifecycle with PostgreSQL, hybrid retrieval, and isolated RQ queues."""
 
-# ruff: noqa: S106 - test-only seeded hashes.
-
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from contextlib import suppress
+from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
+import httpx
 import pytest
 from redis import Redis
 from rq import Queue, SimpleWorker
 from rq.registry import ScheduledJobRegistry
 from rq.timeouts import JobTimeoutException, TimerDeathPenalty
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -44,7 +44,7 @@ def data(migrated_engine, monkeypatch):
     adapter = MockAdapter()
     monkeypatch.setattr(pipeline, "get_llm_adapter", lambda: adapter)
     with factory() as db:
-        owner = User(email="worker@example.test", password_hash="test-hash")
+        owner = User(email="worker@example.test", password_hash=uuid4().hex)
         collection = Collection(owner=owner, name="NIST")
         doc = Document(
             owner=owner,
@@ -207,11 +207,25 @@ def test_skips_active_terminal_or_exhausted_jobs(data, status, attempts):
     data.embedding.assert_not_called()
 
 
-def test_two_claimers_only_one_wins(data):
-    barrier = Barrier(2)
+def test_two_claimers_only_one_wins(data, monkeypatch):
+    # Warm two pooled DB connections and hold the first claimer after SELECT so the
+    # second claimer overlaps on SELECT; without FOR UPDATE both pass gate and claim.
+    with data.factory() as db1, data.factory() as db2:
+        db1.execute(select(1))
+        db2.execute(select(1))
+    start = Barrier(2)
+    gate = Barrier(2)
+    real_claimed_job = tasks.ClaimedJob
+
+    def hold_after_select(*args, **kwargs):
+        with suppress(BrokenBarrierError):
+            gate.wait(timeout=0.5)
+        return real_claimed_job(*args, **kwargs)
+
+    monkeypatch.setattr(tasks, "ClaimedJob", hold_after_select)
 
     def claim():
-        barrier.wait(timeout=5)
+        start.wait(timeout=5)
         return tasks._claim_queued_job(data.job_id, 3, False)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -293,9 +307,13 @@ def test_failure_commit_loss_does_not_leave_running(data, monkeypatch, after):
 @pytest.mark.parametrize("cancel", [True, False])
 def test_cancellation_and_new_attempt_win_over_old_result(data, monkeypatch, cancel):
     generate = data.adapter.generate_answer
+    newer_steps = [{"name": "retrieve", "status": "running", "duration_ms": None}]
 
     def interrupted(question, evidence):
-        change(data, **({"status": JobStatus.CANCELLED} if cancel else {"attempts": 2}))
+        if cancel:
+            change(data, status=JobStatus.CANCELLED)
+        else:
+            change(data, attempts=2, steps=newer_steps)
         return generate(question, evidence)
 
     monkeypatch.setattr(data.adapter, "generate_answer", interrupted)
@@ -303,6 +321,14 @@ def test_cancellation_and_new_attempt_win_over_old_result(data, monkeypatch, can
     job = load(data)
     assert job.status == (JobStatus.CANCELLED if cancel else JobStatus.RUNNING)
     assert job.report_markdown is None and job.citations == []
+    if cancel:
+        assert [(s["name"], s["status"]) for s in job.steps] == [
+            ("retrieve", "done"),
+            ("write", "running"),
+        ]
+    else:
+        # Stale worker (attempt=1) must not overwrite attempt=2's steps or run verify_citations.
+        assert job.steps == newer_steps
 
 
 def test_context_is_propagated_and_restored(data, monkeypatch):
@@ -326,12 +352,10 @@ def test_context_is_propagated_and_restored(data, monkeypatch):
 
 
 @pytest.mark.parametrize("boundary", [2, 3])
-@pytest.mark.parametrize("error_type", [OperationalError, JobTimeoutException])
+@pytest.mark.parametrize("error_type", [OperationalError, JobTimeoutException, httpx.ConnectError])
 def test_inter_step_failure_preserves_completed_progress(data, monkeypatch, boundary, error_type):
     read = tasks._read_job
     checks = 0
-    classify = Mock(wraps=tasks._classify_step_failure)
-    monkeypatch.setattr(tasks, "_classify_step_failure", classify)
 
     def fail_at_boundary(job_id):
         nonlocal checks
@@ -339,7 +363,9 @@ def test_inter_step_failure_preserves_completed_progress(data, monkeypatch, boun
         if checks == boundary:
             if error_type is OperationalError:
                 raise OperationalError("test boundary loss", {}, Exception("test transport"))
-            raise JobTimeoutException("test boundary timeout")
+            if error_type is JobTimeoutException:
+                raise JobTimeoutException("test boundary timeout")
+            raise httpx.ConnectError("test boundary transport")
         return read(job_id)
 
     monkeypatch.setattr(tasks, "_read_job", fail_at_boundary)
@@ -350,31 +376,54 @@ def test_inter_step_failure_preserves_completed_progress(data, monkeypatch, boun
     assert [step["name"] for step in saved.steps] == [
         name for name, _ in pipeline.WALKING_SKELETON_STEPS[: boundary - 1]
     ]
-    assert classify.call_args.args[1] is None  # Failure is between steps, not inside the last step.
+    if error_type is httpx.ConnectError:
+        assert saved.error == "Network error during research."
 
 
+@pytest.mark.parametrize("interruption", ["cancel", "supersede"])
 @pytest.mark.parametrize("boundary", [1, 2, 3])
-def test_pre_step_cancellation_never_attempts_success_persistence(data, monkeypatch, boundary):
+def test_pre_step_stop_never_runs_remaining_steps_or_updates_db(
+    data, monkeypatch, boundary, interruption
+):
     read = tasks._read_job
     checks = 0
-    persist = Mock(
-        side_effect=AssertionError("Cancelled execution must not attempt a success write")
-    )
-    monkeypatch.setattr(tasks, "_persist_succeeded_result", persist)
+    stopped = False
+    writes_after_stop: list[str] = []
+    generate = Mock(wraps=data.adapter.generate_answer)
+    monkeypatch.setattr(data.adapter, "generate_answer", generate)
 
-    def cancel_at_boundary(job_id):
-        nonlocal checks
+    def record_sql(conn, cursor, statement, parameters, context, executemany):
+        if stopped and statement.lstrip().upper().startswith("UPDATE RESEARCH_JOBS"):
+            writes_after_stop.append(statement)
+
+    def stop_at_boundary(job_id):
+        nonlocal checks, stopped
         checks += 1
         if checks == boundary:
-            change(data, status=JobStatus.CANCELLED)
+            if interruption == "cancel":
+                change(data, status=JobStatus.CANCELLED)
+            else:
+                change(data, attempts=2, steps=[])
+            stopped = True
         return read(job_id)
 
-    monkeypatch.setattr(tasks, "_read_job", cancel_at_boundary)
-    tasks.run_research(str(data.job_id))
+    event.listen(data.engine, "before_cursor_execute", record_sql)
+    try:
+        monkeypatch.setattr(tasks, "_read_job", stop_at_boundary)
+        tasks.run_research(str(data.job_id))
+    finally:
+        event.remove(data.engine, "before_cursor_execute", record_sql)
+
     saved = load(data)
-    assert saved.status == JobStatus.CANCELLED and saved.report_markdown is None
-    assert [step["status"] for step in saved.steps] == ["done"] * (boundary - 1)
-    persist.assert_not_called()
+    assert saved.status == (JobStatus.CANCELLED if interruption == "cancel" else JobStatus.RUNNING)
+    assert saved.report_markdown is None
+    assert writes_after_stop == []
+    if interruption == "cancel":
+        assert [step["status"] for step in saved.steps] == ["done"] * (boundary - 1)
+    else:
+        assert saved.steps == []
+    if boundary <= 2:
+        generate.assert_not_called()
     assert job_id_var.get() is None and request_id_var.get() is None
 
 
@@ -424,12 +473,9 @@ def test_db_unavailable_after_ambiguous_commit_needs_reconciliation(data, monkey
     assert job_id_var.get() is None and request_id_var.get() is None
 
 
-def test_missing_job_is_skipped_without_running_pipeline(monkeypatch):
-    monkeypatch.setattr(tasks, "_claim_queued_job", lambda *args: None)
-    run = Mock(side_effect=AssertionError("Missing job must not run pipeline"))
-    monkeypatch.setattr(tasks, "run_pipeline", run)
+def test_missing_job_is_skipped_without_running_pipeline(data):
     assert tasks.run_research(str(uuid4())) is None
-    run.assert_not_called()
+    data.embedding.assert_not_called()
     assert job_id_var.get() is None and request_id_var.get() is None
 
 
