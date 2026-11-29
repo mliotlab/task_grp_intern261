@@ -12,6 +12,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from workers.llm.factory import get_llm_adapter
+from workers.llm.prompts import CANONICAL_NO_EVIDENCE_REPORT, NO_EVIDENCE
+from workers.research.citations import (
+    deduplicate_evidence,
+    normalize_and_validate_citations,
+    to_llm_evidence,
+)
 from workers.research.hybrid_retrieval import retrieve_hybrid
 
 
@@ -112,13 +119,26 @@ def extract(state: ResearchState) -> ResearchState:
 
 
 def write(state: ResearchState) -> ResearchState:
-    """TODO: write the report (Summary / Findings / Conclusion) with [n] citation markers."""
-    raise NotImplementedError
+    """Generate once from ordered sources; empty evidence never calls the LLM."""
+    sources = deduplicate_evidence(state.evidence)
+    if not sources:
+        state.report_markdown = CANONICAL_NO_EVIDENCE_REPORT
+    else:
+        response = get_llm_adapter().generate_answer(state.question, to_llm_evidence(sources))
+        answer = response.report_markdown.strip()
+        state.report_markdown = CANONICAL_NO_EVIDENCE_REPORT if answer == NO_EVIDENCE else answer
+    state.citations = []
+    return state
 
 
 def verify_citations(state: ResearchState) -> ResearchState:
-    """TODO(NFR-01): drop or flag claims whose cited chunk does not support them."""
-    raise NotImplementedError
+    """Validate source membership; semantic support is measured separately in evaluation."""
+    result = normalize_and_validate_citations(
+        state.report_markdown, deduplicate_evidence(state.evidence)
+    )
+    state.report_markdown = result.report_markdown
+    state.citations = result.citations
+    return state
 
 
 STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
@@ -128,6 +148,29 @@ STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("write", write),
     ("verify_citations", verify_citations),
 ]
+
+# Sprint 2 uses the original question once; plan/extract remain Sprint 3 placeholders.
+WALKING_SKELETON_STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
+    ("retrieve", retrieve),
+    ("write", write),
+    ("verify_citations", verify_citations),
+]
+
+
+def make_walking_skeleton_state(
+    question: str,
+    collection_id: uuid.UUID,
+    owner_id: uuid.UUID,
+) -> ResearchState:
+    if not question.strip():
+        raise ValueError("Question must not be blank.")
+    return ResearchState(
+        question=question.strip(),
+        collection_id=collection_id,
+        owner_id=owner_id,
+        sub_questions=[question.strip()],
+    )
+
 
 ProgressCallback = Callable[[str, str, float | None], None]
 
