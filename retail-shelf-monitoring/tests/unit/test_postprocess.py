@@ -1,9 +1,12 @@
-"""Deterministic unit tests for ADR-0002 & ADR-0003 post-processing, ROI, visuals, and pipeline."""
+"""Deterministic unit tests for ADR-0002 & ADR-0003 post-processing, ROI, visuals, and eval."""
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 from pydantic import ValidationError
@@ -27,6 +30,21 @@ from shelfmon.postprocess import (
     rescale_boxes,
     row_fill_rate,
     run_postprocess,
+)
+from shelfmon.postprocess.evaluate_gaps import (
+    RectBox,
+    analyze_errors,
+    evaluate_dataset,
+    horizontal_iou_1d,
+    load_coco_gap_annotations,
+    load_yolo_product_boxes,
+    match_gaps_row_aligned,
+    render_markdown_report,
+    save_diagnostic_visuals,
+    vertical_overlap_ratio,
+)
+from shelfmon.postprocess.evaluate_gaps import (
+    main as eval_main,
 )
 from shelfmon.schemas import AnalysisResult, BoundingBox, Gap, ShelfRow
 
@@ -509,6 +527,120 @@ def test_pipeline_analyze_image_rescales_boxes_and_matches_api_schema() -> None:
     assert (result.gaps[0].x1, result.gaps[0].x2) == pytest.approx((400.0, 800.0))
     assert set(result.timings_ms.keys()) == {"preprocess", "inference", "postprocess"}
     assert set(payload["rows"][0].keys()) == {"index", "y1", "y2", "boxes", "gaps", "fill_rate"}
+
+
+# ---------------------------------------------------------------------------
+# ADR-0002 §4 Row-Aligned 1D Horizontal IoU + Evaluation harness tests
+# ---------------------------------------------------------------------------
+
+
+def test_row_aligned_matcher_vertical_gate_and_1d_iou_x() -> None:
+    gt = [RectBox(x1=100, y1=100, x2=300, y2=250)]
+    pred_good = [Gap(row_index=0, x1=110, y1=120, x2=290, y2=240)]
+    assert vertical_overlap_ratio(pred_good[0], gt[0]) == pytest.approx(1.0)
+    assert horizontal_iou_1d(pred_good[0], gt[0]) == pytest.approx(180.0 / 200.0)
+    res = match_gaps_row_aligned(pred_good, gt)
+    assert (res.tp, res.fp, res.fn) == (1, 0, 0)
+
+    pred_wrong_row = [Gap(row_index=1, x1=100, y1=260, x2=300, y2=400)]
+    res_wrong = match_gaps_row_aligned(pred_wrong_row, gt)
+    assert (res_wrong.tp, res_wrong.fp, res_wrong.fn) == (0, 1, 1)
+
+
+def test_row_aligned_matcher_greedy_one_to_one_prefers_higher_iou_x() -> None:
+    gt = [RectBox(x1=100, y1=100, x2=300, y2=200)]
+    preds = [
+        Gap(row_index=0, x1=100, y1=100, x2=220, y2=200),
+        Gap(row_index=0, x1=105, y1=100, x2=295, y2=200),
+    ]
+    res = match_gaps_row_aligned(preds, gt)
+    assert (res.tp, res.fp, res.fn) == (1, 1, 0)
+    assert res.matches[0].pred_idx == 1
+    assert res.unmatched_pred_indices == [0]
+
+
+def test_evaluate_gaps_end_to_end_cli_and_visuals(tmp_path: Path) -> None:
+    """Exercise dataset loading, evaluation, error analysis, visuals, and CLI report output."""
+    labels_dir = tmp_path / "labels"
+    images_dir = tmp_path / "images"
+    vis_dir = tmp_path / "vis"
+    labels_dir.mkdir()
+    images_dir.mkdir()
+
+    # Synthetic 1000x500 shelf: 1 row with a 300px interior gap at x=[300, 600]
+    img = np.full((500, 1000, 3), 200, dtype=np.uint8)
+    cv2.imwrite(str(images_dir / "val_syn.jpg"), img)
+
+    yolo_lines = [
+        "0 0.05 0.30 0.10 0.20",  # [0, 100]
+        "0 0.15 0.30 0.10 0.20",  # [100, 200]
+        "0 0.25 0.30 0.10 0.20",  # [200, 300]
+        "0 0.65 0.30 0.10 0.20",  # [600, 700]
+        "0 0.75 0.30 0.10 0.20",  # [700, 800]
+        "0 0.85 0.30 0.10 0.20",  # [800, 900]
+        "0 0.95 0.30 0.10 0.20",  # [900, 1000]
+    ]
+    (labels_dir / "val_syn.txt").write_text("\n".join(yolo_lines) + "\n", encoding="utf-8")
+
+    coco = {
+        "categories": [{"id": 1, "name": "gap"}],
+        "images": [
+            {
+                "id": 0,
+                "file_name": "val_syn.rf.jpg",
+                "width": 1000,
+                "height": 500,
+                "extra": {"name": "val_syn.jpg"},
+            }
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 0, "category_id": 1, "bbox": [300.0, 90.0, 300.0, 120.0]}
+        ],
+    }
+    coco_path = tmp_path / "ann.json"
+    coco_path.write_text(json.dumps(coco), encoding="utf-8")
+
+    samples = load_coco_gap_annotations(coco_path)
+    boxes = load_yolo_product_boxes(labels_dir / "val_syn.txt", 1000, 500)
+    assert len(boxes) == 7
+
+    summary = evaluate_dataset(samples, labels_dir, PostprocessConfig(), keep_outputs=True)
+    assert (summary.tp, summary.fp, summary.fn) == (1, 0, 0)
+    assert summary.precision == pytest.approx(1.0)
+    assert summary.recall == pytest.approx(1.0)
+
+    errs = analyze_errors(summary)
+    assert sum(errs["fp_reasons"].values()) == 0
+    assert sum(errs["fn_reasons"].values()) == 0
+
+    md = render_markdown_report(summary, errs, coco_json=coco_path, labels_dir=labels_dir)
+    assert "val_syn.jpg" in md
+    assert "PASS" in md
+
+    assert save_diagnostic_visuals(summary, images_dir, vis_dir) == 1
+    assert (vis_dir / "val_syn_eval.jpg").exists()
+
+    out_md = tmp_path / "report.md"
+    out_json = tmp_path / "report.json"
+    rc = eval_main(
+        [
+            "--coco-json",
+            str(coco_path),
+            "--labels-dir",
+            str(labels_dir),
+            "--images-dir",
+            str(images_dir),
+            "--out-md",
+            str(out_md),
+            "--out-json",
+            str(out_json),
+            "--save-vis-dir",
+            str(vis_dir),
+        ]
+    )
+    assert rc == 0
+    assert out_md.exists()
+    assert json.loads(out_json.read_text(encoding="utf-8"))["default_metrics"]["tp"] == 1
 
 
 def test_filter_by_confidence_keeps_exact_boundary() -> None:

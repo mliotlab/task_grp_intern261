@@ -14,6 +14,8 @@ Pure-Python + NumPy post-processing stage (no model weights, no DB/network I/O).
 | `gaps.py` | `merge_intervals` and `find_gaps`: clips/merges occupied `x`-intervals per row, selects 4–5 nearest **original** unmerged boxes around each free span (balanced left/right for interior, nearest for edges, shelf-median fallback for 1-box rows), flags spans `> k × local_median_width`, and emits full-width gaps for empty tiers. | ADR-0002 §1–§2 |
 | `fill_rate.py` | `row_fill_rate` (merged occupied width / effective row width, `0.0` for empty rows) and `image_fill_rate` (arithmetic mean across all rows, `0.0` when `0` rows). | ADR-0002 §3 |
 | `visualize.py` | In-memory `draw_annotations` (FR-02): renders green product boxes, red semi-transparent gaps (`α = 0.35`), optional shelf polygon, row fill rates, and top-left HUD/alert banner on a copy of the original image. | DESIGN.md §3, FR-02 |
+| `evaluate_gaps.py` | Offline NFR-02 validation harness: Row-Aligned 1D Horizontal IoU (`>= 0.5`) + Vertical Overlap (`>= 0.5`) greedy 1-to-1 matcher, Roboflow COCO & SKU-110K YOLO loaders, error breakdown, ablation sweep, diagnostic overlay renderer, and Markdown/JSON report generator. | ADR-0002 §4 |
+| `eval_report_valid.md` | Latest validation & ablation report on the 30-image Roboflow v3 `valid` split using oracle SKU-110K `val` product labels (held-out `test` split is untouched). | ADR-0002 §4 |
 
 ## Algorithm Summary (Rule-Based No-ROI Mode)
 
@@ -34,3 +36,23 @@ Pure-Python + NumPy post-processing stage (no model weights, no DB/network I/O).
 4. **Fill rate & alert:**
    - `row_fill_rate = union_occupied_x / (row_x2 - row_x1)`, `image_fill_rate = mean(row_fill_rate)`.
    - Zero rows → `fill_rate = 0.0`, `alert = True`, `alert_reason = "no_detection"`.
+
+## Running Validation (`valid` Split Only)
+
+Run from `retail-shelf-monitoring/` (requires local `data/sku110k_subset/labels/val` and `data/gap_eval/roboflow_v3/valid/_annotations.coco.json`):
+
+```powershell
+# Default config + full ablation sweep + diagnostic visuals (git-ignored under var/)
+python -m shelfmon.postprocess.evaluate_gaps `
+  --sweep `
+  --out-md shelfmon/postprocess/eval_report_valid.md `
+  --save-vis-dir var/gap_eval_vis
+
+# Single-config run (e.g., Best F1 interior-only k=1.2)
+python -m shelfmon.postprocess.evaluate_gaps `
+  --shelf-bound-mode row_extent `
+  --gap-width-multiplier 1.2 `
+  --save-vis-dir var/gap_eval_vis
+```
+
+> **Test-leakage rule (ADR-0002 §4):** Never tune against `data/gap_eval/roboflow_v3/test/`. Reserve `test` strictly for final NFR-02 reporting in `EVAL_REPORT.md`.
