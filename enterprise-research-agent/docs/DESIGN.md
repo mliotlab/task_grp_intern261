@@ -600,6 +600,10 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | [0009](adr/0009-use-postgresql-pgvector-for-vector-storage.md) | PostgreSQL + pgvector | Accepted, trên `main` | Mục 3, 6 |
 | [0010](adr/0010-agent-design.md) | Thiết kế điều phối Research Agent | Accepted, trên `main` (ERA-46) | Mục 4.2 |
 
+<<<<<<< HEAD
+=======
+**ADR:** đã có `0001-record-architecture-decisions`, `0002-job-queue` (Proposed) và `0005-frontend-framework` (Proposed). Dự kiến tiếp theo: `0003-llm-provider`, `0004-embedding-model-and-dimension`, `0006-progress-updates-polling-vs-sse`.
+>>>>>>> 7ab5033 (docs(era): ERA-53 add ADR-0005 frontend framework)
 
 ## 12. Review data model
 
