@@ -141,6 +141,7 @@ def verify_citations(state: ResearchState) -> ResearchState:
     return state
 
 
+# Future pipeline: plan/extract remain placeholders until the multi-step implementation.
 STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("plan", plan),
     ("retrieve", retrieve),
@@ -178,10 +179,12 @@ ProgressCallback = Callable[[str, str, float | None], None]
 def run_pipeline(
     state: ResearchState,
     on_progress: ProgressCallback,
-    steps: list[tuple[str, Callable[[ResearchState], ResearchState]]] = STEPS,
+    steps: list[tuple[str, Callable[[ResearchState], ResearchState]]] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> ResearchState:
-    """Run steps in order, reporting (step, status, duration_ms) after each one."""
+    """Run Sprint 2's three steps by default; callers may explicitly supply other steps."""
+    if steps is None:
+        steps = WALKING_SKELETON_STEPS
     for name, step in steps:
         if is_cancelled():
             on_progress(name, "cancelled", None)

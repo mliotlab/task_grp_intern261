@@ -61,7 +61,7 @@ def to_llm_evidence(evidence: Sequence[Evidence]) -> list[LLMEvidence]:
     ]
 
 
-def _find_markers(markdown: str) -> list[tuple[int, int, str]]:
+def _find_markers(markdown: str) -> tuple[list[tuple[int, int, str]], set[str]]:
     """Use CommonMark's link/code rules, recording offsets for safe text replacement."""
     md = MarkdownIt("commonmark")
     env: dict[str, Any] = {}
@@ -102,7 +102,7 @@ def _find_markers(markdown: str) -> list[tuple[int, int, str]]:
 
     md.inline.ruler.after("link", "research_citation", citation_rule)
     md.inline.parse(source, md, env, [])
-    return markers
+    return markers, set(env.get("references", {}))
 
 
 def normalize_and_validate_citations(
@@ -112,7 +112,7 @@ def normalize_and_validate_citations(
     report = report_markdown.strip()
     if report == CANONICAL_NO_EVIDENCE_REPORT:
         return CitationValidationResult(report, [], is_abstention=True)
-    markers = _find_markers(report)
+    markers, reference_labels = _find_markers(report)
     citations: dict[str, dict[str, Any]] = {}
     invalid: list[str] = []
     edits: list[tuple[int, int, str]] = []
@@ -143,7 +143,12 @@ def normalize_and_validate_citations(
                 ).model_dump(mode="json"),
             )
             replacements.append(key)
-        edits.append((start, end, "".join(replacements)))
+        # Commas avoid full reference links ([1][2]); an escaped opening bracket
+        # also prevents shortcut links when a matching [n]: definition exists.
+        rendered = [
+            f"\\{item}" if item[1:-1].upper() in reference_labels else item for item in replacements
+        ]
+        edits.append((start, end, ", ".join(rendered)))
     if not citations:
         raise ReportContractError("Report has no valid citations and is not canonical abstention.")
     for start, end, replacement in reversed(edits):

@@ -16,6 +16,11 @@ run_pipeline(state, on_progress, steps=WALKING_SKELETON_STEPS)
 # state.report_markdown và state.citations sẵn sàng để Part B lưu.
 ```
 
+Không truyền `steps` (hoặc truyền `None`) cũng chạy đúng ba bước walking skeleton.
+`STEPS` năm bước chỉ dành cho hướng mở rộng: `plan`/`extract` chưa triển khai nên
+không dùng làm mặc định Sprint 2. Caller vẫn có thể truyền danh sách steps riêng,
+kể cả danh sách rỗng.
+
 Evidence được khử trùng theo chunk ID, giữ thứ tự xuất hiện đầu tiên. Cùng danh sách
 đó được gửi cho model và dùng để map `[n]`. Citation lấy ID/filename/page/section từ
 nguồn, validate bằng `CitationOut`, serialize JSON trước khi trả kết quả.
@@ -27,6 +32,10 @@ trong `workers/llm/prompts.py` để đổi ngôn ngữ sau này.
 
 Parser dùng CommonMark (`markdown-it-py` trong extra `.[llm]`), bỏ qua code, link
 và dấu ngoặc đã escape. Hỗ trợ `[n]`, `[1, 2]`; kiểm tra marker trong khoảng 1..K.
+Nhóm `[1, 2]` được chuẩn hóa thành `[1], [2]`, tránh ghép thành reference link.
+Nếu marker trùng nhãn định nghĩa reference Markdown như `[2]: ...`, đầu ngoặc của
+marker sinh ra được escape thành `\[2]` để render thành chữ `[2]` thay vì link.
+Metadata vẫn lưu `marker="[2]"`; các link có sẵn trong báo cáo được giữ nguyên.
 Nếu có cả marker đúng/sai, phần sai được thay bằng `[trích dẫn không hợp lệ]` và
 log warning. Không còn citation hợp lệ, cú pháp số không hỗ trợ hoặc thiếu cấu trúc
 báo cáo thì ném `ReportContractError`. Kiểm tra này chỉ xác minh tham chiếu,
