@@ -3,13 +3,29 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 logger = logging.getLogger("support_agent.trace")
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def redact_emails(value: Any) -> Any:
+    """Recursively mask email addresses before emitting logs or trace payloads."""
+    if isinstance(value, str):
+        return _EMAIL_RE.sub("[REDACTED]", value)
+    if isinstance(value, list):
+        return [redact_emails(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(redact_emails(item) for item in value)
+    if isinstance(value, dict):
+        return {k: redact_emails(v) for k, v in value.items()}
+    return value
 
 
 @dataclass
@@ -27,6 +43,8 @@ class TurnTrace:
     tool_results: list[str] = field(default_factory=list)
     usage_available: bool | None = None
     model: str | None = None
+    latency_ms: float = 0.0
+    _started_at: float = field(default_factory=time.perf_counter, init=False, repr=False)
 
     @contextmanager
     def step(self, name: str) -> Iterator[None]:
@@ -56,5 +74,23 @@ class TurnTrace:
         else:
             self.cost_usd = None
 
+    def _cost_status(self) -> str:
+        if self.model == "mock":
+            return "mock_provider"
+        if self.usage_available is False:
+            return "usage_unavailable"
+        if self.cost_usd is None:
+            return "pricing_unconfigured"
+        return "estimated"
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload.pop("_started_at", None)
+        payload["latency_ms"] = round((time.perf_counter() - self._started_at) * 1000, 2)
+        payload["cost_status"] = self._cost_status()
+        return redact_emails(payload)
+
     def emit(self) -> None:
-        logger.info("turn_trace", extra={"trace": asdict(self)})
+        payload = self.to_dict()
+        self.latency_ms = payload["latency_ms"]
+        logger.info("turn_trace", extra={"trace": payload})

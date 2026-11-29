@@ -115,11 +115,22 @@ class AgentOrchestrator:
         self.prompt_version = prompt_version
         self.model = model
 
-    def handle(self, request: ChatRequest) -> ChatResponse:
-        trace = TurnTrace(request.session_id, self.prompt_version, model=self.model)
+    def handle(self, request: ChatRequest, *, trace_id: str | None = None) -> ChatResponse:
+        trace = (
+            TurnTrace(
+                request.session_id,
+                self.prompt_version,
+                trace_id=trace_id,
+                model=self.model,
+            )
+            if trace_id
+            else TurnTrace(request.session_id, self.prompt_version, model=self.model)
+        )
         text = request.message
         response = ChatResponse(
-            session_id=request.session_id, answer=_fallback(text), trace_id=trace.trace_id
+            session_id=request.session_id,
+            answer=_fallback(text),
+            trace_id=trace.trace_id,
         )
         try:
             with trace.step("guardrail_in"):
@@ -309,10 +320,14 @@ class AgentOrchestrator:
         if order.estimated_delivery:
             delivery = order.estimated_delivery.isoformat()
             answer += _localized(
-                text, f" Ngày giao dự kiến: {delivery}.", f" Estimated delivery: {delivery}."
+                text,
+                f" Ngày giao dự kiến: {delivery}.",
+                f" Estimated delivery: {delivery}.",
             )
         if order.carrier:
             answer += _localized(
-                text, f" Đơn vị vận chuyển: {order.carrier}.", f" Carrier: {order.carrier}."
+                text,
+                f" Đơn vị vận chuyển: {order.carrier}.",
+                f" Carrier: {order.carrier}.",
             )
         return answer
