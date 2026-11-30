@@ -42,6 +42,7 @@ class Settings(BaseSettings):
 
     # Input validation (FR-01, FR-06)
     max_upload_mb: int = 10
+    max_image_pixels: int = Field(16_000_000, gt=0)
     max_image_side: int = 1920
 
     # Storage (FR-05)
