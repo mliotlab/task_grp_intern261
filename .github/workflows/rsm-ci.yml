@@ -2,7 +2,6 @@ name: RSM CI
 
 on:
   pull_request:
-    paths: ["retail-shelf-monitoring/**", ".github/workflows/rsm-ci.yml", "ruff.toml"]
   push:
     branches: [main]
     paths: ["retail-shelf-monitoring/**", ".github/workflows/rsm-ci.yml", "ruff.toml"]
@@ -16,9 +15,34 @@ defaults:
   run:
     working-directory: retail-shelf-monitoring
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Workflows always run on PRs so their checks can be required on `main`.
+  # Jobs are skipped (reported as passing) when the PR does not touch this project.
+  changes:
+    name: RSM - detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      # push / workflow_dispatch always run everything; PRs only when this project changed.
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'retail-shelf-monitoring/**'
+              - '.github/workflows/rsm-ci.yml'
+              - 'ruff.toml'
+
   lint-test:
-    name: Lint & unit tests
+    name: RSM - Lint & unit tests
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,8 +66,9 @@ jobs:
           path: retail-shelf-monitoring/coverage.xml
 
   docker:
-    name: Build images & smoke test
-    needs: lint-test
+    name: RSM - Build images & smoke test
+    needs: [changes, lint-test]
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

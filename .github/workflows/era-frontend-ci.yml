@@ -2,7 +2,6 @@ name: ERA Frontend CI
 
 on:
   pull_request:
-    paths: ["enterprise-research-agent/frontend/**", ".github/workflows/era-frontend-ci.yml"]
   push:
     branches: [main]
     paths: ["enterprise-research-agent/frontend/**", ".github/workflows/era-frontend-ci.yml"]
@@ -16,8 +15,33 @@ defaults:
   run:
     working-directory: enterprise-research-agent/frontend
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Workflows always run on PRs so their checks can be required on `main`.
+  # Jobs are skipped (reported as passing) when the PR does not touch this project.
+  changes:
+    name: ERA frontend - detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      # push / workflow_dispatch always run everything; PRs only when this project changed.
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'enterprise-research-agent/frontend/**'
+              - '.github/workflows/era-frontend-ci.yml'
+
   lint-typecheck-build:
+    name: ERA frontend - Lint, typecheck & build
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

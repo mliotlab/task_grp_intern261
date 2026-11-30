@@ -2,7 +2,6 @@ name: CSA CI
 
 on:
   pull_request:
-    paths: ["customer-support-agent/**", ".github/workflows/csa-ci.yml", "ruff.toml"]
   push:
     branches: [main]
     paths: ["customer-support-agent/**", ".github/workflows/csa-ci.yml", "ruff.toml"]
@@ -16,9 +15,34 @@ defaults:
   run:
     working-directory: customer-support-agent
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Workflows always run on PRs so their checks can be required on `main`.
+  # Jobs are skipped (reported as passing) when the PR does not touch this project.
+  changes:
+    name: CSA - detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      # push / workflow_dispatch always run everything; PRs only when this project changed.
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'customer-support-agent/**'
+              - '.github/workflows/csa-ci.yml'
+              - 'ruff.toml'
+
   lint-test:
-    name: Lint & unit tests
+    name: CSA - Lint & unit tests
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,8 +64,9 @@ jobs:
           path: customer-support-agent/coverage.xml
 
   eval:
-    name: Eval harness (reduced, mock LLM)
-    needs: lint-test
+    name: CSA - Eval harness (reduced, mock LLM)
+    needs: [changes, lint-test]
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,8 +80,9 @@ jobs:
           path: customer-support-agent/eval/reports/
 
   docker:
-    name: Build images & smoke test
-    needs: lint-test
+    name: CSA - Build images & smoke test
+    needs: [changes, lint-test]
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
