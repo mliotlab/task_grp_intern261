@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
 
     # Embedding (ERA-11)
-    embedding_provider: Literal["gemini", "local"] = "gemini"
+    embedding_provider: Literal["gemini", "local"] = "local"
     embedding_model: str = "gemini-embedding-2"  # gemini only
     local_embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_dim: int = 384  # must match Vector(384)
