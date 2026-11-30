@@ -1,12 +1,17 @@
 # ADR-0003: Lựa chọn LLM cho Research Pipeline
 
-**Status:** Proposed  
+**Status:** Accepted  
 **Date:** 19/11/2026  
-**Deciders:** Nhóm SE-AI-02 và mentor Trần Phan Đăng Khôi (Pending Review)  
+**Updated:** 01/12/2026  
+**Deciders:** Nhóm SE-AI-02, mentor Trần Phan Đăng Khôi  
 **Owner:** R3 – Nguyễn Hoàng Nhân  
-**Related Documents:** Requirement Specification v1.0
+**Related Documents:**
+- Requirement Specification v1.0
+- PRD: Mục 8.1 – Giả định và ràng buộc, Mục 9 – Câu hỏi còn mở (`docs/PRD.md`)
+- Design Doc: Mục 4.2 – Luồng nghiên cứu, Mục 9 – Vận hành, Mục 11 – Q3 (`docs/DESIGN.md`)
+- ADR-0002 – Job queue, ADR-0010 – Agent design
+- RAG spike ERA-14 (`eval/rag_spike.ipynb`)
 
----
 
 ## 1. Context
 
@@ -40,7 +45,7 @@ Nhóm có 4 tuần thực hiện, ngân sách API hiện tại bằng 0 USD và 
 - Chịu giới hạn RPM, TPM và RPD.
 - Chất lượng và latency cần được kiểm chứng.
 
-**Đánh giá:** Phù hợp nhất với ngân sách, tiến độ và hạ tầng hiện tại. **Đề xuất lựa chọn cho Sprint 2.**
+**Đánh giá:** Phù hợp nhất với ngân sách, tiến độ và hạ tầng hiện tại. **Lựa chọn chính thức cho Sprint 2–3.**
 
 ### Option B — Local LLM qua Ollama
 
@@ -84,60 +89,73 @@ Nhóm có 4 tuần thực hiện, ngân sách API hiện tại bằng 0 USD và 
 
 ## 3. Decision
 
-**Đề xuất dùng `gemini-3.5-flash-lite` qua Gemini API Free Tier để sinh báo cáo cho Research Worker v1 của Sprint 2.** Worker truy xuất các đoạn liên quan, đưa câu hỏi và các đoạn đã đánh số vào một lần gọi sinh báo cáo Markdown. Spike ERA-14 sẽ đo độ bao phủ ý chính, kiểm tra trích dẫn và ghi nhận độ trễ.
+**Chọn `gemini-3.5-flash-lite` qua Gemini API Free Tier làm model sinh báo cáo cho Research Pipeline trong Sprint 2–3.**
 
-**Lý do lựa chọn:** Phù hợp với ngân sách API 0 USD nếu project có hạn mức miễn phí đủ dùng. Nhóm có thể tích hợp qua API trong hạ tầng hiện tại và kiểm chứng chất lượng, độ trễ trên corpus trước khi mở rộng.
+**Lý do lựa chọn & cách tích hợp:**
+- Đáp ứng ràng buộc ngân sách API 0 USD trên hạ tầng hiện tại, không yêu cầu GPU server riêng cho bước sinh văn bản.
+- Tích hợp qua `ChatGoogleGenerativeAI` (`langchain-google-genai`) đặt sau interface nội bộ `LLMAdapter` (chi tiết tại `ADR-0010`) thay vì gọi trực tiếp Google SDK trong worker nhằm chuẩn hóa message, timeout, thống kê token/latency và cho phép hoán đổi trực tiếp với `MockAdapter` khi chạy CI (`NFR-07`). Bên trong adapter, ngoại lệ `google.genai.errors.APIError` vẫn được kiểm tra trực tiếp để phân loại chính xác lỗi hạn mức (`QuotaFailure` / `RetryInfo`).
 
-**Hướng mở rộng sau Sprint 2**
+**Lộ trình luồng Pipeline**
+- **Sprint 2 – Walking Skeleton (`WALKING_SKELETON_STEPS`: `retrieve → write → verify_citations`):** Khởi tạo `sub_questions = [question.strip()]`, truy xuất đoạn văn liên quan qua Hybrid Retrieval (`Dense pgvector + BM25 + RRF`, ERA-39), gọi `gemini-3.5-flash-lite` **một lần ở bước `write`** để tổng hợp báo cáo Markdown có đánh số trích dẫn, sau đó kiểm tra hợp lệ trích dẫn bằng code ở `verify_citations`.
+- **Sprint 3 – Full Pipeline (`STEPS` 5 bước: `plan → retrieve → extract → write → verify_citations`):** Kích hoạt đầy đủ bước `plan` (tách `sub_questions` bằng LLM trước `retrieve`) và `extract` (chắt lọc ghi chú bằng chứng bằng LLM trước `write`).
 
-| Stage | Model/Cách xử lý |
-|---|---|
-| Plan | `gemini-3.5-flash-lite` |
-| Retrieve | Embedding model + pgvector |
-| Extract | `gemini-3.5-flash-lite` |
-| Write | `gemini-3.5-flash-lite` |
-| Verify citations | Kiểm tra marker bằng code. Đánh giá thêm khả năng kiểm tra mức độ nguồn hỗ trợ nhận định. |
-| Evaluation | Judge đề xuất `gemini-3.1-flash-lite`, theo Mục 6. |
+| Stage | Sprint 2 (Walking Skeleton) | Sprint 3 (Full Pipeline) |
+|---|---|---|
+| Plan | Bỏ qua (`sub_questions = [question]`) | `gemini-3.5-flash-lite` |
+| Retrieve | Hybrid Retrieval (`Dense pgvector + BM25 + RRF`) | Hybrid Retrieval (`Dense pgvector + BM25 + RRF`) |
+| Extract | Chuyển thẳng top chunks sang `write` | `gemini-3.5-flash-lite` |
+| Write | `gemini-3.5-flash-lite` (1 call) | `gemini-3.5-flash-lite` (1 call) |
+| Verify citations | Kiểm tra và chuẩn hóa marker bằng code | Kiểm tra marker bằng code + đánh giá mức độ nguồn hỗ trợ nhận định |
+| Evaluation | Judge `Gemini 3.8 Flash` (theo Mục 6) | Judge `Gemini 3.8 Flash` (theo Mục 6) |
 
-Embedding model được lựa chọn riêng, không thuộc ADR này.
+Embedding model được quyết định riêng tại `ADR-0004` (mặc định chạy local `intfloat/multilingual-e5-small`, không tiêu tốn hạn mức Gemini API).
 
 ### 3.1. API Quota
 
-Các số dưới đây là **giả định lập kế hoạch**, đang chờ xác nhận trong Google AI Studio của project nhóm. Khi xác nhận, ghi lại ngày kiểm tra, usage tier và hạn mức thực tế theo từng model. 
+Hạn mức Gemini API Free Tier được áp dụng **theo phạm vi Google Cloud / AI Studio project (không tách theo từng API key)** và hạn mức theo ngày (**RPD**) được cấp lại vào **00:00 giờ Pacific (~15:00 giờ Việt Nam)**.
 
-| Model | RPM | TPM | RPD |
-|---|---:|---:|---:|
-| Gemini 3.5 Flash-Lite | 15 | 250.000 | 500 |
+**Quy hoạch sử dụng project của nhóm:**
+- **Giai đoạn phát triển & đánh giá (Sprint 2–3):** Mỗi thành viên tự tạo và sử dụng một Google AI Studio project riêng để tránh nghẽn hạn mức chéo khi cùng phát triển và kiểm thử.
+- **Giai đoạn tích hợp đại diện / demo / production:** Hệ thống cấu hình trên **1 project đại diện dùng chung**, khi đó mọi yêu cầu trên môi trường đại diện chia sẻ chung trần hạn mức của project này.
+
+Bảng hạn mức thực tế kiểm tra trực tiếp trên [Google AI Studio – Rate Limit Dashboard](https://aistudio.google.com/rate-limit) (ngày kiểm tra: **01/12/2026**, tier: **Free Tier**, tính trên **1 project**). Hạn mức Free Tier có thể thay đổi theo thời gian, cần kiểm tra lại trên trang trên trước mỗi đợt evaluation:
+
+| Vai trò | Model trên AI Studio | RPM | TPM | RPD / project |
+|---|---|---:|---:|---:|
+| Generator (Plan / Extract / Write) | `Gemini 3.5 Flash Lite` (`gemini-3.5-flash-lite`) | 15 | 250.000 | 500 |
+| LLM-as-Judge (Evaluation) | `Gemini 3.8 Flash` (dự phòng `Gemini 3.6 Flash`, cùng hạn mức) | 5 | 250.000 | 20 |
+| Model đối chiếu phụ (Text-out Lite) | `Gemini 3.1 Flash Lite` (`gemini-3.1-flash-lite`) | 15 | 250.000 | 500 |
+| Embedding mặc định (`EMBEDDING_PROVIDER=local`) | `intfloat/multilingual-e5-small` (local CPU/GPU) | Không giới hạn API | Không giới hạn API | 0 (chạy local) |
+
+Ghi chú: Trên Google AI Studio thời điểm 01/12/2026, dòng Flash đầy đủ hiện cung cấp `Gemini 3.6 Flash` và `Gemini 3.8 Flash` (không có `3.5 Flash`) với hạn mức Free Tier rất chặt là `5 RPM` và `20 RPD`/project. Với cấu hình tùy chọn `EMBEDDING_PROVIDER=gemini` (`gemini-embedding-2`, giới hạn client `EMBEDDING_MAX_TEXTS_PER_MINUTE=80`), hạn mức chi tiết được theo dõi riêng tại `ADR-0004`.
 
 ### 3.2. LLM Calls per Job
 
-**Sprint 2 baseline:** Một lần gọi sinh báo cáo cho lượt chạy thành công ngay lần đầu. Các lần gọi embedding, judge và retry được ghi riêng.
+- **Sprint 2 Walking Skeleton (`retrieve → write → verify_citations`):** **1 lần gọi** `gemini-3.5-flash-lite` cho mỗi lượt thực thi thành công ngay lần đầu. Các lần gọi đánh giá (Judge) và retry được thống kê riêng.
+- **Sprint 3 Full Pipeline (`plan → retrieve → extract → write → verify_citations`):** Giả định mỗi research job tách 3–5 câu hỏi con; bảng dưới tính các lần gọi `gemini-3.5-flash-lite`:
 
-**Pipeline đầy đủ sau Sprint 2:** Giả định mỗi research job có 3–5 câu hỏi con. Bảng chỉ tính các lần gọi model sinh báo cáo và những bước dùng cùng model đó.
-
-| Stage | Calls/job |
-|---|---:|
-| Plan | 1 |
-| Retrieve | 0 |
-| Extract | 3–5 |
-| Write | 1 |
-| Verify citations | 0–1 |
-| **Tổng** | **5–8** |
-
-Số calls thực tế phụ thuộc cách triển khai extraction và verification, sẽ được cập nhật sau spike.
+| Stage | Calls/job (Sprint 2) | Calls/job (Sprint 3) |
+|---|---:|---:|
+| Plan | 0 | 1 |
+| Retrieve | 0 | 0 |
+| Extract | 0 | 3–5 |
+| Write | 1 | 1 |
+| Verify citations | 0 | 0–1 |
+| **Tổng** | **1** | **5–8** |
 
 ### 3.3. Daily Usage Estimation
 
-Với 40 job/ngày, baseline Sprint 2 dự kiến 40 lần gọi sinh báo cáo trước khi tính retry. Bảng dưới đây minh họa pipeline đầy đủ ở mức 8 lần gọi/job.
+Tính theo kịch bản chặt nhất khi toàn bộ lưu lượng chạy chung trên **1 project đại diện (`500 RPD` cho `gemini-3.5-flash-lite`, reset lúc ~15:00 giờ Việt Nam)**:
 
-| Hoạt động | Jobs/ngày | Requests/ngày |
-|---|---:|---:|
-| Development | 20 | 160 |
-| Evaluation | 15 | 120 |
-| Demo/Testing | 5 | 40 |
-| **Tổng** | **40** | **320** |
+| Hoạt động | Jobs/ngày | Requests/ngày – Sprint 2 (1 call/job) | Requests/ngày – Sprint 3 (tối đa 8 calls/job) |
+|---|---:|---:|---:|
+| Development | 20 | 20 | 160 |
+| Evaluation (sinh báo cáo) | 15 | 15 | 120 |
+| Demo/Testing | 5 | 5 | 40 |
+| **Tổng (`gemini-3.5-flash-lite`)** | **40** | **40 (8% của 500 RPD)** | **320 (64% của 500 RPD)** |
 
-Nếu project có hạn mức 500 RPD cho model sinh báo cáo, kịch bản 320 lần gọi/ngày dùng khoảng 64% hạn mức, còn 180 lần theo giả định. Ước tính này chưa tính retry, embedding và judge. Các giới hạn theo phút và theo token cần kiểm tra riêng.
+- **Khả năng chịu tải trên 1 project đại diện:** Ở Sprint 2, 40 jobs/ngày mới dùng **8% RPD** (còn dư 460 requests cho retry). Ở Sprint 3 đầy đủ 5 bước, 320 requests/ngày dùng **64% RPD** (còn dư 180 requests cho retry). Trong giai đoạn phát triển khi mỗi thành viên dùng project riêng, hạn mức phát triển không lấn vào project demo đại diện.
+- **Kế hoạch hạn mức cho `LLM-as-Judge` (`Gemini 3.8 Flash` / `Gemini 3.6 Flash`, trần `5 RPM` và `20 RPD`/project):** Bộ đánh giá chính thức 30 câu hỏi (`NFR-02`) cần **30 requests Judge**, vượt mức `20 RPD` của một project đơn lẻ trong 1 ngày. Do đó script đánh giá giới hạn tốc độ gọi `≤ 4 RPM` (~15 giây/request) và chạy làm **2 đợt (15 + 15 câu)** qua hai mốc reset RPD (hoặc tách sang 2 project cá nhân trong bước chấm offline để có `2 × 20 = 40 RPD`), tách hoàn toàn khỏi RPD của `gemini-3.5-flash-lite`.
 
 ---
 
@@ -163,12 +181,12 @@ Các ngưỡng pilot được đề xuất trước khi chạy spike và cần m
 
 - **NFR-01:** Citation correctness ≥90% trên ít nhất 50 trích dẫn lấy mẫu ngẫu nhiên.
 - **NFR-02:** Coverage ≥70% trên 30 câu hỏi.
-- **LLM-as-Judge đề xuất:** `gemini-3.1-flash-lite`, sử dụng rubric thống nhất và đối chiếu thủ công 10 mẫu.
+- **LLM-as-Judge:** `Gemini 3.8 Flash` (dòng Flash đầy đủ, mạnh hơn generator `gemini-3.5-flash-lite`), dự phòng `Gemini 3.6 Flash`; sử dụng rubric thống nhất và đối chiếu thủ công ít nhất 10 mẫu (tăng lên ≥15 mẫu nếu quota không đủ phải hạ model Judge).
 - **NFR-03:** p95 ≤180 giây.
 
 ### 4.3. Decision Rule
 
-Giữ Gemini 3.5 Flash-Lite làm baseline Sprint 2 nếu:
+Giữ Gemini 3.5 Flash-Lite làm baseline Sprint 2–3 nếu:
 
 - Tích hợp thành công với Research Worker.
 - Báo cáo Markdown có marker tham chiếu đúng danh sách đoạn đã truy xuất và có metadata trích dẫn tương ứng.
@@ -183,16 +201,16 @@ Kết quả final evaluation được sử dụng để quyết định nghiệm
 
 ## 5. Risks & Fallback
 
-| Rủi ro | Xử lý đề xuất cho Sprint 2 |
+| Rủi ro | Xử lý trong Sprint 2–3 |
 |---|---|
-| 429 tạm thời do RPM/TPM | Adapter backoff và thử lại tối đa một lần nếu còn trong thời hạn xử lý. |
-| 429 do hết quota ngày | Khi xác định được đã hết RPD, trả lỗi rõ ràng để job kết thúc. |
-| Timeout hoặc lỗi mạng/API tạm thời | Áp dụng timeout cho request, ghi lỗi và chuyển lỗi tạm thời còn lại cho worker xử lý theo chính sách retry của RQ. |
-| Marker ngoài danh sách đoạn nguồn | Kiểm tra bằng code và xử lý trước khi lưu báo cáo. |
+| 429 tạm thời do RPM/TPM | Adapter backoff theo `RetryInfo` và thử lại tối đa một lần nếu thời gian chờ nằm trong ngưỡng cho phép; nếu cần chờ lâu hơn thì ném lỗi `retryable=True` để RQ lập lịch chạy lại sau `10s` / `30s`. |
+| 429 do hết quota ngày (RPD) | Khi `QuotaFailure` xác định đã chạm trần theo ngày (`PerDay`, chỉ reset lúc 00:00 giờ Pacific / ~15:00 giờ Việt Nam), adapter ném lỗi **không retry được** (`LLMRateLimitError(..., retryable=False)`). Worker hủy toàn bộ lượt retry còn lại của RQ (`retries_left = 0`) và chuyển thẳng job sang `failed` với thông báo rõ ràng, tránh RQ chạy lại vô ích sau `10s` và `30s`. |
+| Timeout hoặc lỗi mạng/API tạm thời | Áp dụng timeout cho request, ghi lỗi và chuyển lỗi tạm thời còn lại (`retryable=True`) cho worker xử lý theo chính sách retry của RQ. |
+| Marker ngoài danh sách đoạn nguồn | Kiểm tra bằng code và chuẩn hóa/loại bỏ trước khi lưu báo cáo và bảng `citations`. |
 
-Retry trong adapter tính theo **lần gọi API** của mỗi lượt chạy. Retry trong RQ tính theo **lượt chạy lại cả job**, tối đa hai lần theo NFR-04. Với các lỗi tạm thời đủ điều kiện ở cả hai tầng, một job có thể tạo tối đa sáu lần gọi sinh báo cáo theo đề xuất này: ba lượt chạy, mỗi lượt tối đa hai lần gọi.
+Retry trong adapter tính theo **lần gọi API** của mỗi lượt chạy. Retry trong RQ tính theo **lượt chạy lại cả job**, tối đa hai lần theo NFR-04. Với các lỗi tạm thời đủ điều kiện ở cả hai tầng, một job ở Sprint 2 tạo tối đa sáu lần gọi sinh báo cáo: ba lượt chạy, mỗi lượt tối đa hai lần gọi.
 
-**Hướng mở rộng:** Đánh giá Redis rate limiter dùng chung, lập lịch lại khi quota ngày được cấp lại và cơ chế phục hồi job sau khi worker khởi động lại theo Design Doc.
+**Hướng mở rộng:** Đánh giá Redis rate limiter dùng chung khi mở rộng lên 5 bước ở Sprint 3, và đã triển khai cơ chế phục hồi job mồ côi sau khi worker khởi động lại (`ReconcilingWorker`, Design Doc Mục 4.5).
 
 Không tự động chuyển sang API trả phí.
 
@@ -202,14 +220,13 @@ Chỉ sử dụng corpus công khai hoặc dữ liệu giả lập phù hợp gi
 
 ## 6. LLM-as-Judge
 
-**Proposed Judge:** `gemini-3.1-flash-lite`
+**Selected Judge:** `Gemini 3.8 Flash` (dự phòng: `Gemini 3.6 Flash`)
 
-Lý do:
-- Dùng model khác với generator `gemini-3.5-flash-lite` để giảm nguy cơ model tự chấm đầu ra của mình. Kết quả vẫn cần đối chiếu thủ công.
-- Google có công bố Free Tier cho model này. Nhóm sẽ xác nhận mức truy cập và quota trên project trước khi chạy đánh giá. 
-- Chỉ sử dụng trong evaluation, không tham gia pipeline phục vụ người dùng.
-
-Judge sử dụng rubric và gold key points để chấm coverage trên 30 câu hỏi. Nhóm đối chiếu thủ công 10 mẫu theo NFR-02.
+Lý do lựa chọn và kiểm soát hạn chế:
+- Dùng model dòng **Flash đầy đủ**, mạnh hơn generator `gemini-3.5-flash-lite`. Không dùng `Gemini 3.1 Flash Lite` vì cùng phân khúc Lite và thế hệ cũ hơn model được chấm, judge có thể yếu hơn model bị chấm.
+- Chỉ gọi offline trong đợt evaluation, không nằm trên đường phục vụ người dùng. Quota Judge tách riêng với `gemini-3.5-flash-lite`.
+- **Hạn chế quota:** Free Tier của `Gemini 3.8 Flash` / `Gemini 3.6 Flash` chỉ có `5 RPM` và `20 RPD`/project (kiểm tra 01/12/2026), không đủ chấm 30 câu trong một lượt. Script đánh giá giới hạn `≤ 4 RPM` và chia 2 đợt 15 câu (qua mốc reset RPD hoặc dùng project cá nhân thứ hai).
+- **Nếu vẫn không đủ quota** phải hạ xuống model yếu hơn, nhóm ghi rõ hạn chế trong báo cáo đánh giá và **tăng số mẫu chấm tay từ 10 (`NFR-02`) lên tối thiểu 15/30 mẫu (50%)**.
 
 
 ---
