@@ -149,7 +149,8 @@ function advance(d: MockDocument): void {
   if (d.polls === 1) d.status = "processing";
   else if (d.filename.toLowerCase().includes("fail")) {
     d.status = "failed";
-    d.error = "Could not extract text from this file.";
+    // Same shape as the ingestion worker's error: "<ExceptionClass>: <message>".
+    d.error = "ValueError: No extractable text found in the document.";
   } else d.status = "ready";
 }
 

@@ -12,7 +12,7 @@ import { AlertCircleIcon, FileTextIcon, FolderIcon, PlusIcon } from "../componen
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { UploadDropzone } from "../components/UploadDropzone";
 import { usePolling } from "../hooks/usePolling";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, userFacingError } from "../lib/errors";
 import { validateUpload } from "../lib/files";
 import { formatBytes, formatDateTime, pluralize } from "../lib/format";
 
@@ -237,7 +237,7 @@ function CollectionDetail({
                     <td>
                       <StatusBadge tone={status.tone} label={status.label} />
                       {doc.status === "failed" && doc.error && (
-                        <p className="status-error">{doc.error}</p>
+                        <p className="status-error">{userFacingError(doc.error)}</p>
                       )}
                     </td>
                   </tr>
@@ -314,8 +314,12 @@ export default function CollectionsPage() {
         <div className="card">
           <EmptyState
             icon={<FolderIcon size={24} />}
-            title="No collections yet"
-            description="Create a collection, then upload PDF files into it."
+            title={collectionId ? "Collection not found" : "No collections yet"}
+            description={
+              collectionId
+                ? "It may have been deleted, or it belongs to another account. Create a collection to get started."
+                : "Create a collection, then upload PDF files into it."
+            }
             action={
               <button
                 type="button"

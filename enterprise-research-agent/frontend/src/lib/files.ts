@@ -4,7 +4,8 @@
  * still validates and answers 413 / 415. Add ".docx" / ".md" here once the backend accepts them.
  */
 export const ALLOWED_EXTENSIONS = [".pdf"] as const;
-export const MAX_UPLOAD_MB = 20;
+/** Set at build time from the backend's MAX_UPLOAD_MB (docker-compose.yml passes it through). */
+export const MAX_UPLOAD_MB = Number(import.meta.env.VITE_MAX_UPLOAD_MB) || 20;
 export const ACCEPT_ATTRIBUTE = ALLOWED_EXTENSIONS.join(",");
 
 /** Returns a human-readable reason when the file cannot be uploaded, otherwise null. */

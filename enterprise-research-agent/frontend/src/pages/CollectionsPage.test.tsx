@@ -65,7 +65,8 @@ describe("collections and document upload (FR-02, FR-06)", () => {
 
     const row = (await screen.findByText("scan-will-fail.pdf")).closest("tr")!;
     expect(await within(row).findByText("Failed", {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(row).toHaveTextContent("Could not extract text from this file.");
+    expect(row).toHaveTextContent("No extractable text found in the document.");
+    expect(row).not.toHaveTextContent("ValueError");
   });
 
   it("rejects unsupported and oversized files before uploading", async () => {
@@ -103,5 +104,13 @@ describe("collections and document upload (FR-02, FR-06)", () => {
 
     expect(await screen.findByText("Collection not found")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Mine/ })).toBeInTheDocument();
+  });
+
+  it("shows not found for an unknown collection id even with no collections", async () => {
+    renderSignedIn("/collections/00000000-0000-4000-8000-999999999999");
+
+    expect(await screen.findByText("Collection not found")).toBeInTheDocument();
+    expect(screen.queryByText("No collections yet")).toBeNull();
+    expect(screen.getByRole("button", { name: /New collection/ })).toBeInTheDocument();
   });
 });
