@@ -44,6 +44,7 @@ class Document(IdMixin, TimestampMixin, Base):
         enum_column(DocumentStatus, "document_status"), default=DocumentStatus.QUEUED
     )
     error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
 
     owner: Mapped[User] = relationship(back_populates="documents")
     collection: Mapped[Collection] = relationship(back_populates="documents")

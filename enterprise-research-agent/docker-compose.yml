@@ -42,7 +42,7 @@ services:
 
   worker:
     <<: *backend
-    command: ["rq", "worker", "ingestion", "research", "--url", "redis://redis:6379/0", "--with-scheduler"]
+    command: ["rq", "worker", "ingestion", "research", "--url", "redis://redis:6379/0", "--with-scheduler", "--worker-class", "workers.reconciler.ReconcilingWorker"]
     healthcheck: { disable: true }
 
   frontend:

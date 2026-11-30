@@ -15,6 +15,7 @@ from rq import Queue, Retry
 from app.core.config import get_settings
 
 QueueName = Literal["ingestion", "research"]
+JOB_TIMEOUT_SECONDS = 600
 
 
 @lru_cache
@@ -40,7 +41,7 @@ def enqueue(
         *args,
         job_id=job_id,
         retry=Retry(max=settings.job_max_retries, interval=[10, 30]),
-        job_timeout=600,
+        job_timeout=JOB_TIMEOUT_SECONDS,
         meta=meta,
     )
     return job.id
