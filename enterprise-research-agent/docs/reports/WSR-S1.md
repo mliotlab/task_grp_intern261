@@ -27,21 +27,21 @@ Nhóm tiếp tục sử dụng **Jira để quản lý sprint, issue, assignee v
 
 | Issue | Phụ trách | Estimate | Jira (24/11) | Kết quả / Bằng chứng |
 |---|---|---:|---|---|
-| ERA-6 – PRD v1.0 | Gia Bảo | 2h | Done | [PR #27](https://github.com/mliotlab/task_grp_intern261/pull/27), Đã hoàn thiện bản PRD và đang review trên GitHub và được Mentor Approve |
-| ERA-7 – Architecture & ERD | Gia Bảo | 3h | Done | [PR #30](https://github.com/mliotlab/task_grp_intern261/pull/30), Đã hoàn thiện tài liệu kiến trúc và ERD và được Mentor Approve |
-| ERA-8 – API Contract | Gia Bảo | 2h | Review | Đã bổ sung ErrorResponse, Pagination và OpenAPI, PR đang review. |
-| ERA-9 – Dataset Selection | Huy Hoàng | 2h | Done | Đã chuẩn bị corpus NIST, đã được Mentor Approve |
+| ERA-6 – PRD v1.0 | Gia Bảo | 2h | Done | [PR #27](https://github.com/mliotlab/task_grp_intern261/pull/27), merge trước khi mentor approve, mentor xác nhận nội dung sau (comment trên [#27](https://github.com/mliotlab/task_grp_intern261/pull/27)). |
+| ERA-7 – Architecture & ERD | Gia Bảo | 3h | Done | [PR #30](https://github.com/mliotlab/task_grp_intern261/pull/30), merge dựa trên Approve cũ trong khi ý Q2 mentor nêu chưa được sửa; phần sửa Q2 làm ở [#65](https://github.com/mliotlab/task_grp_intern261/pull/65). |
+| ERA-8 – API Contract | Gia Bảo | 2h | In Review | Đã bổ sung ErrorResponse, Pagination và OpenAPI, PR đang review. |
+| ERA-9 – Dataset Selection | Huy Hoàng | 2h | In Review | Mentor mới đồng ý chủ đề corpus NIST, chưa duyệt danh sách (chờ bổ sung file danh sách tài liệu). |
 | ERA-10 – Parsing & Chunking | Huy Hoàng | 2h30 | Done | [PR #29](https://github.com/mliotlab/task_grp_intern261/pull/29), Đã hoàn thành Parse and Chunking Basic cho luồng RAG |
-| ERA-11 – Embedding & Retrieval | Huy Hoàng | 2h30 | Review | Retrieval Top-K đã triển khai, ADR về Retrieval và Model Embedding đang được review trên Github. |
+| ERA-11 – Embedding & Retrieval | Huy Hoàng | 2h30 | In Review | Retrieval Top-K đã triển khai, ADR về Retrieval và Model Embedding đang được review trên Github. |
 | ERA-12 – LLM Selection | Hoàng Nhân | 1h30 | In Progress | ADR-0003 Proposed, chờ mentor phê duyệt. |
 | ERA-13 – Evaluation Dataset | Hoàng Nhân | 2h30 | In Progress | Đang xây dựng 15 câu hỏi đánh giá. |
 | ERA-14 – RAG Spike | Hoàng Nhân | 3h30 | In Progress | Đã có Retrieval, chưa hoàn thiện Answer + Citation. |
 | ERA-15 – Git Workflow | Gia Huy, Nhân | 1h30 | Done | Đã triển khai Git Workflow và kết nối Jira–GitHub, nhóm đã nắm flow về cách xài Git, nhóm Triển khai dựa trên tài liệu guidance từ anh mentor. |
 | ERA-16 – Backend CI | Gia Huy | 1h30 | Done | [Backend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/44778585789) Passed trên `main`. |
 | ERA-17 – Frontend CI | Gia Huy, Nhân | 1h30 | Done |[Frontend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/45211459476) Passed trên `main`. |
-| ERA-18 – WSR-S1 | Hoàng Nhân | 2h | Review | WSR-S1 đang review, Sprint 2 Backlog đã chuẩn bị trên Jira. |
+| ERA-18 – WSR-S1 | Hoàng Nhân | 2h | In Review | WSR-S1 đang review, Sprint 2 Backlog đã chuẩn bị trên Jira. |
 
-**Tổng hợp:** 13 issue · **7 Done, 3 Review, 3 In Progress** · **28h estimate, 29h thực tế**.
+**Tổng hợp:** 13 issue · **6 Done, 4 In Review, 3 In Progress** · **28h estimate, 29h thực tế**.
 
 **Lưu ý:** Trạng thái trên được tính vào lục 24/11. PR chưa merge hoặc chưa được phê duyệt không được tính hoàn thành.
 
@@ -49,7 +49,7 @@ Nhóm tiếp tục sử dụng **Jira để quản lý sprint, issue, assignee v
 
 | Chỉ số | Kết quả / Bằng chứng |
 |---|---|
-| Trạng thái Jira (24/11) | **13 issue: 7 Done, 3 Review, 3 In Progress**. |
+| Trạng thái Jira (24/11) | **13 issue: 6 Done, 4 In Review, 3 In Progress**. |
 | Pull Request merged | **4 PR:** [#27 – PRD](https://github.com/mliotlab/task_grp_intern261/pull/27), [#30 – Design Doc & ERD](https://github.com/mliotlab/task_grp_intern261/pull/30), [#29 – Parsing & Chunking](https://github.com/mliotlab/task_grp_intern261/pull/29), [#34 – Frontend CI](https://github.com/mliotlab/task_grp_intern261/pull/34). |
 | CI | [Backend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/44778585789) và [Frontend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/45211459476) Passed trên `main`. |
 | Kết quả sản phẩm | PRD, Design Doc/ERD, Parsing & Chunking và Frontend CI đã merge. Retrieval Top-K đang review. **RAG Spike trên notebook với 10 tài liệu chưa hoàn thiện bước Answer Generation có citation.** |
@@ -70,8 +70,8 @@ Nhóm tiếp tục sử dụng **Jira để quản lý sprint, issue, assignee v
 
 | Hạng mục | Bằng chứng | Kết quả |
 |---|---|---|
-| PRD v1.0 – ERA-6 | [PR #27](https://github.com/mliotlab/task_grp_intern261/pull/27) | Mentor approved, đã merge |
-| Design Doc & ERD – ERA-7 | [PR #30](https://github.com/mliotlab/task_grp_intern261/pull/30) | Mentor approved, đã merge |
+| PRD v1.0 – ERA-6 | [PR #27](https://github.com/mliotlab/task_grp_intern261/pull/27) | Merge trước khi mentor approve, mentor xác nhận nội dung sau (comment trên [#27](https://github.com/mliotlab/task_grp_intern261/pull/27)) |
+| Design Doc & ERD – ERA-7 | [PR #30](https://github.com/mliotlab/task_grp_intern261/pull/30) | Merge dựa trên Approve cũ trong khi ý Q2 chưa được sửa; phần sửa Q2 làm ở [#65](https://github.com/mliotlab/task_grp_intern261/pull/65) |
 | Parsing & Chunking – ERA-10 | [PR #29](https://github.com/mliotlab/task_grp_intern261/pull/29) | CI Passed, đã merge |
 | Frontend CI – ERA-17 | [PR #34](https://github.com/mliotlab/task_grp_intern261/pull/34) | CI Passed, đã merge |
 | Backend CI – ERA-16 | [GitHub Actions](https://github.com/mliotlab/task_grp_intern261/actions/runs/44778585789) | Passed trên `main` |
@@ -79,14 +79,14 @@ Nhóm tiếp tục sử dụng **Jira để quản lý sprint, issue, assignee v
 
 **RAG Spike – ERA-12, 13, 14:** Mục tiêu Sprint 1 là thử nghiệm RAG trên notebook với 10 tài liệu, gồm Retrieval → LLM Answer Generation → Citation. Hiện đã có bước Retrieval Top-K; chưa hoàn thành notebook trả lời có trích dẫn.
 
-**Chưa hoàn tất review:** ERA-8 (API Contract), ERA-11 (ADR về model Embedding & method Retrieval) và ERA-18 (WSR-S1).
+**Chưa hoàn tất review:** ERA-8 (API Contract), ERA-9 (danh sách tài liệu corpus NIST), ERA-11 (ADR về model Embedding & method Retrieval) và ERA-18 (WSR-S1).
 
 ## 6. Quyết định kỹ thuật và trạng thái phê duyệt
 
 | Chủ đề | Trạng thái / Bước tiếp theo |
 |---|---|
-| PRD & Architecture | PRD v1.0 và Design Doc/ERD đã được mentor approve và merge qua PR #27, #30. |
-| Corpus NIST | Đã lựa chọn NIST SP 800 và được mentor phê duyệt theo cập nhật của nhóm. Tiếp tục quản lý danh sách tài liệu và phiên bản. |
+| PRD & Architecture | PRD v1.0 ([#27](https://github.com/mliotlab/task_grp_intern261/pull/27)): merge trước khi mentor approve, mentor xác nhận nội dung sau (comment trên [#27](https://github.com/mliotlab/task_grp_intern261/pull/27)). Design Doc/ERD ([#30](https://github.com/mliotlab/task_grp_intern261/pull/30)): merge dựa trên Approve cũ trong khi ý Q2 chưa được sửa; phần sửa Q2 làm ở [#65](https://github.com/mliotlab/task_grp_intern261/pull/65). |
+| Corpus NIST | Mentor mới đồng ý chủ đề NIST SP 800, chưa duyệt danh sách (`In Review` cho tới khi có file danh sách tài liệu). |
 | LLM Research Worker | ADR-0003 vẫn **Proposed**, chờ mentor phê duyệt phương án LLM. |
 | API Contract | ERA-8 đã bổ sung ErrorResponse, Pagination và OpenAPI; tiếp tục review và đợi Mentor approve |
 | Git Workflow & Jira | Đã áp dụng quy trình PR, CI, review và Squash merge; Jira được mentor chấp thuận quản lý Sprint. |
@@ -95,7 +95,7 @@ Nhóm tiếp tục sử dụng **Jira để quản lý sprint, issue, assignee v
 
 | ID | Mô tả | Ảnh hưởng (H/M/L) | Khả năng (H/M/L) | Hướng xử lý | Người phụ trách | Trạng thái |
 |---|---|---|---|---|---|---|
-| R1 | ERA-8, ERA-11 và WSR-S1 chưa đạt DoD | H | H | Hoàn tất review, kiểm thử và merge PR theo Acceptance Criteria. | R1/R2/R3 | Đang xử lý – Sprint 2 |
+| R1 | ERA-8, ERA-9, ERA-11 và WSR-S1 chưa đạt DoD | H | H | Hoàn tất review, kiểm thử và merge PR theo Acceptance Criteria. | R1/R2/R3 | Đang xử lý – Sprint 2 |
 | R2 | RAG Spike trên 10 tài liệu chưa hoàn thiện Answer Generation có citation | H | H | Hoàn thiện notebook, kiểm tra câu trả lời và trích dẫn. | Hoàng Nhân | Đang xử lý – Sprint 2 |
 | R4 | Giới hạn quota LLM hoặc lỗi 429 gây gián đoạn | H | M | bổ sung rate limiting, retry/backoff. | Hoàng Nhân | Lên kế hoạch – Sprint 2 |
 | R5 | Sprint 2 quá tải do các task carry-over | H | H | Rà soát estimate, dependency và ưu tiên Walking Skeleton. | Hoàng Nhân | Đang theo dõi |
