@@ -37,7 +37,7 @@ down: ## Stop all services
 eval: ## Run the full eval harness against the running API
 	$(PY) eval/run_eval.py --dataset eval/datasets/v0 --api-url http://localhost:8000
 
-eval-ci: ## Run the reduced eval in-process with the mock LLM (used by CI)
-	$(PY) eval/run_eval.py --dataset eval/datasets/v0 --in-process --limit 20
+eval-ci: ## Run the 10 deterministic Sprint 2 mock cases in CI
+	$(PY) eval/run_eval.py --dataset eval/datasets/v0 --ci
 
 .PHONY: help install install-rag lint format test orders ingest run up down eval eval-ci
