@@ -75,10 +75,13 @@ enterprise-research-agent/
 cd enterprise-research-agent
 cp .env.example .env
 
-# Option 1 – everything in Docker
-make up             # frontend :5173 · API :8000/docs · Postgres :5432 · Redis :6379
+# Option 1a – Full stack in Docker (CPU default)
+docker compose up -d --build --wait
 
-# Option 2 – infra in Docker, code locally (hot reload)
+# Option 1b – Full stack in Docker with NVIDIA GPU (CUDA)
+docker compose -f docker-compose.yml -f docker-compose.cuda.yml up -d --build --wait
+
+# Option 2 – Infra in Docker, app code locally (hot reload)
 make infra          # postgres + redis
 python -m venv .venv && source .venv/bin/activate
 make install
@@ -86,6 +89,28 @@ make api            # terminal 1
 make worker         # terminal 2
 make web            # terminal 3
 ```
+
+### Backend end-to-end Docker smoke test (API + Workers + DB only)
+
+Verifies the backend-only Walking Skeleton inside Docker via REST API (does not require or test the frontend UI): `/health` → register/login JWT → create collection → upload 2-page Vietnamese PDF → E5 embedding + pgvector (`worker-ingestion`) → Hybrid Retrieval + LLM + citation validation (`worker-research`) → verify report headings, steps, citations, and PostgreSQL chunks.
+
+1. **Configure `.env`** (from `.env.example`):
+   - **Mock LLM (default, no API key needed):** keep `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=local`.
+   - **Real Gemini (optional local check):** set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY=<your-key>` in `.env`.
+   - *(Optional)* If ports `5432 / 6379 / 8000 / 5173` are already used on your machine, set `POSTGRES_PORT`, `REDIS_PORT`, `API_PORT`, `FRONTEND_PORT` in `.env`.
+2. **Build and start the 5 backend services** *(skip this step if the full stack from Option 1a/1b is already running)*:
+   ```bash
+   docker compose up -d --build --wait postgres redis api worker-ingestion worker-research
+   ```
+3. **Run the backend smoke script inside the `api` container** (expect `SMOKE PASS: ...`):
+   ```bash
+   docker compose exec -T api python scripts/smoke_stack.py --base-url http://api:8000
+   ```
+4. **Inspect backend logs or stop the stack:**
+   ```bash
+   docker compose logs -f api worker-ingestion worker-research
+   docker compose stop    # keep DB data (use `docker compose down -v` only to wipe volumes)
+   ```
 
 Quality gates:
 
