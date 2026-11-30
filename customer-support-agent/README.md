@@ -76,12 +76,33 @@ make test                    # unit tests
 make run                     # http://localhost:8000/docs
 ```
 
-With Docker:
+With Docker (mock LLM — default):
 
 ```bash
 cp .env.example .env
-make up      # chat-api :8000 · order-api :8001 · chat-ui :8501
+make up    # chat-api :8000 · order-api :8001 · chat-ui :8501
 ```
+
+With Docker + local Ollama (`qwen2.5:3b`, `< 7B` — ADR-0002):
+
+1. Pull the model on your host machine (ensure Ollama listens on `0.0.0.0` via `OLLAMA_HOST=0.0.0.0` on Windows/WSL):
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+2. Update `.env` with the Ollama settings:
+   ```dotenv
+   LLM_PROVIDER=ollama
+   LLM_MODEL=qwen2.5:3b
+   LLM_BASE_URL=[http://host.docker.internal:11434/v1](http://host.docker.internal:11434/v1)
+   LLM_API_KEY=ollama
+   LLM_TIMEOUT_SECONDS=30
+   PROMPT_VERSION=v2
+   ```
+3. Build and start the stack (`kb-ingest` automatically builds `var/vector_store/policy-index.npz` on first run):
+   ```bash
+   docker compose up -d --build
+   ```
+   *(To rebuild the vector index after editing files in `kb/`, run: `docker compose run --rm chat-api python -m scripts.ingest_kb`)*
 
 Try it:
 

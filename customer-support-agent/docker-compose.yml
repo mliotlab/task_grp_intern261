@@ -1,26 +1,50 @@
 name: customer-support-agent
 
 services:
+  kb-ingest:
+    image: csa-chat-api:local
+    build: { context: ., dockerfile: services/chat_api/Dockerfile }
+    env_file: .env
+    environment:
+      HF_HOME: /app/var/hf_cache
+    volumes:
+      - agent-data:/app/var
+    command:
+      - sh
+      - -c
+      - |
+        if [ "$${LLM_PROVIDER:-mock}" != "mock" ] && [ ! -f /app/var/vector_store/policy-index.npz ]; then
+          python -m scripts.ingest_kb
+        else
+          echo "Skipping KB ingest (LLM_PROVIDER=$${LLM_PROVIDER:-mock})"
+        fi
+    restart: "no"
+
   chat-api:
+    image: csa-chat-api:local
     build: { context: ., dockerfile: services/chat_api/Dockerfile }
     env_file: .env
     environment:
       ORDER_API_URL: http://order-api:8001
-    ports: ["8000:8000"]
+      HF_HOME: /app/var/hf_cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports: [ "8000:8000" ]
     volumes:
       - agent-data:/app/var
     depends_on:
       order-api: { condition: service_healthy }
+      kb-ingest: { condition: service_completed_successfully }
 
   order-api:
     build: { context: ., dockerfile: services/order_api/Dockerfile }
-    ports: ["8001:8001"]
+    ports: [ "8001:8001" ]
 
   chat-ui:
     build: { context: ., dockerfile: services/ui/Dockerfile }
     environment:
       CHAT_API_URL: http://chat-api:8000
-    ports: ["8501:8501"]
+    ports: [ "8501:8501" ]
     depends_on:
       chat-api: { condition: service_healthy }
 
