@@ -1,6 +1,6 @@
 # ADR-0009: Use PostgreSQL with pgvector for Vector Storage
 
-- **Status:** Proposed — selected by the ERA team; pending team and mentor review
+- **Status:** Accepted — approved by mentor.
 - **Date:** 2026-11-28
 - **Parent:** ERA-19 — Discovery & Design
 - **Task:** S2-08 — Queue & Vector Store ADRs
@@ -15,7 +15,7 @@ A chunk is not only a vector. It also has relational information required by the
 
 The current ERA data model already uses PostgreSQL for users, collections, documents, chunks, and research jobs. The baseline stores each chunk's embedding in the `chunks.embedding` column using pgvector. The current application configuration uses 384-dimensional embeddings; the embedding provider and database column must use the same dimension. The embedding-model choice itself is outside the scope of this ADR.
 
-The system must also satisfy **NFR-08**: PostgreSQL with pgvector is one of the services started through Docker Compose, and CI builds the image used by the deployment.
+The system must also satisfy NFR-08: PostgreSQL with pgvector is one of the services started through Docker Compose. The PostgreSQL/pgvector image is provided as a prebuilt image and pulled from its configured image registry rather than built by CI.
 
 The vector store is responsible for storing and searching embeddings. It is not the storage location for the original uploaded PDF, DOCX, or Markdown binaries. Original file storage is a separate concern and is outside the scope of this decision.
 
@@ -97,7 +97,7 @@ The ERA system will use **PostgreSQL with the pgvector extension as its vector s
 4. Keep PostgreSQL as the source of truth for relational metadata and vector records. Use database constraints, foreign keys, and transactions where appropriate to keep chunk records consistent with their parent documents and collections.
 5. Start with **exact nearest-neighbor search**. Do not introduce HNSW or IVFFlat solely because they are available. Add an approximate index only after measuring corpus size, query latency, recall, and the effect of authorization filters on the actual evaluation dataset. Record the chosen index type and parameters when it is introduced.
 6. Keep hybrid retrieval responsibilities explicit. pgvector supplies dense-retrieval candidates. The current BM25 stage is implemented in the application using `rank-bm25`; Reciprocal Rank Fusion combines the ranked lists. This ADR selects the vector store and does not claim that pgvector itself implements the application's BM25 or RRF logic.
-7. Use the existing PostgreSQL service in Docker Compose with the pgvector extension installed and enabled through the database setup/migration process. Persist the database using a Docker-managed named volume for local development, and include the PostgreSQL/pgvector image in CI image builds as required by NFR-08.
+7. Use the existing PostgreSQL service in Docker Compose with the pgvector extension installed and enabled through the database setup/migration process. Use the configured prebuilt PostgreSQL/pgvector image, which Docker Compose pulls from its image registry. Persist the database using a Docker-managed named volume for local development.
 8. Treat the Docker named volume as persistence across container recreation, not as an independent backup. Use database-aware PostgreSQL backups and test restoration. Uploaded source binaries remain in the file-storage layer and are not moved into pgvector by this decision.
 
 ## 4. Consequences
@@ -131,6 +131,8 @@ The ERA system will use **PostgreSQL with the pgvector extension as its vector s
 ## 5. Revisit This Decision When
 
 Reconsider a dedicated vector database if measured retrieval latency, corpus size, concurrent query load, memory requirements, or independent scaling needs exceed what the PostgreSQL deployment can support. Any migration should compare retrieval quality, authorization-filter correctness, operational cost, backup/restore behavior, and synchronization complexity against the PostgreSQL + pgvector baseline.
+
+**BM25 retrieval scalability:** The current implementation loads all authorized READY chunks and rebuilds the BM25Okapi index for every retrieval request. As the target corpus grows to approximately 80 NIST documents, benchmark the indexing overhead, per-query latency, memory consumption, and end-to-end Research Job latency under representative workloads. Revisit this implementation if its performance prevents the system from meeting NFR-03. Potential improvements include reusing a persistent BM25 index or adopting a more scalable retrieval implementation.
 
 ## 6. References
 
