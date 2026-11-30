@@ -1,14 +1,13 @@
 # ADR-0010: Thiết kế điều phối Research Agent
+**Status:** Accepted
+**Date:** 29/11/2026
+**Updated:** 01/12/2026
+**Issue:** ERA-46 – Agent Design ADR
+**Deciders:** Nhóm SE-AI-02 và mentor Trần Phan Đăng Khôi
+**Owner:** R3 – Nguyễn Hoàng Nhân
+**Requirements:** FR-03, FR-04, FR-05, FR-07, FR-10, NFR-01, NFR-02, NFR-03, NFR-04, NFR-06, NFR-07
+**Related Documents:** Requirement Specification v1.0, [`docs/DESIGN.md`](../DESIGN.md), [`ADR-0002`](0002-job-queue.md), [`ADR-0003`](0003-llm-provider.md)
 
-**Status:** Proposed  
-**Date:** 29/11/2026  
-**Issue:** ERA-46 – Agent Design ADR  
-**Deciders:** Nhóm SE-AI-02 và mentor Trần Phan Đăng Khôi (Pending Review)  
-**Owner:** R3 – Nguyễn Hoàng Nhân  
-**Requirements:** FR-03, FR-04, FR-05, FR-07, FR-10, NFR-01, NFR-02, NFR-03, NFR-04, NFR-06, NFR-07  
-**Related Documents:** Requirement Specification v1.0, [`docs/DESIGN.md`](../DESIGN.md), [`ADR-0002`](0002-job-queue.md), `ADR-0003`
-
----
 
 ## 1. Context
 
@@ -18,7 +17,7 @@ Thiết kế phải thỏa mãn đồng thời các ràng buộc thực tế c�
 
 - **Chất lượng & trích dẫn:** Độ chính xác trích dẫn ≥ 90% (`NFR-01`) và độ bao phủ ý chính ≥ 70% trên bộ 30 câu hỏi (`NFR-02`).
 - **Độ trễ & hạn mức API:** Thời gian xử lý `p95 ≤ 180 giây` (`NFR-03`) trong điều kiện sử dụng Gemini API Free Tier có giới hạn chặt về RPM/TPM/RPD (`ADR-0003`). Số bước gọi LLM trong mỗi lượt thực thi pipeline cần hữu hạn, dự đoán được và có trần tổng request rõ ràng khi xảy ra retry.
-- **Vận hành bất đồng bộ & theo dõi tiến trình:** Chạy trong tiến trình đồng bộ của Redis + RQ (`ADR-0002`), ghi nhận tiến trình từng bước vào `research_jobs.steps` (`FR-04`, `NFR-06`), hỗ trợ dừng ở ranh giới bước khi người dùng hủy (`FR-10`), và thử lại an toàn tối đa 2 lần khi lỗi tạm thời (`NFR-04`).
+- **Vận hành bất đồng bộ & theo dõi tiến trình:** Worker RQ chạy đồng bộ (không async), xử lý research job bất đồng bộ với HTTP request thông qua Redis Queue (`ADR-0002`), ghi nhận tiến trình từng bước vào `research_jobs.steps` (`FR-04`, `NFR-06`), hỗ trợ dừng ở ranh giới bước khi người dùng hủy (`FR-10`), và thử lại an toàn tối đa 2 lần khi lỗi tạm thời (`NFR-04`).
 - **Khả năng kiểm thử độc lập:** Pipeline phải có khả năng kiểm thử độc lập trong CI bằng `MockAdapter` và query embedding giả lập, không phụ thuộc API key hoặc dịch vụ AI bên ngoài (`NFR-07`), trong khung thời gian triển khai 4 tuần của nhóm.
 
 ---
@@ -37,6 +36,8 @@ Thiết kế phải thỏa mãn đồng thời các ràng buộc thực tế c�
 ## 3. Decision
 
 Chọn **Phương án A – Python Pipeline Runner kết hợp LangChain LLM Adapter**, triển khai trong `backend/workers/research/` theo lộ trình hai giai đoạn trên cùng một kiến trúc:
+
+**Lý do sử dụng LangChain:** LangChain cung cấp interface thống nhất để xây dựng prompt, gọi model và hỗ trợ structured output cho các bước `plan` và `extract` trong Sprint 3, giúp giảm sự phụ thuộc trực tiếp vào Gemini SDK tại tầng Research Pipeline. Cơ chế timeout, retry và phân loại lỗi vẫn được kiểm soát tập trung trong `LLMAdapter`.
 
 ### 3.1. Lộ trình Pipeline theo Sprint
 
@@ -73,6 +74,7 @@ Chọn **Phương án A – Python Pipeline Runner kết hợp LangChain LLM Ada
 - Nhóm tự duy trì runner, `ResearchState` và điều kiện chuyển bước; chưa lưu checkpoint kết quả trung gian của từng bước nên mỗi lượt RQ retry sẽ chạy lại pipeline từ đầu.
 - Bước `verify_citations` trong Sprint 2 chỉ xác minh cấu trúc báo cáo và tính hợp lệ của tham chiếu nguồn (`1..K`), **chưa chứng minh ngữ nghĩa đoạn nguồn thực sự hỗ trợ từng câu nhận định**; chất lượng trích dẫn và độ bao phủ sẽ được đo lường chính thức theo `NFR-01` và `NFR-02` ở Sprint 3.
 - Luồng nghiệm thu đầu-cuối qua HTTP phụ thuộc `ERA-34`, và khả năng phục hồi hoàn chỉnh sau khi worker crash (`NFR-04`) phụ thuộc `ERA-55`.
+- **Đánh giá trích dẫn đa ngôn ngữ:** Báo cáo nghiên cứu được sinh bằng tiếng Việt, trong khi corpus NIST chủ yếu sử dụng tiếng Anh. Khi đánh giá `NFR-01` ở Sprint 3, cả LLM-as-Judge và người chấm thủ công cần đối chiếu trực tiếp nhận định tiếng Việt với đoạn nguồn tiếng Anh, kiểm tra tính tương đương về ngữ nghĩa thay vì chỉ dựa trên độ trùng khớp từ khóa, nhằm hạn chế sai lệch do dịch thuật hoặc diễn giải thuật ngữ chuyên ngành.
 
 ### Khi nào xem xét lại (Revisit Criteria)
 
