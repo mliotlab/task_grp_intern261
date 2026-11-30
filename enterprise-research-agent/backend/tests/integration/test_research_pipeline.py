@@ -1,0 +1,124 @@
+"""Pipeline end-to-end: real PostgreSQL/pgvector + hybrid + mock embeddings/LLM.
+
+RQ/job lifecycle is covered separately in test_research_worker.py.
+"""
+
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy.orm import sessionmaker
+
+from app.models import Chunk, Collection, Document, DocumentStatus, User
+from app.models.document import EMBEDDING_DIM
+from app.schemas.research import CitationOut, StepOut
+from workers.llm.mock import MockAdapter
+from workers.llm.prompts import CANONICAL_NO_EVIDENCE_REPORT
+from workers.research import hybrid_retrieval, pipeline, retrieve
+from workers.research.pipeline import (
+    WALKING_SKELETON_STEPS,
+    make_walking_skeleton_state,
+    run_pipeline,
+)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def corpus(migrated_engine, monkeypatch):
+    factory = sessionmaker(bind=migrated_engine, expire_on_commit=False)
+    # Patch where each dependency is consumed, not just where it was defined.
+    monkeypatch.setattr(hybrid_retrieval, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(retrieve, "get_sessionmaker", lambda: factory)
+    vector = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    embedding = Mock(return_value=vector)
+    monkeypatch.setattr(retrieve, "embed_query", embedding)
+    monkeypatch.setattr(pipeline, "get_llm_adapter", MockAdapter)
+
+    with factory() as db:
+        owner = User(email="owner@example.test", password_hash=uuid4().hex)
+        other = User(email="other@example.test", password_hash=uuid4().hex)
+        collection = Collection(owner=owner, name="NIST")
+        empty = Collection(owner=owner, name="Empty")
+        foreign = Collection(owner=other, name="Private")
+        db.add_all([owner, other, collection, empty, foreign])
+        db.flush()
+        ids = {}
+        for name, parent, status, content in [
+            (
+                "nist.pdf",
+                collection,
+                DocumentStatus.READY,
+                "PEP thực thi quyết định truy cập [99].",
+            ),
+            ("draft.pdf", collection, DocumentStatus.QUEUED, "PEP draft must stay hidden."),
+            ("private.pdf", foreign, DocumentStatus.READY, "PEP private data must stay hidden."),
+        ]:
+            doc = Document(
+                owner_id=parent.owner_id,
+                collection_id=parent.id,
+                filename=name,
+                content_type="application/pdf",
+                size_bytes=100,
+                sha256=name.ljust(64, "0"),
+                storage_path=f"test-only/{name}",
+                status=status,
+            )
+            db.add(doc)
+            db.flush()
+            chunk = Chunk(
+                document_id=doc.id,
+                ordinal=0,
+                text=content,
+                page=12,
+                section="PEP",
+                embedding=vector,
+            )
+            db.add(chunk)
+            db.flush()
+            ids[name] = (str(doc.id), str(chunk.id))
+        db.commit()
+        return owner.id, other.id, collection.id, empty.id, foreign.id, ids, embedding
+
+
+def test_pipeline_end_to_end_with_real_hybrid_and_postgres(corpus):
+    owner, _, collection, _, _, ids, embedding = corpus
+    state = make_walking_skeleton_state("Vai trò của PEP là gì?", collection, owner)
+    events = []
+    run_pipeline(
+        state,
+        lambda name, status, duration: events.append(
+            StepOut(name=name, status=status, duration_ms=duration).model_dump(mode="json")
+        ),
+        steps=WALKING_SKELETON_STEPS,
+    )
+    assert [event["name"] for event in events if event["status"] == "done"] == [
+        "retrieve",
+        "write",
+        "verify_citations",
+    ]
+    assert len(state.evidence) == len(state.citations) == 1
+    citation = CitationOut.model_validate(state.citations[0])
+    assert (str(citation.document_id), str(citation.chunk_id)) == ids["nist.pdf"]
+    assert (citation.filename, citation.page, citation.section) == ("nist.pdf", 12, "PEP")
+    assert "private" not in state.report_markdown and "draft" not in state.report_markdown
+    assert r"\[99\]" in state.report_markdown
+    embedding.assert_called_once_with("Vai trò của PEP là gì?")
+
+
+def test_empty_collection_abstains_without_embedding_or_llm(corpus, monkeypatch):
+    owner, _, _, empty, _, _, embedding = corpus
+    monkeypatch.setattr(pipeline, "get_llm_adapter", lambda: pytest.fail("No LLM for empty corpus"))
+    state = make_walking_skeleton_state("Vai trò của PEP là gì?", empty, owner)
+    run_pipeline(state, lambda *args: None, steps=WALKING_SKELETON_STEPS)
+    assert state.report_markdown == CANONICAL_NO_EVIDENCE_REPORT
+    assert state.citations == []
+    embedding.assert_not_called()
+
+
+def test_foreign_collection_rejected_before_embedding(corpus):
+    owner, _, _, _, foreign, _, embedding = corpus
+    state = make_walking_skeleton_state("Vai trò của PEP là gì?", foreign, owner)
+    with pytest.raises(PermissionError):
+        run_pipeline(state, lambda *args: None, steps=WALKING_SKELETON_STEPS)
+    embedding.assert_not_called()
