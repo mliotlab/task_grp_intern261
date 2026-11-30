@@ -2,7 +2,6 @@ name: ERA Backend CI
 
 on:
   pull_request:
-    paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose.yml", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
   push:
     branches: [main]
     paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose.yml", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
@@ -16,9 +15,36 @@ defaults:
   run:
     working-directory: enterprise-research-agent/backend
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Workflows always run on PRs so their checks can be required on `main`.
+  # Jobs are skipped (reported as passing) when the PR does not touch this project.
+  changes:
+    name: ERA backend - detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      # push / workflow_dispatch always run everything; PRs only when this project changed.
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'enterprise-research-agent/backend/**'
+              - 'enterprise-research-agent/docs/api/**'
+              - 'enterprise-research-agent/docker-compose.yml'
+              - '.github/workflows/era-backend-ci.yml'
+              - 'ruff.toml'
+
   lint-test:
-    name: Lint, tests & OpenAPI contract
+    name: ERA backend - Lint, tests & OpenAPI contract
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -57,8 +83,9 @@ jobs:
           git diff --exit-code ../docs/api/openapi.yaml || (echo "::error::docs/api/openapi.yaml is stale. Run 'make openapi' and commit." && exit 1)
 
   docker:
-    name: Build images & smoke test
-    needs: lint-test
+    name: ERA backend - Build images & smoke test
+    needs: [changes, lint-test]
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

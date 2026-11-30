@@ -4,7 +4,6 @@ name: S2R CI
 # that helper scripts are lint-clean and that their pure-Python parts still work.
 on:
   pull_request:
-    paths: ["sim2real-segmentation/**", ".github/workflows/s2r-ci.yml", "ruff.toml"]
   push:
     branches: [main]
     paths: ["sim2real-segmentation/**", ".github/workflows/s2r-ci.yml", "ruff.toml"]
@@ -14,8 +13,34 @@ defaults:
   run:
     working-directory: sim2real-segmentation
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
+  # Workflows always run on PRs so their checks can be required on `main`.
+  # Jobs are skipped (reported as passing) when the PR does not touch this project.
+  changes:
+    name: S2R - detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      # push / workflow_dispatch always run everything; PRs only when this project changed.
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'sim2real-segmentation/**'
+              - '.github/workflows/s2r-ci.yml'
+              - 'ruff.toml'
+
   lint-test:
+    name: S2R - Lint & tests
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
