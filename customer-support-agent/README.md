@@ -93,7 +93,7 @@ With Docker + local Ollama (`qwen2.5:3b`, `< 7B` — ADR-0002):
    ```dotenv
    LLM_PROVIDER=ollama
    LLM_MODEL=qwen2.5:3b
-   LLM_BASE_URL=[http://host.docker.internal:11434/v1](http://host.docker.internal:11434/v1)
+   LLM_BASE_URL=http://host.docker.internal:11434/v1
    LLM_API_KEY=ollama
    LLM_TIMEOUT_SECONDS=30
    PROMPT_VERSION=v2
