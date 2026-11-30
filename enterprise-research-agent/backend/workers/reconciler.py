@@ -11,20 +11,20 @@ from rq import Worker
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
 from rq.job import JobStatus as RQJobStatus
-from sqlalchemy import and_, create_engine, or_, select
+from sqlalchemy import and_, create_engine, func, or_, select, tuple_
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.models.document import Document, DocumentStatus
 from app.models.research import JobStatus, ResearchJob
-from workers.queue import QueueName, enqueue, get_redis
+from workers.queue import JOB_TIMEOUT_SECONDS, QueueName, enqueue, get_redis
 
 logger = logging.getLogger(__name__)
 
 RECONCILE_INTERVAL_SECONDS = 300
 QUEUED_STALE_AFTER = timedelta(minutes=5)
-RUNNING_STALE_AFTER = timedelta(seconds=700)
+RUNNING_STALE_AFTER = timedelta(seconds=JOB_TIMEOUT_SECONDS + 100)
 BATCH_SIZE = 100
 
 LIVE_RQ_STATUSES = {
@@ -99,50 +99,52 @@ def reconcile_target(
     now = now or datetime.now(UTC)
     model = target.model
     report = ReconcileReport()
-    to_enqueue: list[str] = []
+    stale = or_(
+        and_(model.status == target.queued, model.updated_at < now - QUEUED_STALE_AFTER),
+        and_(model.status == target.running, model.updated_at < now - RUNNING_STALE_AFTER),
+    )
+    cursor: tuple[datetime, Any] | None = None
 
-    with session_factory() as db:
-        rows = db.scalars(
-            select(model)
-            .where(
-                or_(
-                    and_(
-                        model.status == target.queued, model.updated_at < now - QUEUED_STALE_AFTER
-                    ),
-                    and_(
-                        model.status == target.running,
-                        model.updated_at < now - RUNNING_STALE_AFTER,
-                    ),
-                )
-            )
-            .order_by(model.updated_at)
-            .limit(BATCH_SIZE)
-            .with_for_update(skip_locked=True)
-        ).all()
+    while True:
+        to_enqueue: list[str] = []
+        with session_factory() as db:
+            query = select(model).where(stale)
+            if cursor is not None:
+                query = query.where(tuple_(model.updated_at, model.id) > cursor)
+            rows = db.scalars(
+                query.order_by(model.updated_at, model.id)
+                .limit(BATCH_SIZE)
+                .with_for_update(skip_locked=True)
+            ).all()
+            if rows:
+                cursor = (rows[-1].updated_at, rows[-1].id)
 
-        for row in rows:
-            row_id = str(row.id)
-            if rq_execution_alive(redis, row_id):
-                report.alive.append(row_id)
-                continue
-            if row.status == target.running:
-                if row.attempts >= max_attempts:
+            for row in rows:
+                row_id = str(row.id)
+                if rq_execution_alive(redis, row_id):
+                    report.alive.append(row_id)
+                    continue
+                if row.status == target.running and row.attempts >= max_attempts:
                     row.status = target.failed
                     row.error = f"{target.label} did not finish after {row.attempts} attempts."
                     report.failed.append(row_id)
                     continue
                 row.status = target.queued
-            to_enqueue.append(row_id)
-        db.commit()
+                row.updated_at = func.now()
+                to_enqueue.append(row_id)
+            db.commit()
 
-    for row_id in to_enqueue:
-        try:
-            enqueue(target.queue, target.task_path, row_id, job_id=row_id)
-        except Exception:
-            logger.exception("Reconciler could not enqueue job", extra={"step": "reconcile"})
-            report.enqueue_errors.append(row_id)
-        else:
-            report.enqueued.append(row_id)
+        for row_id in to_enqueue:
+            try:
+                enqueue(target.queue, target.task_path, row_id, job_id=row_id)
+            except Exception:
+                logger.exception("Reconciler could not enqueue job", extra={"step": "reconcile"})
+                report.enqueue_errors.append(row_id)
+            else:
+                report.enqueued.append(row_id)
+
+        if len(rows) < BATCH_SIZE:
+            break
 
     if report.enqueued or report.failed or report.enqueue_errors:
         logger.warning(

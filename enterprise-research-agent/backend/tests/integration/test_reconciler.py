@@ -2,23 +2,29 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from rq import Queue, Worker
+from rq import Queue, SimpleWorker, Worker
 from rq.exceptions import NoSuchJobError
 from rq.executions import Execution
 from rq.job import Job
 from rq.job import JobStatus as RQJobStatus
+from rq.timeouts import TimerDeathPenalty
 from sqlalchemy import update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Collection, Document, DocumentStatus, JobStatus, ResearchJob, User
+from app.models import Chunk, Collection, Document, DocumentStatus, JobStatus, ResearchJob, User
+from app.models.document import EMBEDDING_DIM
+from workers import queue as queue_module
 from workers import reconciler
+from workers.llm.mock import MockAdapter
 from workers.queue import get_redis
 from workers.reconciler import ReconcilingWorker, reconcile, rq_execution_alive
+from workers.research import hybrid_retrieval, pipeline, retrieve, tasks
 
 pytestmark = pytest.mark.integration
 
@@ -39,6 +45,8 @@ def redis() -> Any:
     for job_id in used:
         with contextlib.suppress(NoSuchJobError):
             Job.fetch(job_id, connection=connection).delete()
+        for queue in ("ingestion", "research"):
+            connection.lrem(f"rq:queue:{queue}", 0, job_id)
 
 
 @pytest.fixture
@@ -285,3 +293,122 @@ def test_reconciling_worker_reconciles_its_queues_before_rq_maintenance(redis, m
     worker.run_maintenance_tasks()
     worker.run_maintenance_tasks()
     assert calls == [["ingestion"], "rq", ["ingestion"], "rq"]
+
+
+@pytest.mark.parametrize("status", [JobStatus.QUEUED, JobStatus.RUNNING])
+def test_overlapping_reconcilers_enqueue_a_job_only_once(
+    factory, redis, owner, monkeypatch, status
+) -> None:
+    connection, used = redis
+    job_id = _research(factory, owner, status, age=800, attempts=1)
+    used.append(job_id)
+    real_enqueue = reconciler.enqueue
+    first_committed = threading.Event()
+    second_finished = threading.Event()
+    callers: list[str] = []
+
+    def held_enqueue(*args: Any, **kwargs: Any) -> str:
+        callers.append(threading.current_thread().name)
+        if threading.current_thread().name == "first":
+            first_committed.set()
+            second_finished.wait(5)
+        return real_enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(reconciler, "enqueue", held_enqueue)
+    first = threading.Thread(
+        target=reconcile, args=(["research"], factory, connection), name="first"
+    )
+    first.start()
+    assert first_committed.wait(5)
+    second = threading.Thread(
+        target=reconcile, args=(["research"], factory, connection), name="second"
+    )
+    second.start()
+    second.join(5)
+    second_finished.set()
+    first.join(5)
+
+    assert callers == ["first"]
+    assert connection.lrange("rq:queue:research", 0, -1).count(job_id.encode()) == 1
+
+
+def test_rows_beyond_the_first_batch_are_reconciled(factory, redis, owner) -> None:
+    alive = [
+        _research(factory, owner, JobStatus.QUEUED, age=1000 + i, attempts=1)
+        for i in range(reconciler.BATCH_SIZE)
+    ]
+    for job_id in alive:
+        _rq_job(redis, "research", job_id)
+    orphan = _research(factory, owner, JobStatus.QUEUED, age=600, attempts=1)
+
+    reports = _run(factory, redis, "research")
+
+    assert reports["research"].enqueued == [orphan]
+    assert sorted(reports["research"].alive) == sorted(alive)
+
+
+@pytest.fixture
+def research_world(factory, owner, monkeypatch) -> Any:
+    vector = [1.0] + [0.0] * (EMBEDDING_DIM - 1)
+    for module in (tasks, retrieve, hybrid_retrieval):
+        monkeypatch.setattr(module, "get_sessionmaker", lambda: factory)
+    monkeypatch.setattr(retrieve, "embed_query", lambda text: vector)
+    monkeypatch.setattr(pipeline, "get_llm_adapter", MockAdapter)
+    user_id, collection_id = owner
+    with factory() as db:
+        doc = Document(
+            owner_id=user_id,
+            collection_id=collection_id,
+            filename="nist.pdf",
+            content_type="application/pdf",
+            size_bytes=10,
+            sha256=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+            storage_path="uploads/nist.pdf",
+            status=DocumentStatus.READY,
+        )
+        db.add(doc)
+        db.flush()
+        db.add(
+            Chunk(
+                document_id=doc.id,
+                ordinal=0,
+                text="AC-2 requires the organization to manage system accounts.",
+                page=1,
+                embedding=vector,
+            )
+        )
+        db.commit()
+        return doc.id
+
+
+def test_abandoned_research_job_is_recovered_and_completed_by_the_worker(
+    factory, redis, owner, research_world, monkeypatch
+) -> None:
+    connection, used = redis
+    queue = Queue(f"era55-test-{uuid.uuid4().hex}", connection=connection)
+    monkeypatch.setattr(queue_module, "Queue", lambda *args, **kwargs: queue)
+    job_id = _research(factory, owner, JobStatus.RUNNING, age=800, attempts=1)
+    used.append(job_id)
+    abandoned = queue.enqueue(RESEARCH_PATH, job_id, job_id=job_id)
+    queue.remove(abandoned)
+    abandoned.set_status(RQJobStatus.STARTED)
+    with connection.pipeline() as pipe:
+        Execution.create(abandoned, ttl=-120, pipeline=pipe, worker_name="dead-worker")
+        pipe.execute()
+
+    try:
+        reports = reconcile(["research"], factory, connection)
+        assert reports["research"].enqueued == [job_id]
+        assert _status(factory, ResearchJob, job_id)[:2] == (JobStatus.QUEUED, 1)
+
+        worker = SimpleWorker([queue], connection=connection)
+        worker.death_penalty_class = TimerDeathPenalty
+        worker.work(burst=True, logging_level="WARNING")
+    finally:
+        queue.delete(delete_jobs=True)
+
+    with factory() as db:
+        job = db.get(ResearchJob, uuid.UUID(job_id))
+        assert (job.status, job.attempts, job.error) == (JobStatus.SUCCEEDED, 2, None)
+        assert [c["document_id"] for c in job.citations] == [str(research_world)]
+        assert job.report_markdown
