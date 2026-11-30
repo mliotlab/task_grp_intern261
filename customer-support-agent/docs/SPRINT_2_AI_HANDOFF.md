@@ -23,7 +23,7 @@ python -m scripts.ingest_kb --dry-run
 python eval/run_eval.py --ci --dataset eval/datasets/v0
 ```
 
-Chế độ `--ci` kiểm đúng 10 ca và trả mã lỗi nếu sai một ca hoặc thiếu ID. Nhánh Sprint 1 cũ có 18 ca; dùng tập v0 đã tích hợp (có `ord-104` và `ord-105`). Trọng có thể dùng lệnh `--ci` trên trong target `make eval-ci` khi nối CI.
+Chế độ `--ci` kiểm đúng 10 ca và trả mã lỗi nếu sai một ca hoặc thiếu ID. Nhánh Sprint 1 cũ có 18 ca; dùng tập v0 đã tích hợp (có `ord-104` và `ord-105`). PR mock eval và CI dùng target `make eval-ci` để chạy bộ 10 ca này.
 
 Khi mentor đã chốt provider, cấu hình `.env` theo các trường `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY` nếu endpoint yêu cầu, và `PROMPT_VERSION=v2`. Với index cũ hoặc khi đổi embedding model/revision, nạp lại và khởi động lại Chat API. `LLM_BASE_URL` là đường dẫn gốc đến API, thường kết thúc bằng `/v1`.
 
@@ -48,6 +48,12 @@ python eval/run_eval.py --dataset eval/datasets/v0 --api-url http://localhost:80
 - `pytest --cov` có **36 test đạt**, **1 test handoff được skip** vì thuộc Sprint 3, coverage tổng **89%**. Ruff và kiểm tra định dạng đều đạt.
 - Đã kiểm nạp PDF hai trang và đọc metadata trang, dựng lại index sau sửa/xóa file, giữ index hiện hành khi build thất bại. Adapter LLM qua HTTP đã kiểm bằng transport giả lập.
 - Đo 30 ca với model thật qua Docker còn chờ provider đã được mentor duyệt, trọng số E5 khả dụng và phần Order API/Compose của Trọng. Trong phiên kiểm thử, máy chưa có cache E5, không kết nối được Hugging Face và Docker daemon chưa chạy.
+
+## Đối chiếu trên bản tích hợp ngày 30/11/2026
+
+Đối chiếu từ main tại `d7ac0eb`, đã có Order API, Chat API/tracing và Compose/Ollama từ #100. Bản ghép thử HTTP eval, mock eval và CI chạy `make eval-ci` đạt **10/10**. Ruff đạt và unit test có **48 đạt, 1 skip**.
+
+Chạy HTTP đủ 30 ca qua hai dịch vụ Chat API và Order API cục bộ với `LLM_PROVIDER=mock`, prompt v2 và fixture 100 đơn giả. Runner xuất CSV và Markdown, ghi **3 ca đạt, 16 ca không đạt và 11 ca ngoài phạm vi Sprint 2**. Cấu hình mock mặc định không có vector index và không tạo các lời gọi tool theo kịch bản như bộ CI. Kết quả xác nhận đường chạy HTTP và báo cáo. Để đo chất lượng demo, chạy lại cả 30 ca với index E5, Docker Compose và model Ollama đã cấu hình theo README. Phiên kiểm tra chưa có Docker daemon và model Ollama khả dụng.
 
 ## Hợp đồng bàn giao cho Trọng
 
