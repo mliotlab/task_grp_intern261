@@ -63,7 +63,10 @@ flowchart LR
 Ghi chú:
 - **Mũi tên nét liền** là lời gọi đồng bộ, chiều mũi tên là chiều gọi (bên gọi chờ kết quả, phản hồi không vẽ). **Mũi tên nét đứt** là chuyển việc bất đồng bộ qua hàng đợi: API không chờ worker. Mục 4 dùng cùng quy ước này.
 - **Hai service worker:** `worker-ingestion` chỉ nghe hàng đợi `ingestion`, `worker-research` chỉ nghe hàng đợi `research`. API và hai worker dùng chung một image backend, chỉ khác lệnh chạy. Nhờ tách ra, tài liệu mới tải lên không phải chờ một tác vụ nghiên cứu đang chạy (NFR-03).
-- **Model embedding** là **Gemini Embedding 2** (`gemini-embedding-2`), gọi qua Gemini API bằng SDK `google-genai` trong `workers/embedding.py`. Vector được rút về 384 chiều bằng tham số `output_dimensionality`, khớp cột `vector(384)`. Worker gửi theo lô 32 đoạn, tự giới hạn 80 đoạn mỗi phút trong mỗi process và thử lại khi Gemini trả 429 (vượt hạn mức). Ingestion dùng nó để nhúng đoạn văn bản, research dùng để nhúng câu hỏi con. API không tạo embedding.
+- **Model embedding chưa chốt** (Q2, ADR-0004 đang Proposed). `workers/embedding.py` hỗ trợ 2 provider, chọn bằng `EMBEDDING_PROVIDER`; cả hai trả vector 384 chiều, khớp cột `vector(384)`:
+  - `local`: `intfloat/multilingual-e5-small`, chạy trong worker bằng sentence-transformers (nhóm cài `embeddings`), dùng tiền tố `passage:` / `query:`.
+  - `gemini`: `gemini-embedding-2` qua SDK `google-genai`, rút về 384 chiều bằng `output_dimensionality`. Worker gửi theo lô 32 đoạn, tự giới hạn 80 đoạn mỗi phút trong mỗi process và thử lại khi Gemini trả 429 (vượt hạn mức).
+  - Ingestion và retrieval phải dùng cùng một provider; đổi provider thì phải ingest lại toàn bộ. Ingestion dùng embedding để nhúng đoạn văn bản, research dùng để nhúng câu hỏi. API không tạo embedding.
 - API và worker **không gọi nhau qua HTTP**. Hai bên chỉ giao tiếp qua Redis và PostgreSQL.
 
 ### 3.2 Trách nhiệm từng component
@@ -449,7 +452,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu. Test case 
 
 - **Khởi chạy:** `make up` (tức `docker compose up -d --build`) gồm `postgres`, `redis`, `api` (:8000), `worker-ingestion`, `worker-research`, `frontend` (:5173). API tự chạy `alembic upgrade head` khi khởi động.
 - **Cấu hình:** biến môi trường trong `.env` (mẫu ở `.env.example`): `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRE_MINUTES=60`, `MAX_UPLOAD_MB=20`, `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_API_KEY`, `GEMINI_API_KEY`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`. Mặc định `LLM_PROVIDER=mock` nên CI không cần secret.
-- **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) dùng cho embedding qua SDK `google-genai`, thuộc nhóm cài `llm` của image. Với LLM, cấu hình đã có `LLM_PROVIDER=gemini` và `LLM_MODEL=gemini-3.5-flash-lite`; client LLM làm ở Sprint 2 (R3), model chốt theo ADR-0003.
+- **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) chỉ cần khi `EMBEDDING_PROVIDER=gemini` hoặc `LLM_PROVIDER=gemini`; SDK `google-genai` thuộc nhóm cài `llm` của image. LLM adapter đã có ở ERA-43 (`workers/llm/`), mặc định `LLM_PROVIDER=mock`; model Gemini (`LLM_MODEL=gemini-3.5-flash-lite`) chốt theo ADR-0003 (Proposed).
 - **Logging:** log JSON gồm `ts`, `level`, `logger`, `msg`, `request_id`, `job_id`, `step`, `duration_ms`. API gắn `request_id` cho mỗi request. Worker gắn `job_id` qua contextvars.
 - **Health:** `GET /health` trả `{status, version}`. CI dùng nó cho smoke test sau khi build image.
 
@@ -466,12 +469,12 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu. Test case 
 | # | Nội dung | Ghi chú / đề xuất | Ai quyết |
 |---|---|---|---|
 | Q1 | Thêm trạng thái `cancelled` (ngoài 4 trạng thái của FR-04)? | **Đã chốt (20/11/2026):** mentor đồng ý giữ `cancelled` tách khỏi `failed`. Khác biệt chỉ ở giao diện và thống kê | Mentor ✓ |
-| Q2 | Model embedding | **Đã chốt:** mentor chọn Gemini Embedding 2; nhóm dùng 384 chiều để giữ schema `vector(384)`. Đã implement ở ERA-11 (`workers/embedding.py`). Ghi lại bằng ADR-0004 | Mentor ✓ + R2 |
+| Q2 | Model embedding | **Chưa chốt.** ERA-11 đã implement 2 provider (`local`: `intfloat/multilingual-e5-small`, `gemini`: `gemini-embedding-2`), cả hai 384 chiều để giữ schema `vector(384)`. Mặc định hiện chưa thống nhất: `config.py` là `gemini`, `.env.example` là `local`. ADR-0004 (Proposed, PR #38) đề xuất `local` làm mặc định, `gemini` làm phương án thay thế. Chờ mentor duyệt ADR-0004 | Mentor + R2 |
 | Q3 | LLM | Đề xuất Gemini 3.5 Flash-Lite (ADR-0003, Proposed). Cấu hình đã có `LLM_PROVIDER=gemini` (Mục 9). Chờ mentor chốt | Mentor + R3 |
 | R1 | Một worker xử lý tuần tự làm tài liệu mới phải chờ tác vụ nghiên cứu | **Đã xử lý:** tách `worker-ingestion` và `worker-research` ngay ở v0 (Mục 3.1). Cần cập nhật `docker-compose.yml` ở Sprint 2 | R4 |
 | R2 | Worker chết giữa chừng, hoặc API chết sau khi ghi DB mà chưa enqueue: job bị kẹt | Xử lý bằng reconciler ở Mục 4.5, làm ở Sprint 2. Cập nhật mốc reaper trong ADR-0002 từ Sprint 3 sang Sprint 2 | R1 |
 | R3 | Requirement 9.5 yêu cầu **phân trang** cho mọi danh sách và **định dạng lỗi** `{"error": {"code", "message", "request_id"}}`. Scaffold trước đây trả mảng trần và lỗi mặc định của FastAPI (`{"detail": ...}`) | **Đã xử lý (ERA-8):** định dạng lỗi ở Mục 5.3, phân trang ở Mục 5.4, `openapi.yaml` sinh lại từ code. Frontend chuyển sang `body.error.message` (R4) | R1 + R4 |
-| R4 | Image backend không cài nhóm `embeddings` (sentence-transformers) | **Đã xử lý:** ERA-11 gọi embedding qua Gemini API bằng `google-genai`, thuộc nhóm `llm` mà image đã cài; không cần đưa model vào image | R2 |
+| R4 | Image backend không cài nhóm `embeddings` (sentence-transformers) | **Đang mở:** image chỉ cài `.[ingest,llm]`, nên trong Docker chỉ chạy được `EMBEDDING_PROVIDER=gemini`. Provider `local` cần cài `.[embeddings]` (kéo theo PyTorch). Xử lý sau khi ADR-0004 chốt provider mặc định | R2 |
 
 **ADR:** đã có `0001-record-architecture-decisions` và `0002-job-queue` (Proposed). Dự kiến tiếp theo: `0003-llm-provider`, `0004-embedding-model-and-dimension`, `0005-frontend-framework`, `0006-progress-updates-polling-vs-sse`.
 
