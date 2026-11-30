@@ -1,6 +1,8 @@
 # ADR-0002: Job Queue for Ingestion and Research
 
-**Status:** Proposed — selected by the ERA team; pending mentor review · **Date:** 18/11/2026 · **Deciders:** ERA team and mentor
+**Status:** Accepted — approved by mentor  
+**Date:** 18/11/2026 · **Updated:** 28/11/2026  
+**Deciders:** ERA team and mentor
 
 ## Context
 
@@ -52,7 +54,7 @@ Redis provides the queue backend, while RQ provides the Python API for enqueuein
 - Redis availability and persistence affect queued job metadata.
 - Jobs may be executed again after retries or recovery, so task implementations must be idempotent.
 - Delayed retries require the RQ scheduler to be enabled on workers.
-- RQ's default pickle serializer requires Redis to be treated as a trusted internal service.
+- RQ's default pickle serializer requires Redis and all queue producers to be treated as trusted. Deserializing an untrusted pickle payload can execute arbitrary code in the worker process.
 
 ### Option B — Redis + Celery
 
@@ -159,11 +161,15 @@ The retry policy applies to recoverable failures. Permanent input or validation 
 
 The corresponding PostgreSQL business state must reflect the actual processing outcome:
 
-- While a transient failure still has retry attempts remaining, the document or research job must remain in a non-terminal processing state.
+- When a transient failure occurs and retry attempts remain, the worker records the error from the failed attempt and changes the business state back to `QUEUED`.
+- The job remains in `QUEUED` while waiting for its scheduled retry. This is a non-terminal state, not an active processing state.
+- When the next attempt is claimed, the worker transitions the document to `PROCESSING` or the research job to `RUNNING`.
 - A permanent failure may be marked `FAILED` immediately when it is determined to be non-retryable.
-- A retryable job must only be marked `FAILED` after all configured retries have been exhausted.
+- A retryable job is marked `FAILED` only after all configured retries have been exhausted.
 
-The worker implementation must therefore avoid marking a document as `FAILED` on every intermediate exception before RQ has completed its retry policy.
+For research jobs, the previous attempt's error and step information may remain available while the job is queued for retry. They are reset when the next attempt is successfully claimed.
+
+The worker implementation must avoid marking a document or research job as `FAILED` on every intermediate exception before RQ has completed its retry policy.
 
 ### Worker Recovery and Reconciliation
 
@@ -227,7 +233,7 @@ Redis persistence, worker recovery, and PostgreSQL business-state consistency mu
 - Retries and recovery may execute a job more than once; worker operations must be idempotent.
 - Separate worker services increase the number of Docker Compose services to configure and monitor.
 - Delayed retries depend on scheduler-enabled workers.
-- The default RQ pickle serializer requires Redis to remain private and trusted.
+- The default RQ pickle serializer can execute arbitrary code when malicious or untrusted pickle payloads are deserialized. Redis must therefore remain private and accessible only to trusted application components.
 - Reconciliation may introduce recovery delays and requires careful validation against concurrent job execution.
 
 ### Operational Responsibilities
@@ -244,6 +250,7 @@ Redis persistence, worker recovery, and PostgreSQL business-state consistency mu
 - Test graceful worker shutdown, forced worker termination, retry behavior, and Redis restart separately.
 - Implement and test the reconciler described in Design Doc Section 4.5.
 - Configure Redis authentication, network isolation, persistence, and backup procedures.
+- Restrict Redis access and job production to trusted services because of the default pickle serializer.
 - Verify that the API returns promptly after enqueueing rather than waiting for background execution.
 
 ## Revisit This Decision When
@@ -260,7 +267,6 @@ At that point, compare Celery with Redis, RabbitMQ, and managed queue services u
 
 ## References
 
-- [Requirement Specification v1.0](../)
 - [Design Doc — Enterprise Research Agent](../DESIGN.md), especially Sections 3.1, 4.3, and 4.5.
 - [ADR-0001 — Architecture Decision Records](0001-record-architecture-decisions.md).
 - [RQ Documentation — Overview](https://python-rq.org/docs/).
