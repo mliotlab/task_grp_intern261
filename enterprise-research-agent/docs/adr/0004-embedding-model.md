@@ -1,9 +1,10 @@
 # ADR-0004: Lựa chọn Embedding Model và Dimensionality
 
-**Status:** Proposed  
-**Date:** 23/11/2026  
-**Owner:** R2 – Data & Retrieval  
-**Deciders:** Nhóm SE-AI-02 và mentor (Pending Review)  
+**Status:** Accepted — approved by mentor
+**Date:** 23/11/2026
+**Updated:** 01/12/2026
+**Owner:** R2 – Data & Retrieval
+**Deciders:** Nhóm SE-AI-02 và mentor
 **Related Documents:** Requirement Specification v1.0, Design Doc v0, ADR-0003, ADR-0007
 
 ## 1. Context
@@ -100,7 +101,7 @@ Nếu giữ schema hiện tại, request phải thiết lập `output_dimensiona
 
 ## 3. Decision
 
-**Proposed decision: Sử dụng `intfloat/multilingual-e5-small` làm embedding provider mặc định. Giữ `gemini-embedding-2` làm provider thử nghiệm và phương án thay thế.**
+**Decision: Sử dụng `intfloat/multilingual-e5-small` làm embedding provider mặc định. Giữ `gemini-embedding-2` làm provider thử nghiệm và phương án thay thế.**
 
 Local E5 được lựa chọn làm default vì:
 
@@ -147,23 +148,23 @@ Không thay đổi schema `vector(384)` cho đến khi có quyết định khác
 
 Theo Google AI Studio dashboard của project tại thời điểm ghi nhận, quota của Gemini Embedding 2 là:
 
-| Metric | Current Usage | Quota Limit |
+| Chỉ số | Mức sử dụng hiện tại | Giới hạn |
 |---|---:|---:|
 | Requests per minute (RPM) | 0 | 100 |
-| Tokens per minute (TPM) | 0 | 30,000 |
-| Requests per day (RPD) | 0 | 1,000 |
+| Tokens per minute (TPM) | 0 | 30.000 |
+| Requests per day (RPD) | 0 | 1.000 |
 
 Các giới hạn này có ý nghĩa khác nhau:
 
-- **RPM:** Số API requests tối đa trong một phút.
+- **RPM:** Số lượng API requests tối đa trong một phút.
 - **TPM:** Tổng số input tokens tối đa trong một phút.
-- **RPD:** Số API requests tối đa trong một ngày.
+- **RPD:** Số lượng API requests tối đa trong một ngày.
 
 RPD không phải giới hạn số chunks được embedding mỗi ngày vì một API request có thể chứa nhiều input texts.
 
 Implementation Gemini hiện tại sử dụng:
 
-| Configuration | Value |
+| Cấu hình | Giá trị |
 |---|---:|
 | Batch size | 32 texts/request |
 | Application-level rate limit | 80 texts/minute |
@@ -180,50 +181,68 @@ Cần phân biệt application-level rate limit với Google API quota:
 - Google TPM đếm số input tokens.
 - Google RPD đếm số API requests trong ngày.
 
-Với batch size 32, 300 chunks tương ứng khoảng 10 API requests nếu tất cả batch đều được gửi thành công và không có retry.
+Với batch size 32, 300 chunks tương ứng khoảng 10 API requests nếu tất cả batch đều được gửi thành công và không có retry. Vì vậy, RPM 100 hiện không phải giới hạn đáng lo ngại đối với quy mô này.
 
-Tuy nhiên, throughput thực tế còn phụ thuộc token count của từng chunk. Implementation hiện chưa có TPM-based rate limiter.
+Tuy nhiên, TPM có thể trở thành giới hạn quan trọng hơn. Giả sử mỗi chunk chứa trung bình khoảng 250 tokens, một batch gồm 32 chunks tương ứng khoảng 8.000 input tokens. Với quota 30.000 TPM, thông lượng lý thuyết tối đa vào khoảng 120 chunks/minute.
 
-**Process-level limitation:** Rate limiter hiện tại sử dụng `deque` và `threading.Lock`, nên chỉ chia sẻ quota giữa các threads trong cùng một Python process. Khi chạy nhiều worker processes, mỗi process có bộ đếm riêng. Vì vậy, giới hạn 80 texts/minute hiện không phải global rate limit cho toàn bộ hệ thống.
+Theo ước tính này, 300 chunks cần khoảng 2,5 phút để embedding nếu chỉ xét giới hạn TPM. Trong khi đó, application-level rate limit 80 texts/minute giới hạn thời gian embedding ở khoảng 3,75 phút. Như vậy, với giả định trên, application-level limiter là giới hạn chặt hơn.
 
+Đây chỉ là ước tính vì số tokens thực tế phụ thuộc vào nội dung từng chunk. Implementation hiện chưa có TPM-based rate limiter. Khi sử dụng Gemini, cần đo token count thực tế và cân nhắc giới hạn theo tokens thay vì chỉ theo số lượng texts.
+
+**Giới hạn phạm vi của rate limiter:** Rate limiter hiện tại sử dụng `deque` và `threading.Lock`, nên chỉ chia sẻ quota giữa các threads trong cùng một Python process. Khi chạy nhiều worker processes, mỗi process có bộ đếm riêng. Vì vậy, giới hạn 80 texts/minute hiện không phải global rate limit cho toàn bộ hệ thống.
 ### 3.3. Estimated Ingestion Throughput
 
-Previous project observations estimated approximately 100 chunks from a 32-page NIST document.
+Nhóm đã thực hiện benchmark Local E5 bằng tài liệu `NIST-SP-800-34r1-upd1.pdf` trên MacBook Air M1.
 
-Giả sử giữ nguyên mật độ chunks:
+Thông tin môi trường thử nghiệm:
 
-| Document size | Estimated chunks |
+| Chỉ số | Giá trị |
+|---|---|
+| Tài liệu | `NIST-SP-800-34r1-upd1.pdf` |
+| Số trang | 149 |
+| Embedding model | `intfloat/multilingual-e5-small` |
+| Embedding dimension | 384 |
+| Thiết bị inference | Apple MPS |
+| Số chunks tạo ra | 526 |
+
+Kết quả đo thời gian:
+
+| Giai đoạn | Lượt gọi đầu tiên | Lượt gọi thứ hai |
+|---|---:|---:|
+| Parsing | 0,55 s | 0,58 s |
+| Chunking | 0,01 s | 0,01 s |
+| Embedding | 22,04 s | 5,62 s |
+| Tổng thời gian | 22,60 s | 6,22 s |
+| Embedding throughput | 23,9 chunks/s | 93,6 chunks/s |
+
+Hai lượt benchmark được thực hiện trong cùng một Python process. Ở lượt thứ hai, model đã được cache nên không phải khởi tạo lại.
+
+Kết quả đo tài nguyên ở cấp process bằng `/usr/bin/time -l`:
+
+| Chỉ số | Giá trị |
 |---|---:|
-| 32 pages | 100 |
-| 100 pages | 300 |
+| User CPU time | 11,43 s |
+| System CPU time | 3,67 s |
+| Maximum resident set size | 954.253.312 bytes (~910 MiB) |
+| Peak memory footprint | 2.047.789.792 bytes (~1,91 GiB) |
+| Swap usage | 0 |
 
-Với application-level rate limit hiện tại là 80 texts/minute:
+Các chỉ số tài nguyên trên được ghi nhận cho toàn bộ process, bao gồm import dependencies và cả hai lượt benchmark; không phải mức tiêu thụ riêng của một lượt embedding. Ngoài ra, inference sử dụng Apple MPS nên CPU time không phản ánh đầy đủ mức sử dụng tài nguyên trong quá trình inference.
 
-\[
-T_{\text{embedding}} \approx \frac{N_{\text{chunks}}}{80}
-\]
+Theo NFR-03, hệ thống cần xử lý PDF 100 trang trong vòng 2 phút. Trong benchmark này, riêng giai đoạn parsing, chunking và embedding đã xử lý tài liệu 149 trang trong 22,60 giây ở lần chạy đầu tiên và 6,22 giây ở lần chạy tiếp theo.
 
-Đối với PDF 100 trang:
-
-\[
-T_{\text{embedding}} \approx \frac{300}{80}
-= 3.75\text{ minutes}
-\]
-
-Đây là ước tính cho embedding stage, chưa bao gồm parsing, chunking, database insertion và overhead khác.
-
-Theo ước tính này, embedding stage có thể vượt NFR-03 nếu giới hạn 80 texts/minute tiếp tục được sử dụng.
-
-Tuy nhiên, đây không phải benchmark chính thức. Nhóm cần đo throughput bằng corpus và configuration thực tế trước khi kết luận khả năng đáp ứng NFR-03.
+Kết quả cho thấy giai đoạn Parse → Chunk → Embed đáp ứng ngưỡng thời gian của NFR-03 trong môi trường thử nghiệm này. Tuy nhiên, benchmark sử dụng `process_file()` và chưa bao gồm database insertion, cập nhật document status hoặc các overhead khác của ingestion worker. Vì vậy, chưa đủ cơ sở để kết luận toàn bộ ingestion workflow đáp ứng NFR-03.
 
 ### 3.4. Evaluation
 
-Trước khi chốt đánh giá cuối cùng, nhóm cần so sánh E5 và Gemini Embedding 2 trên cùng evaluation dataset và corpus.
+Benchmark về throughput và resource consumption của Local E5 đã được thực hiện và ghi nhận tại mục 3.3.
 
-| Experiment | Embedding model | Dimension | Provider |
-|---|---|---:|---|
-| E1 | multilingual-e5-small | 384 | Local |
-| G1 | gemini-embedding-2 | 384 | Google API |
+Nhóm vẫn cần thực hiện comparative evaluation giữa Local E5 và Gemini Embedding 2 trên cùng evaluation dataset và corpus để đánh giá retrieval quality và cross-lingual performance.
+
+| Experiment | Embedding model | Dimension | Provider | Trạng thái |
+|---|---|---:|---|---|
+| E1 | multilingual-e5-small | 384 | Local | Đã benchmark throughput; retrieval quality cần đánh giá |
+| G1 | gemini-embedding-2 | 384 | Google API | Chưa thực hiện |
 
 Các tiêu chí đánh giá:
 
@@ -238,8 +257,7 @@ Các tiêu chí đánh giá:
 
 Mỗi experiment phải giữ nguyên corpus, chunking strategy, retrieval method và evaluation questions để kết quả có thể so sánh.
 
-Các số liệu thực nghiệm chưa được xác nhận sẽ được ghi là Pending measurement, không thay bằng ước tính.
-
+Các số liệu đã đo và các số liệu chưa được xác nhận phải được phân biệt rõ ràng. Những kết quả chưa có thực nghiệm sẽ được ghi là Pending measurement, không thay bằng ước tính.
 ## 4. Consequences
 
 **Benefits**
@@ -259,8 +277,7 @@ Các số liệu thực nghiệm chưa được xác nhận sẽ được ghi l�
 - Thay đổi provider yêu cầu re-embedding corpus để tránh trộn vectors từ hai embedding spaces.
 - Gemini Embedding 2 với dimension 384 cần được đánh giá thực nghiệm vì thấp hơn các kích thước được Google khuyến nghị.
 
-**Decision Status:** Proposed — Local E5 is the default provider; Gemini Embedding 2 remains an experimental alternative pending comparative evaluation and team/mentor approval.
-
+**Decision Status:** Accepted — Local E5 là embedding provider mặc định; Gemini Embedding 2 được duy trì như một provider thử nghiệm để phục vụ comparative evaluation.
 ## References
 
 1. [Multilingual-E5-small Model Card](https://huggingface.co/intfloat/multilingual-e5-small)
