@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
 
 import App from "../App";
-import { API_URL, auth } from "../api/client";
+import { API_URL, auth, type ResearchJob } from "../api/client";
 import { collectionsApi } from "../api/collections";
 import { DEMO_USER, mockTokenFor } from "../mocks/handlers";
 import { server } from "../mocks/server";
@@ -37,6 +37,21 @@ function ask(question: string) {
   fireEvent.click(screen.getByRole("button", { name: "Start research" }));
 }
 
+function job(overrides: Partial<ResearchJob> = {}): ResearchJob {
+  return {
+    job_id: "j1",
+    question: "How should privileged accounts be managed?",
+    status: "failed",
+    steps: [],
+    citations: [],
+    report_markdown: null,
+    error: null,
+    created_at: "2026-12-01T08:00:00Z",
+    updated_at: "2026-12-01T08:00:00Z",
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   auth.token = mockTokenFor(DEMO_USER.email);
 });
@@ -60,6 +75,43 @@ describe("research question and cited report (FR-03..06)", () => {
     });
     expect(screen.getByRole("button", { name: "Start research" })).toBeDisabled();
     expect(screen.getByText("Add at least 5 more characters.")).toBeInTheDocument();
+  });
+
+  it("disables empty collections and selects one that has documents", async () => {
+    const ready = await seedReadyCollection();
+    await collectionsApi.create({ name: "Empty collection" });
+    renderSignedIn();
+
+    expect(await screen.findByRole("option", { name: /Empty collection/ })).toBeDisabled();
+    expect(screen.getByLabelText("Collection")).toHaveValue(ready.id);
+  });
+
+  it("does not start research when every collection is empty", async () => {
+    await collectionsApi.create({ name: "Empty collection" });
+    renderSignedIn();
+
+    fireEvent.change(await screen.findByLabelText("Research question"), {
+      target: { value: "How should privileged accounts be managed?" },
+    });
+
+    expect(screen.getByRole("button", { name: "Start research" })).toBeDisabled();
+    expect(screen.getByText(/Upload documents before starting research/)).toBeInTheDocument();
+  });
+
+  it("finds research collections beyond the first 100", async () => {
+    const ready = await seedReadyCollection();
+    const items = [
+      ...Array.from({ length: 100 }, (_, index) => ({ ...ready, id: `collection-${index}`, name: `Empty ${index}`, document_count: 0 })),
+      { ...ready, document_count: 1 },
+    ];
+    server.use(http.get(`${API_URL}/v1/collections`, ({ request }) => {
+      const offset = Number(new URL(request.url).searchParams.get("offset"));
+      return HttpResponse.json({ items: items.slice(offset, offset + 100), total: items.length, limit: 100, offset });
+    }));
+    renderSignedIn();
+
+    expect(await screen.findByRole("option", { name: /NIST guidance/ })).toBeEnabled();
+    expect(screen.getByLabelText("Collection")).toHaveValue(ready.id);
   });
 
   it("runs a job, shows progress, renders the report and opens a citation", async () => {
@@ -105,6 +157,57 @@ describe("research question and cited report (FR-03..06)", () => {
       await screen.findByText(/Retrieval failed/, {}, { timeout: 3000 }),
     ).toBeInTheDocument();
     expect(screen.getByText("Failed")).toBeInTheDocument();
+  });
+
+  it.each(["failed", "queued"] as const)(
+    "hides the exception class in a %s job's error",
+    async (status) => {
+      server.use(http.get(`${API_URL}/v1/research/:jobId`, () =>
+        HttpResponse.json(job({ status, error: "RuntimeError: LLM timeout" })),
+      ));
+      renderSignedIn("/research/j1");
+
+      const message = await screen.findByRole(status === "failed" ? "alert" : "status");
+      expect(message).toHaveTextContent("LLM timeout");
+      expect(message).not.toHaveTextContent("RuntimeError");
+    },
+  );
+
+  it("stops polling when a previously running job is no longer accessible", async () => {
+    let calls = 0;
+    server.use(http.get(`${API_URL}/v1/research/:jobId`, () => {
+      calls++;
+      return calls === 1
+        ? HttpResponse.json(job({ status: "running" }))
+        : HttpResponse.json({ error: { code: "not_found", message: "Research job not found" } }, { status: 404 });
+    }));
+    renderSignedIn("/research/j1");
+
+    expect(await screen.findByText("Report not found")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(calls).toBe(2);
+  });
+
+  it.each([501, 503])("handles a source preview response with HTTP %s", async (status) => {
+    server.use(http.get(`${API_URL}/v1/chunks/:chunkId`, () => HttpResponse.json({
+      error: { code: status === 501 ? "not_implemented" : "unavailable", message: status === 501 ? "Not implemented yet (FR-06)" : "Source service unavailable." },
+    }, { status })));
+    await seedReadyCollection();
+    renderSignedIn();
+    await screen.findByRole("option", { name: /NIST guidance/ });
+    ask("How should privileged accounts be managed?");
+    await screen.findByRole("heading", { name: "Summary" }, { timeout: 3000 });
+    const report = screen.getByRole("article", { name: "Report" });
+    fireEvent.click(within(report).getAllByRole("button", { name: /^Source 2:/ })[0]);
+    const sources = screen.getByRole("complementary", { name: "Sources" });
+
+    if (status === 501) {
+      expect(await within(sources).findByRole("status")).toHaveTextContent("Source preview isn't available yet.");
+      expect(within(sources).queryByRole("alert")).toBeNull();
+      expect(within(sources).getAllByText("Page 21 · AC-6 Least Privilege").length).toBeGreaterThan(0);
+    } else {
+      expect(await within(sources).findByRole("alert")).toHaveTextContent("Source service unavailable.");
+    }
   });
 
   it("keeps polling and shows the previous error while a failed attempt waits for its retry", async () => {

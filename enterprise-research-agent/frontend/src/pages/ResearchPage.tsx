@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError, type Citation, type JobStatus, type ResearchJob } from "../api/client";
@@ -12,13 +12,16 @@ import {
   FolderIcon,
   SearchIcon,
 } from "../components/icons";
-import { ReportView } from "../components/ReportView";
 import { SourcesPanel } from "../components/SourcesPanel";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { StepProgress } from "../components/StepProgress";
 import { usePolling } from "../hooks/usePolling";
-import { errorMessage } from "../lib/errors";
+import { errorMessage, userFacingError } from "../lib/errors";
 import { formatDateTime, pluralize } from "../lib/format";
+
+const ReportView = lazy(() => import("../components/ReportView").then((module) => ({
+  default: module.ReportView,
+})));
 
 const JOB_STATUS: Record<JobStatus, { tone: StatusTone; label: string }> = {
   queued: { tone: "neutral", label: "Queued" },
@@ -47,22 +50,38 @@ function NewResearch() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    collectionsApi
-      .list()
-      .then((page) => {
-        setCollections(page.items);
-        const firstWithDocs = page.items.find((c) => c.document_count > 0) ?? page.items[0];
+    let cancelled = false;
+    async function loadCollections() {
+      try {
+        const first = await collectionsApi.list();
+        const items = [...first.items];
+        for (let offset = first.limit; offset < first.total;) {
+          const next = await collectionsApi.list(offset);
+          items.push(...next.items);
+          if (!next.items.length) break;
+          offset += next.limit;
+        }
+        if (cancelled) return;
+        const all = [...new Map(items.map((collection) => [collection.id, collection])).values()];
+        setCollections(all);
+        const firstWithDocs = all.find((c) => c.document_count > 0);
         if (firstWithDocs) setCollectionId(firstWithDocs.id);
-      })
-      .catch((err: unknown) => setError(errorMessage(err, "Could not load your collections.")));
+      } catch (err) {
+        if (!cancelled) setError(errorMessage(err, "Could not load your collections."));
+      }
+    }
+    void loadCollections();
+    return () => { cancelled = true; };
   }, []);
 
   const length = question.trim().length;
   const tooShort = length < QUESTION_MIN;
+  const selectedCollection = collections?.find((collection) => collection.id === collectionId);
+  const canResearch = selectedCollection != null && selectedCollection.document_count > 0;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (tooShort || !collectionId) return;
+    if (tooShort || !canResearch) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -142,12 +161,18 @@ function NewResearch() {
               onChange={(e) => setCollectionId(e.target.value)}
               required
             >
+              <option value="" disabled>Select a collection with documents</option>
               {collections.map((c) => (
-                <option key={c.id} value={c.id}>
+                <option key={c.id} value={c.id} disabled={c.document_count === 0}>
                   {c.name} ({pluralize(c.document_count, "document")})
                 </option>
               ))}
             </select>
+            {!collections.some((collection) => collection.document_count > 0) && (
+              <p className="field-hint">
+                Upload documents before starting research. <Link to="/collections">Go to collections</Link>
+              </p>
+            )}
           </div>
 
           {error && (
@@ -161,7 +186,7 @@ function NewResearch() {
             <button
               type="submit"
               className="button button-primary"
-              disabled={submitting || tooShort || !collectionId}
+              disabled={submitting || tooShort || !canResearch}
             >
               {submitting ? <span className="spinner" aria-hidden="true" /> : <SearchIcon />}
               {submitting ? "Starting…" : "Start research"}
@@ -203,7 +228,7 @@ function ResearchJobView({ jobId }: { jobId: string }) {
     load().catch(() => undefined);
   }, [load]);
 
-  usePolling(load, job !== null && isActive(job.status));
+  usePolling(load, !notFound && job !== null && isActive(job.status));
 
   const back = (
     <Link to="/research" className="back-link">
@@ -268,7 +293,7 @@ function ResearchJobView({ jobId }: { jobId: string }) {
             <div role="status" className="form-notice">
               <AlertCircleIcon />
               <span>
-                The previous attempt failed: {job.error} It will be retried automatically.
+                The previous attempt failed: {userFacingError(job.error ?? "The research job failed.")} It will be retried automatically.
               </span>
             </div>
           )}
@@ -281,7 +306,7 @@ function ResearchJobView({ jobId }: { jobId: string }) {
           {job.status === "failed" && (
             <div role="alert" className="form-error">
               <AlertCircleIcon />
-              <span>{job.error ?? "The research job failed."}</span>
+              <span>{userFacingError(job.error ?? "The research job failed.")}</span>
             </div>
           )}
           {job.status === "cancelled" && <p className="muted">This job was cancelled.</p>}
@@ -291,12 +316,14 @@ function ResearchJobView({ jobId }: { jobId: string }) {
       {finished && (
         <div className="report-layout">
           <article className="card report-card" aria-label="Report">
-            <ReportView
-              markdown={job.report_markdown!}
-              citations={job.citations}
-              selectedMarker={selected?.marker ?? null}
-              onSelectCitation={setSelected}
-            />
+            <Suspense fallback={<p role="status">Loading report…</p>}>
+              <ReportView
+                markdown={job.report_markdown!}
+                citations={job.citations}
+                selectedMarker={selected?.marker ?? null}
+                onSelectCitation={setSelected}
+              />
+            </Suspense>
           </article>
           <SourcesPanel citations={job.citations} selected={selected} onSelect={setSelected} />
         </div>

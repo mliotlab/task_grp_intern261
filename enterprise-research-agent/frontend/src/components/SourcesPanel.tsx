@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import type { Citation } from "../api/client";
+import { ApiError, type Citation } from "../api/client";
 import { type Chunk, researchApi } from "../api/research";
 import { errorMessage } from "../lib/errors";
 import { AlertCircleIcon, FileTextIcon, QuoteIcon, XIcon } from "./icons";
@@ -12,6 +12,7 @@ function sourceLocation(c: { page?: number | null; section?: string | null }): s
 function SourcePassage({ citation, onClose }: { citation: Citation; onClose: () => void }) {
   const [chunk, setChunk] = useState<Chunk | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const ref = useRef<HTMLElement>(null);
 
   // On narrow screens the panel sits below the report; bring the passage into view.
@@ -29,7 +30,9 @@ function SourcePassage({ citation, onClose }: { citation: Citation; onClose: () 
         if (!cancelled) setChunk(c);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, "Could not load the source passage."));
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 501) setUnavailable(true);
+        else setError(errorMessage(err, "Could not load the source passage."));
       });
     return () => {
       cancelled = true;
@@ -62,7 +65,8 @@ function SourcePassage({ citation, onClose }: { citation: Citation; onClose: () 
           <span>{error}</span>
         </div>
       )}
-      {!chunk && !error && <div className="skeleton skeleton-passage" />}
+      {unavailable && <p role="status" className="muted">Source preview isn't available yet.</p>}
+      {!chunk && !error && !unavailable && <div className="skeleton skeleton-passage" />}
       {chunk && (
         <blockquote className="passage-text">
           <QuoteIcon size={18} className="passage-quote" />
