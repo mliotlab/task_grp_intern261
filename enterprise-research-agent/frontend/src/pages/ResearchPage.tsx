@@ -2,7 +2,7 @@ import { type FormEvent, lazy, Suspense, useCallback, useEffect, useState } from
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError, type Citation, type JobStatus, type ResearchJob } from "../api/client";
-import { type Collection, collectionsApi } from "../api/collections";
+import { type Collection, listAllCollections } from "../api/collections";
 import { QUESTION_MAX, QUESTION_MIN, researchApi } from "../api/research";
 import { EmptyState } from "../components/EmptyState";
 import {
@@ -53,16 +53,8 @@ function NewResearch() {
     let cancelled = false;
     async function loadCollections() {
       try {
-        const first = await collectionsApi.list();
-        const items = [...first.items];
-        for (let offset = first.limit; offset < first.total;) {
-          const next = await collectionsApi.list(offset);
-          items.push(...next.items);
-          if (!next.items.length) break;
-          offset += next.limit;
-        }
+        const all = await listAllCollections();
         if (cancelled) return;
-        const all = [...new Map(items.map((collection) => [collection.id, collection])).values()];
         setCollections(all);
         const firstWithDocs = all.find((c) => c.document_count > 0);
         if (firstWithDocs) setCollectionId(firstWithDocs.id);

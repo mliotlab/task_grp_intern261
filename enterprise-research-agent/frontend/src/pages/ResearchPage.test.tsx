@@ -8,6 +8,9 @@ import { collectionsApi } from "../api/collections";
 import { DEMO_USER, mockTokenFor } from "../mocks/handlers";
 import { server } from "../mocks/server";
 
+// Prepare the real renderer before timing UI assertions; production still lazy-loads it.
+import "../components/ReportView";
+
 function renderSignedIn(path = "/research") {
   return render(
     <MemoryRouter

@@ -7,6 +7,7 @@ import {
   collectionsApi,
   type DocumentItem,
   type DocumentStatus,
+  listAllCollections,
 } from "../api/collections";
 import { EmptyState } from "../components/EmptyState";
 import { AlertCircleIcon, FileTextIcon, FolderIcon, PlusIcon } from "../components/icons";
@@ -351,15 +352,7 @@ export default function CollectionsPage() {
 
   const loadCollections = useCallback(async () => {
     try {
-      const page = await collectionsApi.list();
-      const items = [...page.items];
-      for (let offset = page.limit; offset < page.total;) {
-        const next = await collectionsApi.list(offset);
-        items.push(...next.items);
-        if (!next.items.length) break;
-        offset += next.limit;
-      }
-      setCollections([...new Map(items.map((collection) => [collection.id, collection])).values()]);
+      setCollections(await listAllCollections());
       setListError(null);
     } catch (err) {
       setListError(errorMessage(err, "Could not load your collections."));

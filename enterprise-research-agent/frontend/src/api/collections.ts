@@ -51,3 +51,16 @@ export const collectionsApi = {
     });
   },
 };
+
+/** Load every page for collection navigation and research selection, keeping IDs unique. */
+export async function listAllCollections(): Promise<Collection[]> {
+  const first = await collectionsApi.list();
+  const items = [...first.items];
+  for (let offset = first.limit; offset < first.total;) {
+    const next = await collectionsApi.list(offset);
+    items.push(...next.items);
+    if (!next.items.length) break;
+    offset += next.limit;
+  }
+  return [...new Map(items.map((collection) => [collection.id, collection])).values()];
+}
