@@ -155,7 +155,7 @@ Tính theo kịch bản chặt nhất khi toàn bộ lưu lượng chạy chung 
 | **Tổng (`gemini-3.5-flash-lite`)** | **40** | **40 (8% của 500 RPD)** | **320 (64% của 500 RPD)** |
 
 - **Khả năng chịu tải trên 1 project đại diện:** Ở Sprint 2, 40 jobs/ngày mới dùng **8% RPD** (còn dư 460 requests cho retry). Ở Sprint 3 đầy đủ 5 bước, 320 requests/ngày dùng **64% RPD** (còn dư 180 requests cho retry). Trong giai đoạn phát triển khi mỗi thành viên dùng project riêng, hạn mức phát triển không lấn vào project demo đại diện.
-- **Kế hoạch hạn mức cho `LLM-as-Judge` (`Gemini 3.8 Flash` / `Gemini 3.6 Flash`, trần `5 RPM` và `20 RPD`/project):** Bộ đánh giá chính thức 30 câu hỏi (`NFR-02`) cần **30 requests Judge**, vượt mức `20 RPD` của một project đơn lẻ trong 1 ngày. Do đó script đánh giá giới hạn tốc độ gọi `≤ 4 RPM` (~15 giây/request) và chạy làm **2 đợt (15 + 15 câu)** qua hai mốc reset RPD (hoặc tách sang 2 project cá nhân trong bước chấm offline để có `2 × 20 = 40 RPD`), tách hoàn toàn khỏi RPD của `gemini-3.5-flash-lite`.
+- **Kế hoạch hạn mức cho `LLM-as-Judge` (`Gemini 3.8 Flash` / `Gemini 3.6 Flash`, trần `5 RPM` và `20 RPD`/project):** Bộ đánh giá chính thức 30 câu hỏi (`NFR-02`) cần **30 requests Judge**, vượt mức `20 RPD` của một project trong 1 ngày. Do đó script đánh giá giới hạn tốc độ gọi `≤ 4 RPM` (~15 giây/request) và chạy làm **2 đợt (15 + 15 câu)** qua mốc reset RPD (~15:00 giờ Việt Nam), tách hoàn toàn khỏi RPD của `gemini-3.5-flash-lite` và không tách thêm project để né hạn mức.
 
 ---
 
@@ -225,7 +225,7 @@ Chỉ sử dụng corpus công khai hoặc dữ liệu giả lập phù hợp gi
 Lý do lựa chọn và kiểm soát hạn chế:
 - Dùng model dòng **Flash đầy đủ**, mạnh hơn generator `gemini-3.5-flash-lite`. Không dùng `Gemini 3.1 Flash Lite` vì cùng phân khúc Lite và thế hệ cũ hơn model được chấm, judge có thể yếu hơn model bị chấm.
 - Chỉ gọi offline trong đợt evaluation, không nằm trên đường phục vụ người dùng. Quota Judge tách riêng với `gemini-3.5-flash-lite`.
-- **Hạn chế quota:** Free Tier của `Gemini 3.8 Flash` / `Gemini 3.6 Flash` chỉ có `5 RPM` và `20 RPD`/project (kiểm tra 01/12/2026), không đủ chấm 30 câu trong một lượt. Script đánh giá giới hạn `≤ 4 RPM` và chia 2 đợt 15 câu (qua mốc reset RPD hoặc dùng project cá nhân thứ hai).
+- **Hạn chế quota:** Free Tier của `Gemini 3.8 Flash` / `Gemini 3.6 Flash` chỉ có `5 RPM` và `20 RPD`/project (kiểm tra 01/12/2026), không đủ chấm 30 câu trong một lượt. Script đánh giá giới hạn `≤ 4 RPM` và chạy làm **2 đợt 15 câu qua mốc reset RPD (~15:00 giờ Việt Nam)**, không tách thêm project cá nhân để vượt trần hạn mức.
 - **Nếu vẫn không đủ quota** phải hạ xuống model yếu hơn, nhóm ghi rõ hạn chế trong báo cáo đánh giá và **tăng số mẫu chấm tay từ 10 (`NFR-02`) lên tối thiểu 15/30 mẫu (50%)**.
 
 
