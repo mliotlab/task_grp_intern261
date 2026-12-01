@@ -43,7 +43,10 @@ _EXAMPLES: dict[int, tuple[str, str]] = {
     404: ("Resource does not exist or belongs to another user", "Not found"),
     409: ("Conflicts with the current state of the resource", "Conflict"),
     413: ("File larger than MAX_UPLOAD_MB (20 MB)", "File exceeds 20 MB"),
-    415: ("File type is not .pdf, .docx or .md", "Unsupported file type: .xlsx"),
+    415: (
+        "File is not a valid PDF (wrong extension or MIME type, corrupted or encrypted)",
+        "Unsupported file type: .xlsx (only .pdf is supported)",
+    ),
     422: ("Request validation failed", "Request validation failed"),
 }
 
