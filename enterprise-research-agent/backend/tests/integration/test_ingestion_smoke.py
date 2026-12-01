@@ -112,7 +112,7 @@ def ingestion_redis() -> Iterator[tuple[Redis, list[str]]]:
         connection.lrem("rq:queue:ingestion", 0, job_id)
 
 
-def test_ingestion_smoke_e2e(
+def test_ingestion_persists_chunks_with_pages(
     db_client: Any,
     ingestion_factory: sessionmaker[Session],
     ingestion_upload_dir: Path,
@@ -174,7 +174,13 @@ def test_ingestion_smoke_e2e(
         assert document.status == DocumentStatus.READY
         assert document.attempts == 1
         assert document.error is None
-        assert Path(document.storage_path).is_file()
+        assert document.storage_path
+        storage_path = Path(document.storage_path).resolve()
+        upload_dir = ingestion_upload_dir.resolve()
+        assert storage_path.is_relative_to(upload_dir), (
+            f"Expected storage_path under {upload_dir}, got {storage_path}."
+        )
+        assert storage_path.is_file()
 
         chunks = db.scalars(
             select(Chunk).where(Chunk.document_id == document_uuid).order_by(Chunk.ordinal)
@@ -183,7 +189,6 @@ def test_ingestion_smoke_e2e(
         assert chunks, "The ingestion worker did not persist any chunks."
         ordinals = [chunk.ordinal for chunk in chunks]
         assert ordinals == list(range(len(chunks)))
-        assert len(ordinals) == len(set(ordinals))
 
         pages: set[int] = set()
         chunk_texts: list[str] = []
@@ -206,5 +211,3 @@ def test_ingestion_smoke_e2e(
                 chunk.page == page_number and f"PAGE={page_number}" in chunk.text
                 for chunk in chunks
             ), f"Page {page_number} marker was not preserved in its chunks."
-
-    assert ingestion_upload_dir.is_dir()
