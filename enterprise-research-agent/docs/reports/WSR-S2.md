@@ -39,7 +39,7 @@ Bảng phản ánh kết quả tại cuối ngày 27/11. PR sau mốc chốt ch�
 | ERA-37 – Redis Queue/Ingestion Worker | Huy Hoàng | Done | [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Merge 27/11, review APPROVED và CI pass; smoke E2E theo dõi riêng ở ERA-41. |
 | ERA-38 – Embedding Persistence | Huy Hoàng | Done | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Dùng chung implementation/test với ERA-11, đạt AC persistence và integration test pgvector. |
 | ERA-39 – Retrieval | Huy Hoàng | Done (Dense) | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50); mở rộng: [#72](https://github.com/mliotlab/task_grp_intern261/pull/72) | Dense Top-K đạt trong kỳ qua #32/#50; phần mở rộng Hybrid (#72) merge 28/11 thuộc S3. |
-| ERA-40 – Queue/Vector ADRs | Huy Hoàng | Chưa Done | [#80](https://github.com/mliotlab/task_grp_intern261/pull/80), [#83](https://github.com/mliotlab/task_grp_intern261/pull/83), [#84](https://github.com/mliotlab/task_grp_intern261/pull/84) | Các PR mở sau mốc (#84 merge 30/11, #83 còn mở). |
+| ERA-40 – Queue/Vector ADRs | Huy Hoàng | Chưa Done | [#80](https://github.com/mliotlab/task_grp_intern261/pull/80), [#83](https://github.com/mliotlab/task_grp_intern261/pull/83), [#84](https://github.com/mliotlab/task_grp_intern261/pull/84) | Các PR #80/#83/#84 mở sau mốc chốt (tại 27/11 chưa merge trên main). |
 | ERA-41 – Ingestion Smoke Test | Huy Hoàng | Chưa Done | [#51](https://github.com/mliotlab/task_grp_intern261/pull/51), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Đã có test thành phần ở #52, chưa có PR/bằng chứng smoke E2E toàn tuyến. |
 | ERA-43 – LLM Adapter | Hoàng Nhân | Chưa Done | [#82](https://github.com/mliotlab/task_grp_intern261/pull/82) | Merge sau mốc (29/11). |
 | ERA-44 – Research Worker | Hoàng Nhân | Chưa Done | [#89](https://github.com/mliotlab/task_grp_intern261/pull/89), [#90](https://github.com/mliotlab/task_grp_intern261/pull/90) | Merge sau mốc (29/11). |
@@ -54,7 +54,7 @@ Bảng phản ánh kết quả tại cuối ngày 27/11. PR sau mốc chốt ch�
 
 **Issue phát sinh ngoài cam kết:** ERA-55 (Reconciler/Retry Status, Gia Bảo) — chưa Done tại mốc chốt, [#94](https://github.com/mliotlab/task_grp_intern261/pull/94) merge 30/11 (không tính vào mẫu số 19).
 
-**Carry-over Sprint 1:** ERA-8 ([#49](https://github.com/mliotlab/task_grp_intern261/pull/49) merge 26/11; [#65](https://github.com/mliotlab/task_grp_intern261/pull/65) còn mở); ERA-11 ([#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50) merge 23–27/11; ADR [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) còn feedback); ERA-12 ([#67](https://github.com/mliotlab/task_grp_intern261/pull/67) còn mở); ERA-18 ([#35](https://github.com/mliotlab/task_grp_intern261/pull/35) còn mở); ERA-13 & ERA-14 ([#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69) merge 27/11).
+**Carry-over Sprint 1 (trạng thái tại mốc 27/11):** ERA-8 ([#49](https://github.com/mliotlab/task_grp_intern261/pull/49) merge 26/11; [#65](https://github.com/mliotlab/task_grp_intern261/pull/65) chưa merge tại mốc); ERA-11 ([#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50) merge 23–27/11; [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) chưa merge tại mốc); ERA-12 ([#67](https://github.com/mliotlab/task_grp_intern261/pull/67) mở 27/11, chưa merge); ERA-18 ([#35](https://github.com/mliotlab/task_grp_intern261/pull/35) chưa merge tại mốc); ERA-13 & ERA-14 ([#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69) merge 27/11).
 
 ## 4. Chỉ số
 
@@ -70,22 +70,21 @@ RAG Spike ([#69](https://github.com/mliotlab/task_grp_intern261/pull/69)) và In
 
 ## 6. Quyết định kỹ thuật
 
-- **Queue & Vector Store (ERA-40):** Chọn Redis + RQ và PostgreSQL + pgvector; ADR còn mở tại [#83](https://github.com/mliotlab/task_grp_intern261/pull/83) / merge sau mốc [#84](https://github.com/mliotlab/task_grp_intern261/pull/84).
-- **Embedding & Retrieval (ERA-11 / ERA-39):** Mở rộng từ Dense Top-K sang Hybrid Retrieval (`Dense + BM25 + RRF`, [#72](https://github.com/mliotlab/task_grp_intern261/pull/72) merge 28/11) để hỗ trợ truy xuất từ khóa NIST; ở [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) mentor ghi nhận thay đổi và yêu cầu đồng bộ ADR-0007 (R2 đang cập nhật ADR-0004/0007 chờ duyệt lại).
-- **LLM & Agent Pipeline (ERA-12 / ERA-43 / ERA-46):** Dùng LangChain `gemini-3.5-flash-lite` và Python Pipeline Runner; theo dõi ở [#67](https://github.com/mliotlab/task_grp_intern261/pull/67), [#82](https://github.com/mliotlab/task_grp_intern261/pull/82), [#92](https://github.com/mliotlab/task_grp_intern261/pull/92).
-- **Reliability (ERA-55):** Tách issue phát sinh cho Reconciler và retry status theo NFR-04 ([#94](https://github.com/mliotlab/task_grp_intern261/pull/94) merge 30/11).
+- **Queue & Vector Store (ERA-40):** Chọn Redis + RQ ([#83](https://github.com/mliotlab/task_grp_intern261/pull/83)) và PostgreSQL + pgvector ([#84](https://github.com/mliotlab/task_grp_intern261/pull/84)); hoàn tất sau mốc 27/11.
+- **Embedding & Retrieval (ERA-11 / ERA-39):** Chọn local E5 mặc định (ADR-0004) và mở rộng từ Dense Top-K sang Hybrid Retrieval (`Dense + BM25 + RRF`, [#72](https://github.com/mliotlab/task_grp_intern261/pull/72)), đồng bộ trong ADR-0007 ([#38](https://github.com/mliotlab/task_grp_intern261/pull/38)).
+- **LLM & Agent Pipeline (ERA-12 / ERA-43 / ERA-46):** Dùng LangChain `gemini-3.5-flash-lite` ([#67](https://github.com/mliotlab/task_grp_intern261/pull/67), [#82](https://github.com/mliotlab/task_grp_intern261/pull/82)) và Python Pipeline Runner ([#92](https://github.com/mliotlab/task_grp_intern261/pull/92)).
+- **Reliability (ERA-55):** Bổ sung Reconciler và retry status theo NFR-04 ([#94](https://github.com/mliotlab/task_grp_intern261/pull/94)).
 
 ## 7. Rủi ro và vấn đề
 
 | ID | Mô tả | Ảnh hưởng / Khả năng | Hướng xử lý | Phụ trách | Trạng thái |
 |---|---|---|---|---|---|
-| R1 | Chưa nghiệm thu Walking Skeleton E2E | H / H | Hoàn thiện `GET /v1/chunks/{chunk_id}`, ghép UI và chạy Docker E2E | Cả nhóm | Open |
-| R2 | Job có nguy cơ kẹt/mất khi worker crash | H / M | Hoàn thiện và kiểm thử recovery với `ReconcilingWorker` (ERA-55) | Gia Bảo + R2/R3 | Open |
-| R3 | Thiếu bằng chứng tích hợp Redis thật, phân quyền và Docker E2E | H / M | ERA-35/41/45/52; lưu log/CI evidence | Cả nhóm | Open |
-| R4 | Quota LLM và chất lượng citation chưa được đánh giá đủ | M / M | Bounded retry, kiểm chứng quota AI Studio, đo NFR-01/02/03 | Hoàng Nhân | Open |
-| R5 | Tài liệu ADR tồn đọng feedback (#38 từ 23/11, #65, #67) | M / H | Owner xử lý dứt điểm feedback và request review lại | Huy Hoàng, Gia Bảo, Hoàng Nhân | Open |
-| R6 | NFR-03: Hybrid Retrieval dựng lại corpus/BM25 mỗi lần truy vấn (review #72) | H / M | Benchmark corpus NIST, đo p95 và tái sử dụng/cache index | Huy Hoàng | Open |
-| R7 | NFR-03: Gemini embedding giới hạn 80 đoạn/phút (ước tính #38: PDF 100 trang ~300 chunks mất ~3,75 phút) | H / H | Đo thực tế PDF 100 trang và đánh giá local `e5` | Huy Hoàng | Open |
+| R1 | Chưa nghiệm thu Walking Skeleton E2E trên web | H / H | Hoàn tất `ERA-56` (`GET /v1/chunks/{chunk_id}`) và chạy Docker web E2E (`ERA-52` Part B) | Cả nhóm | Open |
+| R2 | Thiếu bằng chứng E2E Playwright 3 luồng chính & kiểm thử độ tin cậy | H / M | Thực hiện `ERA-68` và `ERA-71` (Playwright E2E + nâng `fail_under = 70`) | Gia Bảo, Gia Huy | Open |
+| R3 | Chưa đo đầy đủ NFR-01/02/03 & thiếu `started_at`/`finished_at` tách queue wait | M / M | Tập 30 câu + Eval (`ERA-65..67`), migration `started_at`/`finished_at` (R10) & load test (`ERA-72`) | Hoàng Nhân, Huy Hoàng, Gia Bảo | Open |
+| R4 | PR còn mở từ cuối Sprint 2 chưa khép (`#95` ADR-0005, `#126` ERA-41) | M / M | R4/R2 xử lý review và merge đầu Sprint 3 | Gia Huy, Huy Hoàng | Open |
+| R5 | NFR-03: Hybrid Retrieval dựng lại corpus/BM25 mỗi lần truy vấn | H / M | Tối ưu batch & tái sử dụng/cache index BM25 (`ERA-61`), benchmark trước/sau | Huy Hoàng | Open |
+| R6 | Quota Gemini embedding 80 đoạn/phút (ước tính cũ cho PDF 100 trang) | L / L | Đã đóng theo ADR-0004 (mặc định E5 local); chuyển sang đo benchmark ingestion E5 thật (`ERA-62`) | Huy Hoàng | Closed |
 
 ## 8. Bài học từ Retrospective
 
@@ -96,28 +95,32 @@ RAG Spike ([#69](https://github.com/mliotlab/task_grp_intern261/pull/69)) và In
 
 | Hành động | Owner | Deadline (UTC+7) | Kết quả cần đạt |
 |---|---|---|---|
-| Chốt commitment S3 và đối chiếu đồng bộ ADR-0007 với Design Doc | Hoàng Nhân + Huy Hoàng | 01/12 | Danh sách cam kết S3 và đối chiếu scope change ERA-39 |
-| Implement `GET /v1/chunks/{chunk_id}` (FR-06) và xử lý tồn đọng API/Design (#65, ERA-35) | Gia Bảo | 02/12 | PR endpoint chunks và test evidence phân quyền |
-| Xử lý feedback #38 (ADR-0004/0007), bổ sung AC ERA-38, benchmark R6/R7 | Huy Hoàng | 03/12 | PR ADR đạt duyệt và số liệu benchmark p95/throughput |
-| Hoàn tất ADR-0003 (#67), ADR-0010 (#92) và chạy đánh giá NFR-01/02/03 | Hoàng Nhân | 03/12 | ADR được duyệt và báo cáo kết quả eval 30 câu |
-| Hoàn thiện UI (#97/#98/#95) và chạy fresh-clone Docker E2E (#111 Part A/B) | Gia Huy + Hoàng Nhân | 03/12 | Video/log demo Walking Skeleton trên web và CI xanh |
-| Cập nhật PR, CI, Jira và nộp WSR-S3 đúng hạn | Cả nhóm; Hoàng Nhân chốt WSR | 12:00, 04/12 | Evidence đồng bộ DoD; WSR-S3 nộp đúng cutoff |
+| Hoàn tất `GET /v1/chunks/{chunk_id}`, `ERA-57/58/59` và migration `started_at`/`finished_at` (R10) | Gia Bảo | 03/12 | Các API FR-02/06/08/10 và migration R10 merge |
+| Hoàn tất `ERA-41` (`#126`), `ERA-60/61/62/65/74` (DOCX/MD, tối ưu BM25, 30 câu, Eval Report) | Huy Hoàng | 04/12 | Pipeline ingestion mở rộng, index BM25 tối ưu & số liệu benchmark |
+| Hoàn tất `ERA-63/64/66/67` (`plan`/`extract`, Eval Harness, Audit 30 câu) | Hoàng Nhân | 04/12 | Full 5-step pipeline & kết quả audit NFR-01/02 |
+| Hoàn tất `#95` (`ADR-0005`), `ERA-52` Part B, `ERA-69..73` (UI, Export, Playwright, `fail_under=70`, Test Plan) | Gia Huy | 04/12 | E2E Playwright 3 luồng xanh, CI `fail_under=70` & Test Plan |
+| Cập nhật Jira/PR/worklog cuối ngày và nộp `WSR-S3` (`ERA-75`) đúng hạn | Cả nhóm; Hoàng Nhân chốt WSR | 12:00, 04/12 | Evidence đồng bộ DoD; `WSR-S3` nộp đúng cutoff |
 
-## 9. Kế hoạch sprint tới (Sprint 3)
+## 9. Kế hoạch sprint tới (Sprint 3 – Feature & Evaluate)
 
-**Goal:** Hoàn thiện đầy đủ Walking Skeleton end-to-end trên Docker (gồm cả `GET /v1/chunks/{chunk_id}` và giao diện citation), hoàn tất các PR tài liệu tồn đọng và nghiệm thu bộ tiêu chí chất lượng/hiệu năng NFR-01/02/03.
+**Goal:** Hoàn thiện đầy đủ các FR mức Must & Should theo spec Mục 7, triển khai full Research Pipeline (`plan`/`extract`), kiểm thử 3 tầng (unit/integration/Playwright E2E) và đo lường NFR-01/02/03 (dựa trên Jira Sprint 3 gồm 20 work items mới và carry-over chưa merge).
 
-**Issue cam kết Sprint 3** ([ERA Backlog](https://hoangnhanbkag.atlassian.net/jira/software/projects/ERA/boards/2/backlog)):
-
-| Phạm vi / Issue cam kết | Người phụ trách | Mục tiêu hoàn thành |
-|---|---|---|
-| API Backend còn thiếu (`GET /v1/chunks/{chunk_id}` – FR-06 Must; `ERA-35`; `ERA-8` #65) | Gia Bảo (R1) | Bỏ stub `501` để UI mở đoạn nguồn trích dẫn; hoàn tất Design Doc v1 và test phân quyền |
-| Retrieval, Ingestion & ADRs (`ERA-38/40/41`, `ERA-11` #38, benchmark R6/R7) | Huy Hoàng (R2) | Hoàn tất ADR-0002/0004/0007/0009, smoke ingestion và đo p95/throughput |
-| Research Worker, ADRs & Evaluation (`ERA-43/44/45/46`, `ERA-12` #67, `ERA-18` #35, Eval NFR-01/02/03) | Hoàng Nhân (R3) | Merge toàn bộ pipeline/tests/ADR và hoàn tất đánh giá 30 câu + WSR-S3 |
-| Frontend UI & Docker E2E (`ERA-50` #97, `ERA-51` #98, `ERA-53` #95, `ERA-52` #111 Part A & Part B) | Gia Huy (R4) + Hoàng Nhân (hỗ trợ ERA-52) | Merge Upload/Research UI và nghiệm thu fresh-clone `docker compose up` trên web |
+| Mã issue | Hạng mục công việc | Phụ trách | Phạm vi / Ghi chú |
+|---|---|---|---|
+| `ERA-53` ([#95](https://github.com/mliotlab/task_grp_intern261/pull/95)), `ERA-41` ([#126](https://github.com/mliotlab/task_grp_intern261/pull/126)), `ERA-52` (Part B) | Carry-over S2 còn mở: ADR-0005, Ingestion Smoke & Docker Web E2E | Gia Huy, Huy Hoàng (+ Nhân) | Khép dứt điểm phần còn lại của Walking Skeleton |
+| `ERA-56` | Citation Source (`GET /v1/chunks/{chunk_id}`) & Collection DELETE API | Gia Bảo (R1) | FR-06 (Must); bỏ stub `501` |
+| `ERA-59`, `ERA-60` | Upload validation & Ingestion cho `.docx`, `.md` | Gia Bảo (R1), Huy Hoàng (R2) | FR-02 (Must) |
+| `ERA-61`, `ERA-63`, `ERA-64` | Hybrid Retrieval batch + tối ưu BM25; `plan` & `extract` 5 bước | Huy Hoàng (R2), Hoàng Nhân (R3) | FR-05 (Must, R8 trong DESIGN v1) |
+| `ERA-57`, `ERA-58`, `ERA-69` | Research History & Search API (`GET /v1/research`), Cancel/Retry API & UI | Gia Bảo (R1), Gia Huy (R4) | FR-08, FR-10 (Should) |
+| `ERA-70` | Export báo cáo Markdown & PDF | Gia Huy (R4) | FR-09 (Should) |
+| `ERA-68` | Reliability & Authorization Verification + cột `started_at`/`finished_at` | Gia Bảo (R1) | NFR-04, R10 trong DESIGN v1 |
+| `ERA-62`, `ERA-72` | Ingestion 100-trang benchmark & API/Research Load Testing | Huy Hoàng (R2), Gia Huy (R4) | NFR-03 |
+| `ERA-71`, `ERA-73` | Playwright E2E (3 luồng chính) & CI (`fail_under = 70` PR riêng, R6), Test Plan | Gia Huy (R4) | NFR-07, 3-tier testing |
+| `ERA-65`, `ERA-66`, `ERA-67`, `ERA-74` | Dataset 30 câu, Eval Harness, Citation Audit & Evaluation Report | Huy Hoàng (R2), Hoàng Nhân (R3) | NFR-01, NFR-02 |
+| `ERA-75` | WSR-S3 & Sprint Review | Hoàng Nhân *(cập nhật assignee trên Jira)* | Tổng kết Sprint 3 (04/12) |
 
 ## 10. Cần hỗ trợ từ mentor
 
-- Góp ý thứ tự ưu tiên và phạm vi Sprint 3 sau khi nhóm chốt danh sách cam kết trên.
-- Review lại các PR tài liệu sau khi nhóm xử lý xong feedback (#35, #38, #65, #67, #92, #95).
-- Xác nhận phương pháp đo và ngưỡng nghiệm thu benchmark cho R6/R7 (NFR-03).
+- **Duyệt kế hoạch & phương án giảm tải (nếu cần):** Nhóm cam kết làm đủ toàn bộ **FR Must** (`FR-01` → `FR-07`), kiểm thử 3 tầng và đo NFR. Với tổng khối lượng lớn (20 task mới + carry-over đến 04/12), nếu đến 03/12 thiếu capacity cho tất cả mục **Should**, nhóm ưu tiên giữ `FR-10` (hủy/chạy lại) và `FR-08` (lịch sử), xin anh duyệt trước phương án dự phòng **dời `FR-09` (`ERA-70` – Export)** nếu không kịp *(nhóm không tự cắt bất kỳ mục Must nào)*.
+- Review các PR còn đang mở (`#95` ADR-0005, `#126` ERA-41) khi nhóm xử lý xong feedback.
+- Xác nhận tiêu chí nghiệm thu benchmark cho `R5` (`ERA-61`) và load test `NFR-03` (`ERA-72`).
