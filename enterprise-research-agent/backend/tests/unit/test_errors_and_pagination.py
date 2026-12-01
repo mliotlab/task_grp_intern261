@@ -45,8 +45,8 @@ def test_unknown_route_uses_error_format(client: TestClient) -> None:
 def test_not_implemented_uses_error_format(client: TestClient) -> None:
     client.app.dependency_overrides[get_current_user] = lambda: User(id=uuid.uuid4())
     try:
-        resp = client.delete(
-            f"/v1/collections/{uuid.uuid4()}",
+        resp = client.post(
+            f"/v1/research/{uuid.uuid4()}/cancel",
             headers={"Authorization": f"Bearer {create_access_token(str(uuid.uuid4()))}"},
         )
     finally:

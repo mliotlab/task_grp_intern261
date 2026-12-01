@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
     PageParams,
     get_current_user,
-    not_implemented,
     page_params,
 )
 from app.api.errors import error_responses
+from app.api.upload import cleanup_file
 from app.db.session import get_db
 from app.models import Collection, Document, User
 from app.schemas.common import Page
 from app.schemas.document import CollectionCreate, CollectionOut
+
+COLLECTION_NOT_FOUND = "Collection not found"
 
 router = APIRouter(prefix="/collections", tags=["collections"], responses=error_responses(401, 422))
 
@@ -91,6 +94,23 @@ def create_collection(
 @router.delete(
     "/{collection_id}", status_code=status.HTTP_204_NO_CONTENT, responses=error_responses(404)
 )
-def delete_collection(collection_id: uuid.UUID, user: User = Depends(get_current_user)) -> None:
-    """TODO(FR-07): return 404 (not 403) for collections owned by someone else."""
-    raise not_implemented("FR-06")
+def delete_collection(
+    collection_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """Delete an owned collection with its documents, chunks, research jobs and uploaded files."""
+    owned = db.scalar(
+        select(Collection.id)
+        .where(Collection.id == collection_id, Collection.owner_id == user.id)
+        .with_for_update()
+    )
+    if owned is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, COLLECTION_NOT_FOUND)
+    storage_paths = db.scalars(
+        select(Document.storage_path).where(Document.collection_id == collection_id)
+    ).all()
+    db.execute(delete(Collection).where(Collection.id == collection_id))
+    db.commit()
+    for storage_path in storage_paths:
+        cleanup_file(Path(storage_path))
