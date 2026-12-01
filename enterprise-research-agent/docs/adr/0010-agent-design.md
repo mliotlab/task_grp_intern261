@@ -1,11 +1,19 @@
 # ADR-0010: Thiết kế điều phối Research Agent
+
 **Status:** Accepted
+
 **Date:** 29/11/2026
+
 **Updated:** 01/12/2026
+
 **Issue:** ERA-46 – Agent Design ADR
+
 **Deciders:** Nhóm SE-AI-02 và mentor Trần Phan Đăng Khôi
+
 **Owner:** R3 – Nguyễn Hoàng Nhân
+
 **Requirements:** FR-03, FR-04, FR-05, FR-07, FR-10, NFR-01, NFR-02, NFR-03, NFR-04, NFR-06, NFR-07
+
 **Related Documents:** Requirement Specification v1.0, [`docs/DESIGN.md`](../DESIGN.md), [`ADR-0002`](0002-job-queue.md), [`ADR-0003`](0003-llm-provider.md)
 
 
