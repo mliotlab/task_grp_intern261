@@ -39,7 +39,12 @@ export const collectionsApi = {
     ),
   upload: (collectionId: string, file: File) => {
     const form = new FormData();
-    form.append("file", file);
+    // Windows may report a PDF as an unknown type. The API also validates its contents.
+    const pdf = file.name.toLowerCase().endsWith(".pdf") &&
+      file.type !== "application/pdf" && file.type !== "application/x-pdf"
+      ? new File([file], file.name, { type: "application/pdf", lastModified: file.lastModified })
+      : file;
+    form.append("file", pdf);
     return api<DocumentItem>(`/v1/collections/${collectionId}/documents`, {
       method: "POST",
       body: form,

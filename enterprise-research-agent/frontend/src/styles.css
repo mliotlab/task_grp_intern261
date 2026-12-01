@@ -741,9 +741,21 @@ input:focus {
 }
 
 .status-error {
+  max-width: 32ch;
+  overflow-wrap: anywhere;
   margin-top: var(--space-1);
   font-size: var(--text-xs);
   color: var(--color-danger);
+}
+
+.upload-notice {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 /* ================= Collections ================= */

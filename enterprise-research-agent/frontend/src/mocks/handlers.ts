@@ -29,6 +29,7 @@ interface MockCollection extends Omit<Collection, "document_count"> {
 
 interface MockDocument extends DocumentItem {
   ownerId: string;
+  sha256?: string;
   /** Number of status polls seen; drives the queued → processing → ready lifecycle. */
   polls: number;
 }
@@ -253,13 +254,17 @@ export const handlers = [
     if (!ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
       return apiError(415, "unsupported_media_type", "Only PDF files are supported.");
     }
+    if (file.type !== "application/pdf" && file.type !== "application/x-pdf") {
+      return apiError(415, "unsupported_media_type", "Only PDF files are supported.");
+    }
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
       return apiError(413, "payload_too_large", `Files must be ${MAX_UPLOAD_MB} MB or smaller.`);
     }
 
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const existing = db.documents.find(
-      (d) =>
-        d.collection_id === collection.id && d.filename === file.name && d.size_bytes === file.size,
+      (d) => d.collection_id === collection.id && d.sha256 === sha256,
     );
     if (existing) return HttpResponse.json(toDocument(existing), { status: 202 });
 
@@ -267,6 +272,7 @@ export const handlers = [
       id: makeId(),
       ownerId: user.id,
       collection_id: collection.id,
+      sha256,
       filename: file.name,
       size_bytes: file.size,
       status: "queued",
