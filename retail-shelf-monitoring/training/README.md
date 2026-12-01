@@ -35,3 +35,8 @@ python training/scripts/export_model.py --weights runs/detect/<run>/weights/best
 - Every run is driven by a committed config file; the seed and dataset version are in it.
 - Results of every run are appended to `training/results.csv` (committed) — also log to MLflow / W&B if enabled.
 - Total GPU budget for the whole project: **10 GPU-hours**. Log GPU time per run in `results.csv`.
+
+## Two-stage YOLO26s fine-tuning (Issue #46)
+
+- Strategy & parameter rationale: [`docs/adr/0004-yolo26s-finetuning-strategy.md`](../docs/adr/0004-yolo26s-finetuning-strategy.md).
+- Committed configs and notebook under [`training/fine_tuning/`](fine_tuning/README.md) (`stage1_freeze11.yaml`, `stage2_freeze3.yaml`, `notebooks/train_yolo26s_local.ipynb`) are packaged for **local reproduction**. Actual project fine-tuning runs were executed on **Google Colab (NVIDIA L4 24 GB)** with identical hyperparameters and seeds.

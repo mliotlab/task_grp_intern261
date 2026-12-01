@@ -43,6 +43,7 @@ training/baseline/results/
 training/baseline/visuals/
 training/baseline/*.md
 !training/baseline/README.md
+training/fine_tuning/artifacts/
 
 # Datasets: never commit raw data, subset images, or YOLO label files.
 # Deterministic subset manifests and metadata may be tracked if generated.
