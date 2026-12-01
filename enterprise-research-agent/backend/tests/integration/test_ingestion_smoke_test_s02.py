@@ -96,9 +96,7 @@ def wait_for_document(
         if status == "ready":
             return document
         if status == "failed":
-            raise RuntimeError(
-                f"Ingestion failed: {document.get('error') or 'no error detail'}"
-            )
+            raise RuntimeError(f"Ingestion failed: {document.get('error') or 'no error detail'}")
 
         print(f"[WAIT] document status={status or 'unknown'}")
         time.sleep(poll_seconds)
@@ -138,16 +136,12 @@ def verify_postgres(
         if document is None:
             raise RuntimeError("Document record was not found in PostgreSQL.")
         if document.status != DocumentStatus.READY:
-            raise RuntimeError(
-                f"Expected DocumentStatus.READY, got {document.status!r}."
-            )
+            raise RuntimeError(f"Expected DocumentStatus.READY, got {document.status!r}.")
         if document.error:
             raise RuntimeError(f"READY document contains an error: {document.error}")
 
         chunks = db.scalars(
-            select(Chunk)
-            .where(Chunk.document_id == document_uuid)
-            .order_by(Chunk.ordinal)
+            select(Chunk).where(Chunk.document_id == document_uuid).order_by(Chunk.ordinal)
         ).all()
 
         if not chunks:
@@ -172,8 +166,7 @@ def verify_postgres(
             vector = [float(value) for value in chunk.embedding]
             if len(vector) != embedding_dim:
                 raise RuntimeError(
-                    f"Chunk {chunk.id}: expected {embedding_dim} dimensions, "
-                    f"got {len(vector)}."
+                    f"Chunk {chunk.id}: expected {embedding_dim} dimensions, got {len(vector)}."
                 )
             if not all(math.isfinite(value) for value in vector):
                 raise RuntimeError(f"Chunk {chunk.id} has non-finite embedding values.")
@@ -193,9 +186,7 @@ def verify_postgres(
                 chunk.page == page_number and f"PAGE={page_number}" in chunk.text
                 for chunk in chunks
             ):
-                raise RuntimeError(
-                    f"Page {page_number} marker was not preserved in its chunks."
-                )
+                raise RuntimeError(f"Page {page_number} marker was not preserved in its chunks.")
 
         return len(chunks), sorted(pages)
 
@@ -301,8 +292,8 @@ def run_smoke_test(args: argparse.Namespace) -> None:
         print("\n========== S2-09 INGESTION SMOKE: PASS ==========")
         print(f"Document ID       : {document_id}")
         print(f"Collection ID     : {collection_id}")
-        print(f"RQ queue          : ingestion")
-        print(f"Document status   : ready")
+        print("RQ queue          : ingestion")
+        print("Document status   : ready")
         print(f"Chunks persisted  : {chunk_count}")
         print(f"Embeddings saved  : {chunk_count}")
         print(f"Embedding dimension: {settings.embedding_dim}")
@@ -327,7 +318,7 @@ def main() -> int:
     try:
         run_smoke_test(args)
     except Exception as exc:
-        print(f"\n========== S2-09 INGESTION SMOKE: FAIL ==========")
+        print("\n========== S2-09 INGESTION SMOKE: FAIL ==========")
         print(f"{type(exc).__name__}: {exc}")
         return 1
     return 0
