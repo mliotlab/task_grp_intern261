@@ -5,10 +5,10 @@
 **Thay đổi so với v0 (23/11/2026):** v1 mô tả hệ thống **đúng như code trên `main`** sau Sprint 2. Những gì chưa làm được ghi rõ là "chưa làm" kèm sprint dự kiến.
 - Q2 đã chốt theo ADR-0004: embedding mặc định `intfloat/multilingual-e5-small` chạy trong worker (Mục 3.1, 11).
 - Sprint 2 chỉ nhận **PDF**. DOCX và Markdown để Sprint 3 (Mục 4.1).
-- Research pipeline Sprint 2 chạy 3 bước `retrieve → write → verify_citations`, truy xuất hybrid (dense + BM25 + RRF) theo ADR-0007 (Mục 4.2).
+- Research pipeline Sprint 2 chạy 3 bước `retrieve → write → verify_citations` theo ADR-0010, truy xuất hybrid (dense + BM25 + RRF) theo ADR-0007 (Mục 4.2).
 - Reconciler đã implement (ERA-55): giữ chỗ bằng `updated_at`, quét theo trang, chạy trong chu kỳ bảo trì của worker (Mục 4.5).
-- Data model thêm `documents.attempts` (migration `0002`). ERD chuyển sang Mermaid để sửa cùng code (Mục 6).
-- Image backend tách 2 target `api` / `worker` (ERA-52,). R4 đã đóng (Mục 9, 11).
+- Data model thêm `documents.attempts` (migration `0002`) và chốt thêm `research_jobs.started_at`, `finished_at` cho NFR-03 (migration Sprint 3). ERD chuyển sang Mermaid để sửa cùng code (Mục 6).
+- Image backend tách 2 target `api` / `worker` (ERA-52). R4 đã đóng (Mục 9, 11).
 - Bảng kiểm thử cập nhật theo các test đã có (Mục 8).
 
 ## 1. Tóm tắt
@@ -84,7 +84,7 @@ Ghi chú:
 
 | Component | Trách nhiệm | Không làm | Vị trí trong repo | Phụ trách |
 |---|---|---|---|---|
-| **Frontend** | Đăng nhập, quản lý bộ sưu tập và tài liệu, gửi câu hỏi, polling trạng thái, hiển thị báo cáo, mở đoạn nguồn khi bấm trích dẫn | Không giữ secret, không gọi LLM, chỉ gọi API `/v1` | `frontend/src/` (`pages/`, `api/client.ts`, `auth/`) | R4 |
+| **Frontend** | Đăng nhập, quản lý bộ sưu tập và tài liệu, gửi câu hỏi, polling trạng thái, hiển thị báo cáo, mở đoạn nguồn khi bấm trích dẫn | Không giữ secret, không gọi LLM, chỉ gọi API `/v1` | `frontend/src/` (`pages/`, `api/`, `auth/`, `hooks/usePolling.ts`, `lib/errors.ts`) | R4 |
 | **API Service** | Xác thực JWT (tra user trong DB ở mỗi request), kiểm tra quyền sở hữu, CRUD, nhận file (kiểm tra loại, dung lượng, sha256), lưu file, tạo bản ghi và enqueue, trả trạng thái và báo cáo, sinh OpenAPI, gắn `X-Request-ID` | Không parse tài liệu, không embedding, không gọi LLM | `backend/app/` (`api/v1/`, `api/upload.py`, `core/`, `db/`, `models/`, `schemas/`) | R1 |
 | **Queue (Redis + RQ)** | Chuyển `id` từ API sang worker. Retry tối đa 2 lần với khoảng chờ 10 s, 30 s. Timeout job 600 s (`JOB_TIMEOUT_SECONDS`). Dùng DB id làm RQ job id, hàm được truyền bằng đường dẫn dạng chuỗi (`"workers.ingestion.tasks.process_document"`) để API không phải import code worker | Không phải nơi lưu trạng thái chính thức | `backend/workers/queue.py`, ADR-0002 | R1 |
 | **Reconciler** | Phục hồi job bị sót hoặc bị kẹt, chạy trong mỗi worker (Mục 4.5) | Không chạy research hay ingestion | `backend/workers/reconciler.py` | R1 |
@@ -136,9 +136,9 @@ sequenceDiagram
             end
         end
     and Frontend theo dõi trạng thái
-        loop Polling đến khi ready hoặc failed
-            FE->>API: GET /v1/documents/{document_id}
-            API-->>FE: status: queued, processing, ready hoặc failed
+        loop Polling mỗi 2 s khi còn document queued hoặc processing
+            FE->>API: GET /v1/collections/{collection_id}/documents?limit=100&offset=… (đọc hết các trang)
+            API-->>FE: Page[DocumentOut] (items, total, limit, offset), mỗi document có status queued, processing, ready hoặc failed
         end
     end
 ```
@@ -148,7 +148,7 @@ sequenceDiagram
 - **Ngân sách thử:** tối đa `1 + JOB_MAX_RETRIES` = 3 lượt, đếm bằng `attempts` trong DB. Worker chỉ cho retry khi còn lượt trong DB **và** `rq.get_current_job().should_retry` đúng.
 - **Phân loại lỗi:** lỗi tạm thời (mạng, mất kết nối DB, timeout, 429 theo phút) thì đưa về `queued`, lưu lỗi lần đó vào `error`, rồi ném lỗi lại để RQ lên lịch thử lại. Lỗi vĩnh viễn ghi `failed` ngay. Với ingestion, lỗi vĩnh viễn là `FileNotFoundError`, `LookupError`, `ValueError` (ví dụ PDF không có chữ). Với research, lỗi vĩnh viễn gồm báo cáo sai cấu trúc hoặc không có trích dẫn hợp lệ, hết hạn mức Gemini theo ngày, mất quyền với bộ sưu tập.
 - **Ghi có điều kiện:** mọi lần ghi kết quả hoặc lỗi chỉ có hiệu lực khi bản ghi vẫn `processing` / `running` **và** `attempts` bằng lượt mà worker đã nhận. Một lượt cũ chạy chậm không thể ghi đè lượt mới, cũng không ghi đè trạng thái `cancelled`.
-- **Thông báo lỗi:** research chỉ lưu thông báo an toàn đã phân loại, không lưu nguyên văn exception (có thể chứa nội dung tài liệu hoặc khóa API). Ingestion hiện lưu `Tên lỗi: nội dung`; chuẩn hóa thông báo cho người dùng là việc còn mở (Mục 11).
+- **Thông báo lỗi:** research chỉ lưu thông báo an toàn đã phân loại, không lưu nguyên văn exception (có thể chứa nội dung tài liệu hoặc khóa API). Ingestion hiện lưu `Tên lỗi: nội dung`; frontend (ERA-50) chỉ bỏ phần tên lỗi khi hiển thị, nên chuẩn hóa thông báo ở backend là việc còn mở (Mục 11, R7).
 
 Nhờ vậy:
 - Frontend chỉ dừng polling khi tác vụ thật sự kết thúc (`ready`, `succeeded`, `failed` hoặc `cancelled`).
@@ -211,11 +211,11 @@ sequenceDiagram
     API-->>FE: filename, page, section, text (hiện trả 501, xem dưới)
 ```
 
-Lỗi và retry theo quy tắc ở Mục 4.1. Chi tiết của từng bước:
+Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM qua adapter, mỗi lượt chạy gọi LLM tối đa một lần; LangGraph và agent tự quyết định số bước (ReAct) chưa dùng. Lỗi và retry theo quy tắc ở Mục 4.1. Chi tiết của từng bước:
 - **Runner** (`run_pipeline` trong `workers/research/pipeline.py`) báo tiến trình theo dạng `(tên bước, trạng thái, duration_ms)` với trạng thái `running` / `done` / `cancelled`. Trước mỗi bước, runner gọi `is_cancelled()`. Worker cài hàm này bằng cách đọc lại job: nếu job không còn `running` với đúng `attempts` của lượt này (đã bị hủy, bị xóa, hoặc một lượt mới đã nhận) thì dừng mà không ghi gì thêm.
 - **Retrieve** (ADR-0007, `hybrid_retrieval.py`): trước hết kiểm tra collection thuộc `owner_id` của job, không thì lỗi vĩnh viễn. Dense search lấy 20 chunk gần nhất theo khoảng cách cosine. BM25 (xếp hạng theo từ khóa, chạy trong bộ nhớ bằng `rank_bm25`) chấm trên toàn bộ chunk `ready` của collection, cũng lấy 20. RRF (Reciprocal Rank Fusion, cộng điểm `1 / (60 + thứ hạng)` của mỗi chunk ở hai danh sách) gộp lại và giữ 5 chunk. Các tham số nằm trong `RETRIEVAL_CANDIDATE_K`, `RETRIEVAL_RRF_K`, `RETRIEVAL_TOP_K`.
 - **Write** gọi LLM qua `workers/llm/` (`LLMAdapter.generate_answer`). Adapter Gemini có timeout 45 s mỗi request, chỉ tự thử lại 1 lần khi gặp 429 có thời gian chờ ngắn; chờ lâu hơn thì trả lỗi tạm thời để RQ lên lịch retry.
-- **Verify_citations** (`citations.py`) phân tích Markdown bằng `markdown-it` để không nhầm marker nằm trong code block hay link. Báo cáo phải có đúng 3 tiêu đề `## Tóm tắt`, `## Các phát hiện`, `## Kết luận` và ít nhất một trích dẫn hợp lệ, nếu không thì job `failed` không retry. Bước này chỉ kiểm tra trích dẫn trỏ đúng tới nguồn đã đưa cho LLM; việc nội dung có thật sự được nguồn hỗ trợ hay không được đo riêng bằng đánh giá (NFR-01, NFR-02).
+- **Verify_citations** (`citations.py`) phân tích Markdown bằng `markdown-it` để không nhầm marker nằm trong code block hay link. Báo cáo phải có đúng 3 tiêu đề `## Tóm tắt`, `## Các phát hiện`, `## Kết luận` và ít nhất một trích dẫn hợp lệ, nếu không thì job `failed` không retry. Ngoại lệ là báo cáo từ chối chuẩn: khi không truy xuất được nguồn, hoặc model trả đúng câu `NO_EVIDENCE` ("Không đủ bằng chứng…"), worker ghi báo cáo 3 mục cố định với `citations = []` và job vẫn `succeeded`. Bước này chỉ kiểm tra trích dẫn trỏ đúng tới nguồn đã đưa cho LLM; việc nội dung có thật sự được nguồn hỗ trợ hay không được đo riêng bằng đánh giá (NFR-01, NFR-02).
 
 **`GET /v1/chunks/{chunk_id}` chưa làm:** endpoint đã có trong contract nhưng đang trả 501, nên frontend chưa mở được đoạn nguồn khi bấm trích dẫn. Hiện chưa có task nhận (Mục 11, R5).
 
@@ -331,7 +331,7 @@ Mọi phản hồi không phải 2xx, kể cả lỗi validate của FastAPI và
 | 404 | `not_found` | Tài nguyên không tồn tại hoặc thuộc người khác; route không tồn tại |
 | 409 | `conflict` | Email đã đăng ký; hủy tác vụ đã kết thúc; chạy lại tác vụ không ở trạng thái `failed` |
 | 413 | `payload_too_large` | File lớn hơn `MAX_UPLOAD_MB` (20 MB) |
-| 415 | `unsupported_media_type` | File không phải `.pdf`, `.docx`, `.md` |
+| 415 | `unsupported_media_type` | File không phải PDF hợp lệ: sai đuôi, sai MIME, thiếu chữ ký `%PDF-`, hỏng hoặc có mật khẩu (Sprint 2; Sprint 3 thêm `.docx`, `.md`) |
 | 422 | `validation_error` | Body, query hoặc path sai kiểu hay vượt giới hạn. Có thêm `details: [{loc, msg, type}]` |
 | 500 | `internal_error` | Lỗi không lường trước. Log ghi kèm `request_id` |
 | 501 | `not_implemented` | Endpoint chưa làm (chỉ có trong giai đoạn scaffold) |
@@ -376,7 +376,7 @@ curl -X POST http://localhost:8000/v1/collections/5d1e7f20-3b4a-4c8d-8e9f-0a1b2c
  "filename": "NIST.SP.800-53r5.pdf", "size_bytes": 482133, "status": "queued", "error": null,
  "created_at": "2026-11-20T09:15:00Z"}
 // 415
-{"error": {"code": "unsupported_media_type", "message": "Unsupported file type: .xlsx", "request_id": "3f2b9c1e..."}}
+{"error": {"code": "unsupported_media_type", "message": "Unsupported file type: .xlsx (only .pdf is supported)", "request_id": "3f2b9c1e..."}}
 ```
 
 **Tạo tác vụ nghiên cứu** – `POST /v1/research`
@@ -399,7 +399,7 @@ curl -X POST http://localhost:8000/v1/collections/5d1e7f20-3b4a-4c8d-8e9f-0a1b2c
  "report_markdown": "## Tóm tắt\n\nTổ chức phải xác định các loại tài khoản được phép [1]...",
  "citations": [{"marker": "[1]", "document_id": "77c1a9e4-...", "chunk_id": "c9e0f1a2-...",
                 "filename": "NIST.SP.800-53r5.pdf", "page": 18, "section": null}],
- "error": null, "created_at": "2026-11-20T09:15:00Z", "updated_at": "2026-11-20T09:15:00Z"}
+ "error": null, "created_at": "2026-11-20T09:15:00Z", "updated_at": "2026-11-20T09:15:41Z"}
 ```
 
 Báo cáo chứa marker `[n]`. Với PDF, `section` hiện luôn là `null` vì parser chỉ tách theo trang. Frontend dùng `citations` để hiển thị trích dẫn dạng `[tên tài liệu, trang/mục]` như FR-05 yêu cầu, và gọi `GET /v1/chunks/{chunk_id}` khi người dùng bấm vào.
@@ -408,7 +408,7 @@ Báo cáo chứa marker `[n]`. Với PDF, `section` hiện luôn là `null` vì 
 
 ### 6.1 Database ERD
 
-ERD viết bằng Mermaid để sửa cùng PR với migration. Ảnh v0 [`diagrams/ERD.drawio.png`](diagrams/ERD.drawio.png) giữ lại để đối chiếu, nhưng chưa có cột `documents.attempts`.
+ERD viết bằng Mermaid để sửa cùng PR với migration. Ảnh v0 [`diagrams/ERD.drawio.png`](diagrams/ERD.drawio.png) giữ lại để đối chiếu, chưa có cột `documents.attempts`.
 
 ```mermaid
 erDiagram
@@ -458,6 +458,8 @@ erDiagram
         text question
         enum status
         int attempts
+        timestamptz started_at "Sprint 3"
+        timestamptz finished_at "Sprint 3"
         json steps
         text report_markdown
         json citations
@@ -475,7 +477,7 @@ Chi tiết cột (khớp `backend/app/models/`). Mọi bảng đều có `id` (u
 | COLLECTIONS | `owner_id` → users | `name` (≤ 200), `description` (≤ 1000, null được) |
 | DOCUMENTS | `owner_id` → users, `collection_id` → collections | `filename`, `content_type`, `size_bytes`, `sha256`, `storage_path`, `status` (queued/processing/ready/failed), `attempts` (số lượt worker đã nhận, migration `0002`), `error`; unique `(collection_id, sha256)` |
 | CHUNKS | `document_id` → documents | `ordinal`, `text`, `page` (số trang PDF, bắt đầu từ 1), `section` (hiện luôn null), `embedding` vector(384) |
-| RESEARCH_JOBS | `owner_id` → users, `collection_id` → collections | `question`, `status` (queued/running/succeeded/failed/cancelled), `attempts`, `steps` JSON, `report_markdown`, `citations` JSON, `error` |
+| RESEARCH_JOBS | `owner_id` → users, `collection_id` → collections | `question`, `status` (queued/running/succeeded/failed/cancelled), `attempts`, `started_at`, `finished_at` (Sprint 3, xem dưới), `steps` JSON, `report_markdown`, `citations` JSON, `error` |
 
 ### 6.2 Quan hệ giữa các thực thể
 
@@ -507,6 +509,11 @@ Nhóm chọn lưu tiến trình (`steps`), báo cáo (`report_markdown`) và tr�
 - **Xóa tài liệu hoặc bộ sưu tập:** CASCADE xóa chunk. Xóa bộ sưu tập còn xóa cả tác vụ nghiên cứu của nó.
 - **Migration:** Alembic (`backend/migrations/`). `0001_initial_schema` bật extension `vector` và tạo 5 bảng trên. `0002_document_attempts` thêm `documents.attempts` (dòng cũ nhận giá trị 0). API chạy `alembic upgrade head` khi khởi động. Số chiều vector (384) phải khớp `EMBEDDING_DIM` và model embedding.
 - **Index vector:** chưa có. Theo ADR-0009, ở quy mô 50–100 tài liệu nhóm dùng tìm kiếm chính xác (quét tuần tự), vừa đủ nhanh vừa làm mốc so sánh cho đánh giá. Chỉ thêm index xấp xỉ (HNSW) khi đo thấy độ trễ truy xuất không đạt NFR-03.
+- **Mốc thời gian của research job (chốt ở v1, làm ở Sprint 3):** thêm 2 cột `started_at`, `finished_at` (timestamptz, cho phép null) vào `research_jobs`, migration `0003` (R1). Không dùng `updated_at` để đo NFR-03 vì cột này đổi ở mọi lần ghi `steps`, và reconciler còn dùng nó để giữ chỗ (Mục 4.5).
+  - `started_at`: worker ghi ở lần claim **đầu tiên**; các lần retry không ghi đè.
+  - `finished_at`: ghi khi job vào trạng thái cuối (`succeeded`, `failed`, `cancelled`), cùng câu lệnh cập nhật có điều kiện với trạng thái đó, kể cả khi reconciler chuyển job `failed`.
+  - Thời gian chờ trong hàng đợi là `started_at − created_at`, thời gian xử lý (gồm cả các lần retry) là `finished_at − started_at`, tổng thời gian NFR-03 là `finished_at − created_at`. Thời gian từng bước vẫn nằm trong `steps[].duration_ms`.
+  - `ResearchJobOut` thêm 2 trường này, nên `openapi.yaml` đổi theo trong cùng PR với migration.
 
 ## 7. Phương án thay thế đã cân nhắc
 
@@ -528,11 +535,11 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | FR-02 | Tải PDF, chờ tới `ready`. File rỗng, hỏng, mã hóa, lớn hơn 20 MB hoặc sai loại bị từ chối. Tải trùng trả cùng `id` | unit + integration | Đã có cho PDF: `test_collections_documents_api.py`, `test_upload_helper.py`, `test_ingestion_retry.py`. DOCX/MD: Sprint 3 |
 | FR-03, FR-04 | `POST /v1/research` trả 202 + `job_id`, kể cả khi Redis lỗi. Polling thấy `queued → running → succeeded` và `steps` tăng dần | unit + integration | Đã có: `test_research_api.py`, `test_research_worker.py`, `test_pipeline_runner.py`, `test_research_pipeline.py` |
 | FR-05 | Báo cáo có đủ Tóm tắt / Các phát hiện / Kết luận. Mọi `citations[].chunk_id` nằm trong nguồn đã truy xuất từ bộ sưu tập của tác vụ | unit + integration | Đã có: `tests/unit/test_citations.py`, `test_hybrid_retrieval.py`, `test_research_worker.py` |
-| FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Chưa: `e2e/tests/smoke.spec.ts` đang `test.skip`, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Cần `GET /v1/chunks` (Mục 4.2) và các trang của ERA-50, ERA-51. Sprint 3 |
+| FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Một phần: trang Collections và upload đã có (ERA-50, `CollectionsPage.test.tsx`). Còn thiếu trang Research (ERA-51) và `GET /v1/chunks` (R5); `e2e/tests/smoke.spec.ts` vẫn `test.skip` luồng chính, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Hoàn tất ở Sprint 3 |
 | FR-07 | 13 route cần đăng nhập × 9 kiểu token sai. User B gọi các endpoint với `id` của user A và nhận 404 | integration | Đã có (ERA-35): `tests/integration/test_ownership.py` |
 | NFR-01 | Lấy mẫu ≥ 50 phần tử từ `research_jobs.citations`, chấm tay, mục tiêu ≥ 90% đúng | thủ công | Chưa: Sprint 3 |
 | NFR-02 | 30 câu hỏi có ý chính tham chiếu, LLM-as-judge, 10 mẫu chấm tay, mục tiêu ≥ 70% | eval | Một phần: `eval/run_eval.py`, `eval/datasets/v0/questions.jsonl` (15/30 câu) |
-| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ từ `created_at` → `updated_at`. Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | Chưa đo: log thời gian đã có, Locust làm ở Sprint 3 |
+| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | Chưa đo: log thời gian ingestion đã có; `started_at` / `finished_at` và Locust làm ở Sprint 3 |
 | NFR-04 | Tải cùng file hai lần ra cùng `id`. Lỗi tạm thời 2 lần thì lần 3 thành công, lỗi lần 3 thì `failed`. Worker chết giữa tác vụ thì reconciler phục hồi | integration | Đã có: `test_reconciler.py` (gồm test với worker RQ thật), `test_ingestion_retry.py`, `test_research_worker.py`, test tải trùng trong `test_collections_documents_api.py` |
 | NFR-05 | Như FR-01, FR-07 và các kiểm tra file của FR-02 | integration | Đã có (xem các dòng trên) |
 | NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `steps` có `duration_ms` | integration | Đã có cho research: `test_research_worker.py`. Ingestion chưa có `request_id` (Mục 4.3) |
@@ -547,7 +554,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
   - LLM: `LLM_PROVIDER` (mặc định `mock`, nên CI không cần secret), `LLM_MODEL`, `LLM_TIMEOUT_SECONDS=45`, `LLM_MAX_RETRIES=1`, `GEMINI_API_KEY`. `LLM_BASE_URL` và `LLM_API_KEY` để dành cho provider khác Gemini sau này.
   - Embedding: `EMBEDDING_PROVIDER=local`, `LOCAL_EMBEDDING_MODEL`, `EMBEDDING_MODEL` (chỉ cho `gemini`), `EMBEDDING_DIM=384`, `EMBEDDING_MAX_TEXTS_PER_MINUTE=80`.
   - Chia đoạn và truy xuất: `CHUNK_STRATEGY=advanced`, `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`, `RETRIEVAL_TOP_K=5`, `RETRIEVAL_CANDIDATE_K=20`, `RETRIEVAL_RRF_K=60`.
-- **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) chỉ cần khi `LLM_PROVIDER=gemini` hoặc `EMBEDDING_PROVIDER=gemini`. LLM adapter ở `workers/llm/` (ERA-43). Model `gemini-3.5-flash-lite` theo ADR-0003, đang ở PR ERA-12 chưa merge.
+- **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) chỉ cần khi `LLM_PROVIDER=gemini` hoặc `EMBEDDING_PROVIDER=gemini`. LLM adapter ở `workers/llm/` (ERA-43). Model `gemini-3.5-flash-lite` qua Gemini API Free Tier theo ADR-0003 (Accepted). Sprint 2 gọi model một lần ở bước `write`.
 - **Logging:** log JSON gồm `ts`, `level`, `logger`, `msg`, `request_id`, `job_id`, `step`, `duration_ms`. API gắn `request_id` cho mỗi request. Worker gắn `job_id` qua contextvars (và `request_id` với research, Mục 4.3). Research worker không log nguyên văn exception, chỉ log loại lỗi.
 - **Health:** `GET /health` trả `{status, version}`, dùng cho healthcheck của container `api`. Healthcheck của worker kiểm có worker RQ nào đăng ký đúng hàng đợi trong Redis hay không. Cách này chậm phát hiện worker bị kill đột ngột (bản ghi worker trong Redis còn tới khi hết hạn), nên chỉ dùng để biết worker đã khởi động.
 
@@ -567,31 +574,46 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 |---|---|---|---|
 | Q1 | Thêm trạng thái `cancelled` (ngoài 4 trạng thái của FR-04)? | **Đã chốt (20/11/2026):** mentor đồng ý giữ `cancelled` tách khỏi `failed`. Khác biệt chỉ ở giao diện và thống kê | Mentor ✓ |
 | Q2 | Model embedding | **Đã chốt (ADR-0004 Accepted, 01/12/2026):** mặc định `local` (`intfloat/multilingual-e5-small`), `gemini` (`gemini-embedding-2`) là phương án thay thế để so sánh. Cả hai 384 chiều, giữ schema `vector(384)`. `docker-compose.yml` và `.env.example` đã đặt `local`; mặc định trong `config.py` đổi sang `local` ở ERA-11 (đang mở) | Mentor ✓ |
-| Q3 | LLM | Đề xuất Gemini 3.5 Flash-Lite (ADR-0003, PR #67 chưa merge). Cấu hình đã có `LLM_PROVIDER=gemini` (Mục 9). Chờ PR ERA-12 merge | Mentor + R3 |
+| Q3 | LLM | **Đã chốt (ADR-0003 Accepted, ERA-12):** `gemini-3.5-flash-lite` qua Gemini API Free Tier cho Sprint 2–3; CI và test dùng `LLM_PROVIDER=mock`. Cấu hình ở Mục 9 | Mentor ✓ |
 | R1 | Một worker xử lý tuần tự làm tài liệu mới phải chờ tác vụ nghiên cứu | **Đã xử lý:** `docker-compose.yml` có 2 service `worker-ingestion` và `worker-research` (Mục 3.1) | R4 ✓ |
 | R2 | Worker chết giữa chừng, hoặc API chết sau khi ghi DB mà chưa enqueue: job bị kẹt | **Đã xử lý (ERA-55):** reconciler ở Mục 4.5, có test với worker RQ thật | R1 ✓ |
 | R3 | Requirement 9.5 yêu cầu phân trang và định dạng lỗi thống nhất | **Đã xử lý (ERA-8):** Mục 5.3, 5.4; frontend đã đọc `body.error` (ERA-49) | R1 + R4 ✓ |
 | R4 | Image backend không cài nhóm `embeddings` (sentence-transformers) nên không chạy được provider `local` trong Docker | **Đã xử lý (ERA-52):** target `worker` cài PyTorch và `.[embeddings]`, CI chạy smoke test với E5 thật (Mục 3.1, 8) | R4 ✓ |
-| R5 | `GET /v1/chunks/{chunk_id}` vẫn trả 501, nên người dùng chưa mở được đoạn nguồn khi bấm trích dẫn (FR-06, phần cuối của luồng FR-05) | **Đang mở, chưa có task nhận.** Endpoint chỉ cần đọc `chunks` join `documents` lọc theo `owner_id`, trả `ChunkOut`. Đề xuất giao cho R1 ở đầu Sprint 3 vì ERA-51 (trang Research) đang cần | Mentor |
-| R6 | Coverage backend 92% nhưng `fail_under = 0`, nên CI không chặn khi coverage giảm (NFR-07) | **Đang mở.** Đề xuất nâng `fail_under` lên 70% ngay, sớm hơn mốc Sprint 4 | R4 |
-| R7 | Ingestion lưu `error` dạng `Tên lỗi: nội dung` (ví dụ `ValueError: No extractable text…`) và hiển thị thẳng cho người dùng; ingestion chưa truyền `request_id` | **Đang mở.** Làm như research worker: lưu thông báo an toàn đã phân loại, gửi `meta.request_id` khi upload (Mục 4.1, 4.3). Sprint 3 | R1 + R2 |
-| R8 | Pipeline Sprint 2 chưa có `plan` và `extract`, nên câu hỏi phức tạp chỉ được truy xuất một lần với câu hỏi gốc | **Theo kế hoạch:** làm ở Sprint 3, đo trước và sau bằng `eval/` (NFR-02) | R3 |
+| R5 | `GET /v1/chunks/{chunk_id}` vẫn trả 501, nên người dùng chưa mở được đoạn nguồn khi bấm trích dẫn (FR-06, phần cuối của luồng FR-05) | **Đã giao:** R1 (Nguyễn Huỳnh Gia Bảo) làm ngay đầu Sprint 3, PR riêng; đã ghi trong cam kết Sprint 3 của WSR-S2. Endpoint đọc `chunks` join `documents` lọc theo `owner_id`, trả `ChunkOut`; chunk không thuộc user hoặc tài liệu đã bị xóa trả 404, frontend hiển thị "nguồn không còn tồn tại". ERA-51 (trang Research) đang cần | R1 |
+| R6 | Coverage backend 92% nhưng `fail_under = 0`, nên CI không chặn khi coverage giảm (NFR-07) | **Đã chốt:** nâng `fail_under` lên 70 trong Sprint 3 bằng PR riêng, vì exit criteria Sprint 3 yêu cầu coverage đạt NFR-07 | R4 |
+| R7 | Ingestion lưu `error` dạng `Tên lỗi: nội dung` (ví dụ `ValueError: No extractable text found in the document.`) từ nguyên văn exception; frontend (ERA-50, `userFacingError`) chỉ bỏ phần tên lỗi nên người dùng vẫn thấy thông báo kỹ thuật tiếng Anh, có thể lộ chi tiết nội bộ. Ingestion cũng chưa truyền `request_id` | **Đang mở.** Làm như research worker: backend lưu thông báo an toàn đã phân loại, gửi `meta.request_id` khi upload (Mục 4.1, 4.3). Sprint 3 | R1 + R2 |
+| R8 | Pipeline Sprint 2 chưa có `plan` và `extract`, nên câu hỏi phức tạp chỉ được truy xuất một lần với câu hỏi gốc | **Theo kế hoạch:** làm ở Sprint 3 (ADR-0010), đo trước và sau bằng `eval/` (NFR-02) | R3 |
+| R9 | ADR-0007 đã Accepted nhưng bảng kết quả baseline vẫn ghi "Pending measurement", nên chưa có số liệu chứng minh hybrid tốt hơn dense hay BM25 đơn lẻ | **Sprint 3:** đo Source Hit@5 cho dense, BM25 và hybrid trên tập `eval/datasets/v0`, rồi cập nhật bảng trong ADR-0007 | R2 + R3 |
+| R10 | `research_jobs` chưa có `started_at`, `finished_at`, nên chưa đo được NFR-03 tách thời gian chờ và thời gian xử lý | **Đã chốt ở v1, làm đầu Sprint 3:** migration `0003`, worker và reconciler ghi 2 cột theo Mục 6.4, `ResearchJobOut` và `openapi.yaml` thêm 2 trường, kèm test; sau đó frontend cập nhật type | R1 + R4 |
 
-**ADR:** đã Accepted và nằm trên `main`: `0001-record-architecture-decisions`, `0002-job-queue`, `0004-embedding-model`, `0007-base-rag`, `0009-use-postgresql-pgvector-for-vector-storage`. Đang review: `0003-llm-provider` (ERA-12). Dự kiến: `0005-frontend-framework`, `0006-progress-updates-polling-vs-sse`.
+**ADR** (trạng thái trên `main` ngày 01/12/2026, commit `fa38fd0`):
+
+| ADR | Nội dung | Trạng thái | Dùng ở |
+|---|---|---|---|
+| [0001](adr/0001-record-architecture-decisions.md) | Ghi lại quyết định kiến trúc | Accepted, trên `main` | – |
+| [0002](adr/0002-job-queue.md) | Hàng đợi Redis + RQ | Accepted, trên `main` | Mục 3, 4.1, 4.5 |
+| [0003](adr/0003-llm-provider.md) | LLM provider (`gemini-3.5-flash-lite`) | Accepted, trên `main` (ERA-12) | Mục 4.2, 9, Q3 |
+| [0004](adr/0004-embedding-model.md) | Model embedding | Accepted, trên `main` | Mục 3.1, Q2 |
+| 0005 | Frontend framework | Mentor đã approve (ERA-53), chưa merge; trong file vẫn ghi Proposed | Mục 3.2 |
+| 0006 | Cập nhật tiến trình: polling hay SSE | Chưa viết. Sprint 2 dùng polling (Mục 4) | Mục 4 |
+| [0007](adr/0007-base-rag.md) | RAG baseline (chunking cấu hình được + hybrid retrieval) | Accepted, trên `main`; bảng kết quả còn chờ đo (R9) | Mục 3.2, 4.2 |
+| [0009](adr/0009-use-postgresql-pgvector-for-vector-storage.md) | PostgreSQL + pgvector | Accepted, trên `main` | Mục 3, 6 |
+| [0010](adr/0010-agent-design.md) | Thiết kế điều phối Research Agent | Accepted, trên `main` (ERA-46) | Mục 4.2 |
+
 
 ## 12. Review data model
 
-Acceptance criteria của task: data model phải được cả nhóm review. Mỗi thành viên đọc Mục 3.2, 4, 6 và tick vào PR. So với v0, data model chỉ thêm `documents.attempts`; phần thay đổi lớn hơn nằm ở luồng xử lý (Mục 4).
+Acceptance criteria của ERA-35: data model phải được cả nhóm review. Mỗi thành viên đọc Mục 3.2, 4, 6 rồi tick mục của mình trong checklist ở mô tả PR. So với v0, data model đã có thêm `documents.attempts`; v1 chốt thêm `research_jobs.started_at`, `finished_at` (Mục 6.4), nên lượt review này quyết luôn 2 cột đó.
 
-- [ ] **R1 – Backend & API:** bảng, khóa ngoại, quy tắc CASCADE, đủ trường cho các response ở Mục 5
-- [ ] **R2 – Data & Retrieval:** `documents` (sha256, status), `chunks` (page, section, vector 384)
-- [ ] **R3 – Agent & Evaluation:** `research_jobs.steps`, `report_markdown`, `citations` đủ cho pipeline và cho đánh giá NFR-01/02
-- [ ] **R4 – Frontend & DevOps/QA:** response đủ cho màn hình tiến trình và mở trích dẫn
+- [x] **R1 – Backend & API:** bảng, khóa ngoại, quy tắc CASCADE, đủ trường cho các response ở Mục 5; đồng ý thêm `started_at`, `finished_at`
+- [x] **R2 – Data & Retrieval:** `documents` (sha256, status, attempts), `chunks` (page, section, vector 384)
+- [x] **R3 – Agent & Evaluation:** `research_jobs.steps`, `report_markdown`, `citations` đủ cho pipeline và cho đánh giá NFR-01/02; `started_at`, `finished_at` đủ để đo NFR-03
+- [x] **R4 – Frontend & DevOps/QA:** response đủ cho màn hình tiến trình và mở trích dẫn
 
 | Người review | Vai trò | Trạng thái |
 |---|---|---|
-| Nguyễn Huỳnh Gia Bảo | R1 | Pending |
-| Huỳnh Nguyễn Huy Hoàng | R2 | Pending |
-| Nguyễn Hoàng Nhân | R3 | Pending |
-| Nguyễn Gia Huy | R4 | Pending |
+| Nguyễn Huỳnh Gia Bảo | R1 | Đã review (01/12), đồng ý thêm `started_at`, `finished_at`|
+| Huỳnh Nguyễn Huy Hoàng | R2 | Đã review (01/12), đồng ý thêm `started_at`, `finished_at`|
+| Nguyễn Hoàng Nhân | R3 | Đã review (01/12), đồng ý thêm `started_at`, `finished_at`|
+| Nguyễn Gia Huy | R4 | Đã review (01/12), đồng ý thêm `started_at`, `finished_at`|
 | Trần Phan Đăng Khôi | Mentor | Pending |
