@@ -1,0 +1,16 @@
+# File override tùy chọn để bật NVIDIA GPU (CUDA) cho cả 2 worker khi chạy local:
+#   docker compose -f docker-compose.yml -f docker-compose.cuda.yml up -d --build --wait
+x-worker-cuda: &worker-cuda
+  build:
+    context: ./backend
+    target: worker
+    args:
+      PYTORCH_VARIANT: cu126
+  gpus: all
+
+services:
+  worker-ingestion:
+    <<: *worker-cuda
+
+  worker-research:
+    <<: *worker-cuda

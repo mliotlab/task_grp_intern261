@@ -1,16 +1,25 @@
 name: enterprise-research-agent
 
-x-backend: &backend
-  build: ./backend
-  env_file: .env
+# Tự động đọc .env (nếu có); các biến dưới đây cho phép ghi đè nhanh từ shell hoặc CI.
+x-backend-env: &backend-env
+  env_file: [{ path: .env, required: false }]
   environment:
     DATABASE_URL: postgresql+psycopg://era:era@postgres:5432/era
     REDIS_URL: redis://redis:6379/0
-  volumes:
-    - uploads:/app/var/uploads
+    JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-minimum-32-bytes-secret}
+    LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+    LOCAL_EMBEDDING_MODEL: ${LOCAL_EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
+
+# Cấu hình chung cho 2 worker: đợi `api` healthy để chắc chắn Alembic migration đã chạy xong.
+x-worker: &worker
+  <<: *backend-env
+  build: { context: ./backend, target: worker, args: { PYTORCH_VARIANT: cpu } }
+  volumes: [uploads:/app/var/uploads, hf_cache:/app/var/hf_cache]
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
+    api: { condition: service_healthy }
 
 services:
   postgres:
@@ -19,41 +28,67 @@ services:
       POSTGRES_USER: era
       POSTGRES_PASSWORD: era
       POSTGRES_DB: era
-    ports: ["5432:5432"]
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U era"]
+      test: ["CMD-SHELL", "pg_isready -U era -d era"]
       interval: 5s
+      timeout: 5s
       retries: 10
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]   # persist queue across restarts (NFR-04)
-    ports: ["6379:6379"]
+    command: ["redis-server", "--appendonly", "yes"]   # bật AOF giữ hàng đợi khi khởi động lại (NFR-04)
+    ports: ["${REDIS_PORT:-6379}:6379"]
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
+      timeout: 5s
       retries: 10
 
   api:
-    <<: *backend
-    ports: ["8000:8000"]
+    <<: *backend-env
+    build: { context: ./backend, target: api }
+    ports: ["${API_PORT:-8000}:8000"]
+    volumes: [uploads:/app/var/uploads]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
 
-  worker:
-    <<: *backend
-    command: ["rq", "worker", "ingestion", "research", "--url", "redis://redis:6379/0", "--with-scheduler", "--worker-class", "workers.reconciler.ReconcilingWorker"]
-    healthcheck: { disable: true }
+  # Xử lý tài liệu (parse -> chunk -> E5 embed -> pgvector) và chỉ reconcile bảng documents.
+  worker-ingestion:
+    <<: *worker
+    command: ["rq", "worker", "ingestion", "--url", "redis://redis:6379/0", "--with-scheduler", "--worker-class", "workers.reconciler.ReconcilingWorker"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from rq import Worker; from workers.queue import get_redis; raise SystemExit(0 if any('ingestion' in w.queue_names() for w in Worker.all(connection=get_redis())) else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  # Xử lý câu hỏi nghiên cứu (retrieve -> write -> verify_citations) và chỉ reconcile bảng research_jobs.
+  worker-research:
+    <<: *worker
+    command: ["rq", "worker", "research", "--url", "redis://redis:6379/0", "--with-scheduler", "--worker-class", "workers.reconciler.ReconcilingWorker"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from rq import Worker; from workers.queue import get_redis; raise SystemExit(0 if any('research' in w.queue_names() for w in Worker.all(connection=get_redis())) else 1)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
 
   frontend:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: http://localhost:8000
-    ports: ["5173:80"]
-    depends_on: [api]
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:${API_PORT:-8000}}
+    ports: ["${FRONTEND_PORT:-5173}:80"]
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   pgdata:
   redisdata:
   uploads:
+  hf_cache:

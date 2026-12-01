@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose.yml", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
+    paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose*.yml", "enterprise-research-agent/.env.example", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +37,8 @@ jobs:
             relevant:
               - 'enterprise-research-agent/backend/**'
               - 'enterprise-research-agent/docs/api/**'
-              - 'enterprise-research-agent/docker-compose.yml'
+              - 'enterprise-research-agent/docker-compose*.yml'
+              - 'enterprise-research-agent/.env.example'
               - '.github/workflows/era-backend-ci.yml'
               - 'ruff.toml'
 
@@ -82,6 +83,7 @@ jobs:
           python scripts/export_openapi.py --out ../docs/api/openapi.yaml
           git diff --exit-code ../docs/api/openapi.yaml || (echo "::error::docs/api/openapi.yaml is stale. Run 'make openapi' and commit." && exit 1)
 
+  # Dựng stack Docker cô lập (E5 CPU thật + Mock LLM không cần API key) và chạy smoke test đầu-cuối.
   docker:
     name: ERA backend - Build images & smoke test
     needs: [changes, lint-test]
@@ -90,13 +92,31 @@ jobs:
     defaults:
       run:
         working-directory: enterprise-research-agent
+    env:
+      COMPOSE_PROJECT_NAME: era-ci-smoke
+      POSTGRES_PORT: "55432"
+      REDIS_PORT: "56379"
+      API_PORT: "18000"
+      FRONTEND_PORT: "15173"
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: local
+      LOCAL_EMBEDDING_MODEL: intfloat/multilingual-e5-small
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
-      - run: docker compose build api worker
-      - name: Smoke test (/health)
+      - name: Validate Compose configurations (CPU & CUDA)
         run: |
-          docker compose up -d --wait postgres redis api
-          curl -fsS http://localhost:8000/health
-      - if: always()
-        run: docker compose logs && docker compose down -v
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.cuda.yml config --quiet
+      - name: Build all service images
+        run: docker compose build
+      - name: Start backend stack & wait for healthchecks
+        run: docker compose up -d --wait postgres redis api worker-ingestion worker-research
+      - name: End-to-end backend smoke test (E5 CPU + Mock LLM)
+        run: docker compose exec -T api python scripts/smoke_stack.py --base-url http://api:8000
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color
+      - name: Tear down isolated smoke stack
+        if: always()
+        run: docker compose down -v
