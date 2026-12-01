@@ -10,7 +10,7 @@ và cập nhật kết quả vào PostgreSQL.
 | `pipeline.py` | `ResearchState`, `make_walking_skeleton_state()`, `run_pipeline()` và bước `retrieve → write → verify_citations` |
 | `citations.py` | Kiểm tra cấu trúc 3 tiêu đề, tách/chuẩn hóa `[n]` và `[1, 2]`, ánh xạ `CitationOut` |
 | `hybrid_retrieval.py` | Kết hợp dense search (`pgvector`) + BM25 (`rank_bm25`) qua RRF |
-| `retrieve.py` | Wrapper truy xuất dense nền và helper truy vấn chunk |
+| `retrieve.py` | `retrieve_top_k()` dense search (`pgvector`) dùng trong hybrid; kèm CLI baseline ERA-11 (`load_questions`, `run_dataset`, `main`) chạy retrieval trên tập eval (dự kiến tách sang `eval/` ở Sprint 3) |
 
 ## 1. Research Worker (`tasks.py`)
 
@@ -56,22 +56,39 @@ print(state.citations)
 ## 3. Quy tắc báo cáo và citation (`citations.py`)
 
 - Báo cáo tiếng Việt gồm đúng 3 tiêu đề cấp 2 theo thứ tự: `## Tóm tắt`, `## Các phát hiện`, `## Kết luận`.
-- Không có evidence thì không gọi LLM; trả mẫu từ chối chuẩn (`CANONICAL_NO_EVIDENCE_REPORT`).
+- Không có evidence thì không gọi LLM; hoặc khi có evidence nhưng LLM trả đúng câu `NO_EVIDENCE`, pipeline cũng chuyển sang mẫu từ chối chuẩn (`CANONICAL_NO_EVIDENCE_REPORT`, `pipeline.py`), job vẫn kết thúc `succeeded` với `citations = []` (theo `ADR-0010` Mục 3.2).
 - Evidence khử trùng theo `chunk_id`, giữ lần xuất hiện đầu tiên khi đánh số `[1..n]` gửi LLM.
 - Hỗ trợ `[n]` và `[1, 2]`; nhóm được chuẩn hóa thành `[1], [2]`.
 - Code, inline code và link CommonMark (kể cả `[n]` trùng link reference `[n]: URL`) được giữ nguyên như literal/link; riêng phần tử tách từ nhóm `[1, 2]` nếu trùng reference label sẽ được escape thành `\[1]` để không tự biến thành shortcut link.
 - Có lẫn marker hợp lệ và không hợp lệ: thay phần sai bằng `[trích dẫn không hợp lệ]` và log warning. Không có citation hợp lệ nào (và không phải mẫu từ chối chuẩn) hoặc sai tiêu đề sẽ ném `ReportContractError`.
 - Kiểm tra này xác minh tham chiếu chunk hợp lệ, không kiểm định ngữ nghĩa claim (được đánh giá riêng theo NFR-01/NFR-02).
 
-## 4. Chạy thử với Gemini thật & kiểm thử
+## 4. Kiểm thử & chạy thử với Gemini thật
 
-Làm theo hướng dẫn môi trường trong [README dự án](../../../README.md), chạy từ `backend/` (hoặc đặt `PYTHONPATH=backend` từ `enterprise-research-agent/`):
+Làm theo hướng dẫn môi trường trong [README dự án](../../../README.md). Kiểm thử unit/integration (dùng PostgreSQL/Redis + mock LLM) chọn lệnh theo thư mục làm việc tương ứng:
+
+**Chạy từ `enterprise-research-agent/backend/`:**
 
 ```bash
-# Kiểm thử unit và integration (dùng Postgres/Redis + mock LLM)
 python -m pytest -q tests/unit/test_citations.py tests/unit/test_pipeline_runner.py tests/unit/test_research_worker_errors.py
 python -m pytest -q tests/integration/test_research_pipeline.py tests/integration/test_research_worker.py
 python -m ruff check workers/research tests/unit/test_citations.py tests/unit/test_pipeline_runner.py tests/unit/test_research_worker_errors.py tests/integration/test_research_pipeline.py tests/integration/test_research_worker.py
 ```
 
-Khi chạy thử end-to-end với Gemini thật: đặt `LLM_PROVIDER=gemini` và `GEMINI_API_KEY` trong `.env` local (không commit key); nếu corpus được ingest bằng E5 local thì giữ `EMBEDDING_PROVIDER=local` và đúng model/số chiều khi truy vấn. Smoke toàn stack Docker Compose dùng `scripts/smoke_stack.py`.
+**Hoặc chạy từ `enterprise-research-agent/` (`PYTHONPATH=backend`):**
+
+```bash
+PYTHONPATH=backend python -m pytest -q backend/tests/unit/test_citations.py backend/tests/unit/test_pipeline_runner.py backend/tests/unit/test_research_worker_errors.py
+PYTHONPATH=backend python -m pytest -q backend/tests/integration/test_research_pipeline.py backend/tests/integration/test_research_worker.py
+python -m ruff check backend/workers/research backend/tests/unit/test_citations.py backend/tests/unit/test_pipeline_runner.py backend/tests/unit/test_research_worker_errors.py backend/tests/integration/test_research_pipeline.py backend/tests/integration/test_research_worker.py
+```
+
+**Kiểm thử & chạy với Gemini thật (cần `GEMINI_API_KEY` trong `.env` local, không commit key):**
+
+- Chạy integration test gọi Gemini embedding thật từ `backend/` (đặt `EMBEDDING_PROVIDER=gemini` vì cấu hình Docker/mặc định dùng `local` sau khi chuyển default sang E5):
+
+```bash
+ERA_RUN_GEMINI_TESTS=1 EMBEDDING_PROVIDER=gemini python -m pytest -q tests/integration/test_gemini_retrieval.py
+```
+
+- Chạy end-to-end với Gemini LLM thật: đặt `LLM_PROVIDER=gemini` và `GEMINI_API_KEY` trong `.env` local; nếu corpus được ingest bằng E5 local thì giữ `EMBEDDING_PROVIDER=local` và đúng model/số chiều khi truy vấn. Smoke toàn stack Docker Compose dùng `scripts/smoke_stack.py`.
