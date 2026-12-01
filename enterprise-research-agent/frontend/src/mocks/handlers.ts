@@ -13,8 +13,9 @@
 import { http, HttpResponse } from "msw";
 
 import type { Credentials, User } from "../api/auth";
-import { API_URL, type Page } from "../api/client";
+import { API_URL, type Page, type ResearchJob } from "../api/client";
 import type { Collection, DocumentItem } from "../api/collections";
+import type { Chunk } from "../api/research";
 import { ALLOWED_EXTENSIONS, MAX_UPLOAD_MB } from "../lib/files";
 
 export const DEMO_USER: Credentials = { email: "demo@example.com", password: "password123" };
@@ -34,11 +35,25 @@ interface MockDocument extends DocumentItem {
   polls: number;
 }
 
+interface MockJob extends ResearchJob {
+  ownerId: string;
+  collectionId: string;
+  attempts: number;
+  /** Polls to stay queued with the previous error, so the retry state is visible in dev. */
+  retryWait: number;
+}
+
+interface MockChunk extends Chunk {
+  ownerId: string;
+}
+
 interface MockDb {
   nextId: number;
   users: Map<string, MockUser>;
   collections: MockCollection[];
   documents: MockDocument[];
+  jobs: MockJob[];
+  chunks: MockChunk[];
 }
 
 let db: MockDb;
@@ -51,7 +66,7 @@ const now = () => new Date().toISOString();
 
 /** Restore the initial state: only the demo user, no data (called between tests). */
 export function resetMockDb(): void {
-  db = { nextId: 1, users: new Map(), collections: [], documents: [] };
+  db = { nextId: 1, users: new Map(), collections: [], documents: [], jobs: [], chunks: [] };
   db.users.set(DEMO_USER.email, { id: makeId(), ...DEMO_USER });
 }
 resetMockDb();
@@ -283,4 +298,176 @@ export const handlers = [
     db.documents.push(doc);
     return HttpResponse.json(toDocument(doc), { status: 202 });
   }),
+
+  // ----- research jobs (FR-03, FR-04, FR-05)
+  http.post(url("/v1/research"), async ({ request }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const body = (await request.json()) as { question?: string; collection_id?: string };
+    const question = body.question?.trim() ?? "";
+    if (question.length < 10) {
+      return apiError(422, "validation_error", "The question must be at least 10 characters.");
+    }
+    const collection = ownCollection(user, body.collection_id);
+    if (!collection) return apiError(404, "not_found", "Collection not found");
+
+    const job: MockJob = {
+      job_id: makeId(),
+      ownerId: user.id,
+      collectionId: collection.id,
+      question,
+      status: "queued",
+      steps: [],
+      report_markdown: null,
+      citations: [],
+      error: null,
+      attempts: 0,
+      retryWait: 0,
+      created_at: now(),
+      updated_at: now(),
+    };
+    db.jobs.push(job);
+    return HttpResponse.json({ job_id: job.job_id, status: job.status }, { status: 202 });
+  }),
+
+  http.get(url("/v1/research/:jobId"), ({ request, params }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const job = db.jobs.find((j) => j.job_id === params.jobId && j.ownerId === user.id);
+    if (!job) return apiError(404, "not_found", "Research job not found");
+    advanceJob(job);
+    return HttpResponse.json(toJob(job));
+  }),
+
+  http.get(url("/v1/chunks/:chunkId"), ({ request, params }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const chunk = db.chunks.find((c) => c.id === params.chunkId && c.ownerId === user.id);
+    if (!chunk) return apiError(404, "not_found", "Chunk not found");
+    const out: Chunk = {
+      id: chunk.id,
+      document_id: chunk.document_id,
+      filename: chunk.filename,
+      page: chunk.page,
+      section: chunk.section,
+      text: chunk.text,
+    };
+    return HttpResponse.json(out);
+  }),
 ];
+
+/* ---------------- research job simulation ---------------- */
+
+// Same as WALKING_SKELETON_STEPS in backend/workers/research/pipeline.py (Sprint 2).
+const STEP_NAMES = ["retrieve", "write", "verify_citations"];
+
+const PASSAGES = [
+  {
+    section: "AC-2 Account Management",
+    text: "The organization defines and documents the types of accounts allowed and specifically prohibited for use within the system, assigns account managers, and requires approvals for requests to create accounts.",
+  },
+  {
+    section: "AC-6 Least Privilege",
+    text: "Employ the principle of least privilege, allowing only authorized accesses for users (or processes acting on behalf of users) that are necessary to accomplish assigned organizational tasks.",
+  },
+  {
+    section: "AC-6(7) Review of User Privileges",
+    text: "Review the privileges assigned to defined roles or classes of users at an organization-defined frequency to validate the need for such privileges, and reassign or remove privileges, if necessary.",
+  },
+];
+
+function buildReport(job: MockJob): void {
+  const docs = db.documents.filter((d) => d.collection_id === job.collectionId && d.status === "ready");
+  job.citations = PASSAGES.map((passage, i) => {
+    const doc = docs[i % docs.length];
+    const chunkId = makeId();
+    const page = 12 + i * 9;
+    db.chunks.push({
+      id: chunkId,
+      ownerId: job.ownerId,
+      document_id: doc.id,
+      filename: doc.filename,
+      page,
+      section: passage.section,
+      text: passage.text,
+    });
+    return {
+      marker: `[${i + 1}]`,
+      document_id: doc.id,
+      chunk_id: chunkId,
+      filename: doc.filename,
+      page,
+      section: passage.section,
+    };
+  });
+  job.report_markdown = [
+    "## Summary",
+    `Across ${docs.length === 1 ? "the uploaded document" : `${docs.length} documents`}, the guidance is consistent: accounts are created deliberately, given only the access their task needs, and reviewed on a schedule [1][2].`,
+    "",
+    "## Findings",
+    "- **Defined account types.** The organisation documents which account types are allowed and assigns an account manager to approve new accounts [1].",
+    "- **Least privilege.** Users and processes receive only the access needed for their assigned tasks [2].",
+    "- **Periodic review.** Privileges for each role are reviewed at a defined frequency and removed when no longer needed [3].",
+    "",
+    "## Conclusion",
+    "Treat account management as a lifecycle: approve, restrict, then review. Start with privileged accounts, where the risk is highest [2][3].",
+  ].join("\n");
+}
+
+/** One pipeline step completes each time the job is polled. */
+function advanceJob(job: MockJob): void {
+  if (job.status !== "queued" && job.status !== "running") return;
+  job.updated_at = now();
+  if (job.status === "queued") {
+    if (job.retryWait > 0) {
+      job.retryWait -= 1;
+      return;
+    }
+    // Claiming an attempt resets progress, error and results (ERA-44 Part B).
+    job.status = "running";
+    job.attempts += 1;
+    job.steps = [];
+    job.error = null;
+    return;
+  }
+  const next = STEP_NAMES[job.steps.length];
+  const readyDocs = db.documents.filter(
+    (d) => d.collection_id === job.collectionId && d.status === "ready",
+  );
+  if (next === "retrieve" && (readyDocs.length === 0 || job.question.toLowerCase().includes("fail"))) {
+    job.steps.push({ name: next, status: "failed", duration_ms: 120 });
+    job.status = "failed";
+    job.error =
+      readyDocs.length === 0
+        ? "No ready documents in this collection. Wait for processing to finish and try again."
+        : "Retrieval failed: the vector index did not respond.";
+    return;
+  }
+  if (next === "write" && job.attempts === 1 && job.question.toLowerCase().includes("retry")) {
+    // A transient failure with retries left: back to queued, keeping the error and the steps.
+    job.steps.push({ name: next, status: "failed", duration_ms: 200 });
+    job.status = "queued";
+    job.error = "The language model did not respond in time.";
+    job.retryWait = 2;
+    return;
+  }
+  job.steps.push({ name: next, status: "done", duration_ms: 300 + job.steps.length * 450 });
+  if (job.steps.length === STEP_NAMES.length) {
+    buildReport(job);
+    job.status = "succeeded";
+  }
+}
+
+function toJob(job: MockJob): ResearchJob {
+  return {
+    job_id: job.job_id,
+    question: job.question,
+    status: job.status,
+    steps: job.steps.map((s) => ({ ...s })),
+    report_markdown: job.report_markdown,
+    citations: job.citations,
+    error: job.error,
+    created_at: job.created_at,
+    updated_at: job.updated_at,
+  };
+}
