@@ -1,328 +1,210 @@
-"""S2-09 end-to-end ingestion smoke test.
-
-Run from backend/ after starting Docker Compose:
-    ERA_SMOKE_EMAIL=... ERA_SMOKE_PASSWORD=... \
-    DATABASE_URL=postgresql+psycopg://era:era@localhost:5432/era \
-    REDIS_URL=redis://localhost:6379/0 \
-    python scripts/s2_09_ingestion_smoke.py
-
-The script generates a small PDF fixture locally, uploads it through the API,
-waits for the real RQ ingestion worker, and verifies PostgreSQL persistence.
-It does not use or commit the NIST corpus.
-"""
+"""ERA-41 integration test for PDF ingestion through API, Redis/RQ, and PostgreSQL."""
 
 from __future__ import annotations
 
-import argparse
+import contextlib
 import math
-import os
-import tempfile
-import time
+import secrets
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-import httpx
 import pymupdf
+import pytest
+from fastapi.testclient import TestClient
 from redis import Redis
+from rq import Queue, SimpleWorker
+from rq.exceptions import NoSuchJobError
 from rq.job import Job
+from rq.timeouts import TimerDeathPenalty
 from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
+import app.api.v1.documents as documents_router
 from app.core.config import get_settings
-from app.db.session import get_sessionmaker
 from app.models import Chunk, Document, DocumentStatus
+from app.models.document import EMBEDDING_DIM
+from workers.ingestion import tasks
+from workers.queue import get_redis
+
+pytestmark = pytest.mark.integration
+
+INGEST_PATH = "workers.ingestion.tasks.process_document"
 
 
-def create_test_pdf(path: Path, marker: str) -> int:
-    """Create a two-page, text-based PDF with unique page markers."""
-    pdf = pymupdf.open()
-    try:
+def _make_pdf(marker: str) -> bytes:
+    """Create a two-page PDF whose page markers survive parsing and chunking."""
+    with pymupdf.open() as pdf:
         for page_number in (1, 2):
             page = pdf.new_page()
             for row in range(18):
-                text = (
-                    f"{marker} PAGE={page_number} ROW={row:02d}: "
-                    "This page verifies PDF text extraction, chunk persistence, "
-                    "embedding generation, and source metadata preservation."
-                )
                 page.insert_text(
                     (54, 60 + row * 28),
-                    text,
+                    (
+                        f"{marker} PAGE={page_number} ROW={row:02d}: "
+                        "This text verifies PDF extraction, chunk persistence, "
+                        "and source-page metadata preservation."
+                    ),
                     fontsize=9,
                 )
-        pdf.save(path)
-        return pdf.page_count
-    finally:
-        pdf.close()
+        return pdf.tobytes()
 
 
-def expect_json(
-    response: httpx.Response,
-    expected_status: int,
-    operation: str,
-) -> dict[str, Any]:
-    if response.status_code != expected_status:
-        raise RuntimeError(
-            f"{operation}: expected HTTP {expected_status}, "
-            f"got {response.status_code}: {response.text[:1000]}"
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise RuntimeError(f"{operation}: expected a JSON object.")
-    return payload
+def _register_and_login(client: TestClient) -> dict[str, str]:
+    """Create an isolated test account and return its bearer header."""
+    run_id = uuid.uuid4().hex
+    email = f"era41-{run_id}@example.com"
+    password = secrets.token_urlsafe(18)
 
-
-def rq_status(job: Job) -> str:
-    status = job.get_status(refresh=True)
-    return str(getattr(status, "value", status)).lower()
-
-
-def wait_for_document(
-    client: httpx.Client,
-    headers: dict[str, str],
-    document_id: str,
-    timeout_seconds: int,
-    poll_seconds: float,
-) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        response = client.get(
-            f"/v1/documents/{document_id}",
-            headers=headers,
-        )
-        document = expect_json(response, 200, "Get document")
-        status = str(document.get("status", "")).lower()
-
-        if status == "ready":
-            return document
-        if status == "failed":
-            raise RuntimeError(f"Ingestion failed: {document.get('error') or 'no error detail'}")
-
-        print(f"[WAIT] document status={status or 'unknown'}")
-        time.sleep(poll_seconds)
-
-    raise TimeoutError(
-        f"Document {document_id} did not reach READY within "
-        f"{timeout_seconds}s. Check worker-ingestion logs."
+    register = client.post(
+        "/v1/auth/register",
+        json={"email": email, "password": password},
     )
+    assert register.status_code == 201, register.text
+
+    login = client.post(
+        "/v1/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login.status_code == 200, login.text
+
+    token = login.json().get("access_token")
+    assert isinstance(token, str) and token
+    return {"Authorization": f"Bearer {token}"}
 
 
-def wait_for_rq_job(
-    job: Job,
-    timeout_seconds: int = 20,
-) -> str:
-    deadline = time.monotonic() + timeout_seconds
-    while time.monotonic() < deadline:
-        status = rq_status(job)
-        if status == "finished":
-            return status
-        if status == "failed":
-            raise RuntimeError(f"RQ ingestion job failed: {job.exc_info or 'no details'}")
-        time.sleep(0.5)
-    raise TimeoutError(f"Document is READY but RQ job status is {rq_status(job)}.")
+@pytest.fixture
+def ingestion_factory(
+    migrated_engine: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> sessionmaker[Session]:
+    """Make the actual RQ task use the same isolated DB as the API test client."""
+    factory = sessionmaker(bind=migrated_engine, expire_on_commit=False)
+    monkeypatch.setattr(tasks, "get_sessionmaker", lambda: factory)
+    return factory
 
 
-def verify_postgres(
-    document_id: str,
-    expected_pages: int,
-    marker: str,
-    embedding_dim: int,
-) -> tuple[int, list[int]]:
-    """Verify READY state, persisted chunks, vectors, and page metadata."""
+@pytest.fixture
+def ingestion_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep uploaded PDFs inside pytest's temporary directory."""
+    real_settings = get_settings()
+    upload_dir = tmp_path / "uploads"
+    test_settings = SimpleNamespace(
+        upload_dir=upload_dir,
+        max_upload_mb=real_settings.max_upload_mb,
+    )
+    monkeypatch.setattr(documents_router, "get_settings", lambda: test_settings)
+    return upload_dir
+
+
+@pytest.fixture
+def ingestion_redis() -> Iterator[tuple[Redis, list[str]]]:
+    """Use the configured Redis service and remove this test's RQ job afterward."""
+    connection = get_redis()
+    used_job_ids: list[str] = []
+    yield connection, used_job_ids
+
+    for job_id in used_job_ids:
+        with contextlib.suppress(NoSuchJobError):
+            Job.fetch(job_id, connection=connection).delete()
+        connection.lrem("rq:queue:ingestion", 0, job_id)
+
+
+def test_ingestion_smoke_e2e(
+    db_client: Any,
+    ingestion_factory: sessionmaker[Session],
+    ingestion_upload_dir: Path,
+    ingestion_redis: tuple[Any, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload a generated PDF, execute its real RQ task, and verify persisted chunks."""
+    connection, used_job_ids = ingestion_redis
+
+    # Keep the real PDF parser, chunker, RQ task, and PostgreSQL persistence, but
+    # avoid downloading/running a multi-GB embedding model in the pytest job.
+    def fake_embed_chunks(texts: list[str]) -> list[list[float]]:
+        return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
+
+    monkeypatch.setattr(tasks, "embed_chunks", fake_embed_chunks)
+
+    headers = _register_and_login(db_client)
+    run_id = uuid.uuid4().hex[:12]
+    marker = f"ERA-41-{run_id}"
+    filename = f"era-41-{run_id}.pdf"
+
+    collection_response = db_client.post(
+        "/v1/collections",
+        headers=headers,
+        json={"name": f"ERA-41 ingestion {run_id}"},
+    )
+    assert collection_response.status_code == 201, collection_response.text
+    collection_id = collection_response.json()["id"]
+
+    upload_response = db_client.post(
+        f"/v1/collections/{collection_id}/documents",
+        headers=headers,
+        files={"file": (filename, _make_pdf(marker), "application/pdf")},
+    )
+    assert upload_response.status_code == 202, upload_response.text
+    uploaded = upload_response.json()
+    document_id = uploaded["id"]
+    used_job_ids.append(document_id)
+    assert uploaded["collection_id"] == collection_id
+    assert uploaded["status"] == DocumentStatus.QUEUED.value
+
+    job = Job.fetch(document_id, connection=connection)
+    assert job.origin == "ingestion"
+    assert job.func_name == INGEST_PATH
+    assert job.args == (document_id,)
+
+    queue = Queue("ingestion", connection=connection)
+    worker = SimpleWorker([queue], connection=connection)
+    worker.death_penalty_class = TimerDeathPenalty
+    worker.work(burst=True, logging_level="WARNING")
+
+    rq_status = job.get_status(refresh=True)
+    assert getattr(rq_status, "value", rq_status) == "finished", job.exc_info
+
     document_uuid = uuid.UUID(document_id)
-
-    with get_sessionmaker()() as db:
+    with ingestion_factory() as db:
         document = db.get(Document, document_uuid)
-        if document is None:
-            raise RuntimeError("Document record was not found in PostgreSQL.")
-        if document.status != DocumentStatus.READY:
-            raise RuntimeError(f"Expected DocumentStatus.READY, got {document.status!r}.")
-        if document.error:
-            raise RuntimeError(f"READY document contains an error: {document.error}")
+        assert document is not None
+        assert document.status == DocumentStatus.READY
+        assert document.attempts == 1
+        assert document.error is None
+        assert Path(document.storage_path).is_file()
 
         chunks = db.scalars(
             select(Chunk).where(Chunk.document_id == document_uuid).order_by(Chunk.ordinal)
         ).all()
 
-        if not chunks:
-            raise RuntimeError("No chunks were persisted in PostgreSQL.")
-
+        assert chunks, "The ingestion worker did not persist any chunks."
         ordinals = [chunk.ordinal for chunk in chunks]
-        if len(ordinals) != len(set(ordinals)):
-            raise RuntimeError("Duplicate chunk ordinals were found.")
+        assert ordinals == list(range(len(chunks)))
+        assert len(ordinals) == len(set(ordinals))
 
         pages: set[int] = set()
-        all_text: list[str] = []
+        chunk_texts: list[str] = []
         for chunk in chunks:
-            if not chunk.text or not chunk.text.strip():
-                raise RuntimeError(f"Chunk {chunk.id} has empty text.")
-            if chunk.page is None:
-                raise RuntimeError(f"Chunk {chunk.id} is missing page metadata.")
+            assert chunk.text and chunk.text.strip()
+            assert chunk.page is not None
             pages.add(int(chunk.page))
-            all_text.append(chunk.text)
+            chunk_texts.append(chunk.text)
 
-            if chunk.embedding is None:
-                raise RuntimeError(f"Chunk {chunk.id} has no embedding.")
+            assert chunk.embedding is not None
             vector = [float(value) for value in chunk.embedding]
-            if len(vector) != embedding_dim:
-                raise RuntimeError(
-                    f"Chunk {chunk.id}: expected {embedding_dim} dimensions, got {len(vector)}."
-                )
-            if not all(math.isfinite(value) for value in vector):
-                raise RuntimeError(f"Chunk {chunk.id} has non-finite embedding values.")
+            assert len(vector) == EMBEDDING_DIM
+            assert all(math.isfinite(value) for value in vector)
 
-        expected_page_set = set(range(1, expected_pages + 1))
-        if pages != expected_page_set:
-            raise RuntimeError(
-                f"Page metadata mismatch: expected {sorted(expected_page_set)}, "
-                f"got {sorted(pages)}."
-            )
-
-        combined_text = "\n".join(all_text)
-        if marker not in combined_text:
-            raise RuntimeError("The generated PDF marker was not found in saved chunks.")
-        for page_number in expected_page_set:
-            if not any(
+        assert pages == {1, 2}
+        combined_text = "\n".join(chunk_texts)
+        assert marker in combined_text
+        for page_number in (1, 2):
+            assert any(
                 chunk.page == page_number and f"PAGE={page_number}" in chunk.text
                 for chunk in chunks
-            ):
-                raise RuntimeError(f"Page {page_number} marker was not preserved in its chunks.")
+            ), f"Page {page_number} marker was not preserved in its chunks."
 
-        return len(chunks), sorted(pages)
-
-
-def run_smoke_test(args: argparse.Namespace) -> None:
-    email = os.getenv("ERA_SMOKE_EMAIL")
-    password = os.getenv("ERA_SMOKE_PASSWORD")
-    if not email or not password:
-        raise RuntimeError(
-            "Set ERA_SMOKE_EMAIL and ERA_SMOKE_PASSWORD to an existing test account."
-        )
-
-    settings = get_settings()
-    run_id = uuid.uuid4().hex[:12]
-    marker = f"S2-09-{run_id}"
-    filename = f"s2-09-{run_id}.pdf"
-    redis_client = Redis.from_url(settings.redis_url)
-
-    try:
-        with httpx.Client(
-            base_url=args.api_url.rstrip("/"),
-            timeout=20.0,
-        ) as client:
-            health = expect_json(client.get("/health"), 200, "API health")
-            print(f"[API] health={health.get('status', 'ok')}")
-
-            login = expect_json(
-                client.post(
-                    "/v1/auth/login",
-                    json={"email": email, "password": password},
-                ),
-                200,
-                "Login",
-            )
-            token = login.get("access_token")
-            if not token:
-                raise RuntimeError("Login response does not contain access_token.")
-            headers = {"Authorization": f"Bearer {token}"}
-            print("[API] authentication=OK")
-
-            collection = expect_json(
-                client.post(
-                    "/v1/collections",
-                    headers=headers,
-                    json={
-                        "name": f"S2-09 Smoke {run_id}",
-                        "description": "Temporary collection created by the ingestion smoke test.",
-                    },
-                ),
-                201,
-                "Create smoke-test collection",
-            )
-            collection_id = str(collection["id"])
-            print(f"[API] collection_id={collection_id}")
-
-            with tempfile.TemporaryDirectory(prefix="era-s2-09-") as temp_dir:
-                pdf_path = Path(temp_dir) / filename
-                page_count = create_test_pdf(pdf_path, marker)
-
-                with pdf_path.open("rb") as pdf_file:
-                    uploaded = expect_json(
-                        client.post(
-                            f"/v1/collections/{collection_id}/documents",
-                            headers=headers,
-                            files={"file": (filename, pdf_file, "application/pdf")},
-                        ),
-                        202,
-                        "Upload PDF",
-                    )
-
-                document_id = str(uploaded["id"])
-                if str(uploaded.get("collection_id")) != collection_id:
-                    raise RuntimeError("Uploaded document belongs to an unexpected collection.")
-                print(f"[UPLOAD] document_id={document_id}")
-                print(f"[UPLOAD] initial_status={uploaded.get('status')}")
-
-                # API upload uses document.id as the RQ job ID and enqueues
-                # workers.ingestion.tasks.process_document on queue "ingestion".
-                job = Job.fetch(document_id, connection=redis_client)
-                if job.origin != "ingestion":
-                    raise RuntimeError(f"Expected RQ queue 'ingestion', got {job.origin!r}.")
-                if not str(job.func_name).endswith("process_document"):
-                    raise RuntimeError(f"Unexpected RQ function: {job.func_name!r}.")
-                print(f"[RQ] job_id={job.id}; queue={job.origin}; function={job.func_name}")
-
-                wait_for_document(
-                    client,
-                    headers,
-                    document_id,
-                    args.timeout_seconds,
-                    args.poll_seconds,
-                )
-                final_job_status = wait_for_rq_job(job)
-                print(f"[RQ] final_status={final_job_status}")
-
-            chunk_count, pages = verify_postgres(
-                document_id=document_id,
-                expected_pages=page_count,
-                marker=marker,
-                embedding_dim=settings.embedding_dim,
-            )
-
-        print("\n========== S2-09 INGESTION SMOKE: PASS ==========")
-        print(f"Document ID       : {document_id}")
-        print(f"Collection ID     : {collection_id}")
-        print("RQ queue          : ingestion")
-        print("Document status   : ready")
-        print(f"Chunks persisted  : {chunk_count}")
-        print(f"Embeddings saved  : {chunk_count}")
-        print(f"Embedding dimension: {settings.embedding_dim}")
-        print(f"Pages preserved   : {pages}")
-        print("PDF fixture       : generated temporarily; not added to repository")
-        print("=================================================")
-        print("[INFO] The uploaded document and collection remain in the dev database as evidence.")
-    finally:
-        redis_client.close()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="S2-09 end-to-end ingestion smoke test.")
-    parser.add_argument(
-        "--api-url",
-        default=os.getenv("ERA_API_URL", "http://localhost:8000"),
-    )
-    parser.add_argument("--timeout-seconds", type=int, default=600)
-    parser.add_argument("--poll-seconds", type=float, default=2.0)
-    args = parser.parse_args()
-
-    try:
-        run_smoke_test(args)
-    except Exception as exc:
-        print("\n========== S2-09 INGESTION SMOKE: FAIL ==========")
-        print(f"{type(exc).__name__}: {exc}")
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    assert ingestion_upload_dir.is_dir()
