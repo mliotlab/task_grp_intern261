@@ -21,7 +21,7 @@ type Mode = "signin" | "register";
 const MIN_PASSWORD_LENGTH = 8;
 
 const FEATURES = [
-  { icon: FileTextIcon, text: "Upload PDF, DOCX and Markdown into private collections" },
+  { icon: FileTextIcon, text: "Upload PDF documents into private collections" },
   { icon: LayersIcon, text: "The agent plans sub-questions and reads the right passages" },
   { icon: QuoteIcon, text: "Every finding links back to its document and page" },
 ];

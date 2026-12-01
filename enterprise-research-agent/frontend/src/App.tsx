@@ -47,7 +47,7 @@ function AppShell() {
             )}
             <button type="button" className="button button-ghost button-sm" onClick={logout}>
               <LogOutIcon size={16} />
-              Sign out
+              <span className="sign-out-label">Sign out</span>
             </button>
           </div>
         </div>
@@ -68,6 +68,7 @@ export default function App() {
           <Route element={<AppShell />}>
             <Route path="/" element={<Navigate to="/collections" replace />} />
             <Route path="/collections" element={<CollectionsPage />} />
+            <Route path="/collections/:collectionId" element={<CollectionsPage />} />
             <Route path="/research" element={<ResearchPage />} />
             <Route path="/research/:jobId" element={<ResearchPage />} />
           </Route>

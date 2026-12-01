@@ -83,6 +83,7 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: ${VITE_API_URL:-http://localhost:${API_PORT:-8000}}
+        VITE_MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}   # same limit as the API (from .env)
     ports: ["${FRONTEND_PORT:-5173}:80"]
     depends_on:
       api: { condition: service_healthy }
