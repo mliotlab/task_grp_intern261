@@ -1,133 +1,145 @@
-# Weekly Status Report – Sprint 2 (23/11 – 30/11/2026)
+# Weekly Status Report – Sprint 2 (23/11–27/11/2026)
 
-Dự án: Enterprise Research Agent (ERA) 
-
-Scrum Master: Nguyễn Hoàng Nhân 
- 
-Trạng thái: **Red**
+**Dự án:** Enterprise Research Agent (ERA)  
+**Scrum Master:** Nguyễn Hoàng Nhân  
+**Trạng thái:** **Red**  
+**Mốc chốt:** Cuối ngày 27/11/2026.
+**Hạn nộp:** 12:00 thứ Sáu, 27/11/2026.  
+**Tình trạng nộp:** Nộp trễ. PR WSR-S2 [#87](https://github.com/mliotlab/task_grp_intern261/pull/87) được mở lúc 04:14 ngày 29/11/2026.  
+**Cập nhật:** 01/12/2026.
 
 ## 1. TL;DR
 
-Nhóm đã hoàn thành các thành phần nền tảng gồm Database, JWT Authentication, Collection/Upload API, Redis Queue, Ingestion Worker, Embedding Persistence, Hybrid Retrieval và LangChain LLM Adapter.
+Sprint 2 không đạt Sprint Goal. Tại mốc chốt 27/11, nhóm đã hoàn thành ERA-37 (Ingestion Worker), ERA-38 (Embedding Persistence) và phạm vi Dense Retrieval Top-K ban đầu của ERA-39, đồng thời merge các deliverable chuyển tiếp từ Sprint 1 (embedding/retrieval baseline, API contract, eval dataset, RAG spike). Các phần Database/JWT, Upload API, Research API/Worker, LLM Adapter, Hybrid Retrieval và Frontend chưa có PR tương ứng merge vào main tại mốc chốt. Chưa có demo Walking Skeleton end-to-end và chưa đáp ứng đủ exit criteria.
 
-Các công việc còn lại tập trung vào hoàn thiện Research API/Worker, tích hợp Frontend, chạy và bổ sung các kiểm thử còn thiếu, thu thập bằng chứng nghiệm thu, đồng thời hoàn thiện Agent Design ADR và DESIGN.md v1 để sớm mở PR; phần lớn tài liệu đang ở trạng thái Review do chờ mentor phản hồi và phê duyệt.
-
-Sprint Goal chưa đạt tại thời điểm báo cáo; nhóm cam kết hoàn thiện các phần còn thiếu trong ngày Chủ nhật 29/11/2026.
+Scrum Master chưa nộp WSR đúng hạn. Các kết quả thực hiện từ 28/11 trở đi được ghi nhận vào Sprint 3, không tính ngược vào Sprint 2.
 
 ## 2. Sprint goal và kết quả
 
 **Goal:** Xây dựng luồng tối thiểu chạy xuyên suốt trong Docker: đăng nhập → upload tài liệu → gửi câu hỏi → nhận báo cáo có trích dẫn trên web.
 
-**Kết quả: Không đạt** – Các thành phần nền tảng đã hoàn thành nhưng chưa nghiệm thu toàn bộ luồng Walking Skeleton tại thời điểm báo cáo.
+**Kết quả: Không đạt (Red).**
 
 **Exit criteria:**
 
-- [ ] Demo luồng tối thiểu từ một bản clone mới bằng `docker compose up`.
-- [ ] Có test cho truy cập trái phép: đã có test ownership của Collection/Document API, cần hoàn thiện và xác nhận phạm vi Research API.
-- [ ] CI build image cho mọi service: chưa đủ bằng chứng kiểm thử toàn hệ thống.
+- [ ] Demo luồng tối thiểu từ một bản clone mới bằng `docker compose up`: chưa có bằng chứng.
+- [ ] Test người dùng A không đọc được dữ liệu của B: chưa có bằng chứng nghiệm thu đầy đủ các API bảo vệ tại mốc chốt.
+- [ ] CI build image cho mọi service: CI thành phần đã xanh trên main, nhưng chưa có bằng chứng đầy đủ cho toàn bộ service.
 
 ## 3. Tiến độ công việc
 
-| Issue | Người phụ trách | Trạng thái | PR | Ghi chú |
+Bảng phản ánh kết quả tại cuối ngày 27/11. PR sau mốc chốt chỉ là tham chiếu để theo dõi carry-over, không phải bằng chứng Done của Sprint 2. Trạng thái dưới đây là phân loại theo bằng chứng PR/CI, không phải bản sao trạng thái Jira lịch sử.
+
+| Issue | Người phụ trách | Kết quả tại mốc S2 | PR tham chiếu | Ghi chú |
 |---|---|---|---|---|
-| ERA-32 – DB & JWT Authentication | Gia Bảo | Done | [#71](https://github.com/mliotlab/task_grp_intern261/pull/71) | Đã merge |
-| ERA-33 – Collection & Upload API | Gia Bảo | Done | [#85](https://github.com/mliotlab/task_grp_intern261/pull/85) | Đã merge; Hoàng Nhân thực hiện PR |
-| ERA-34 – Research API | Gia Bảo | Review | TBD | Chờ review và merge |
-| ERA-35 – Auth Tests, OpenAPI & Design | Gia Bảo | To Do | — | Hoàn thiện kiểm thử, DESIGN.md v1 và OpenAPI |
-| ERA-37 – Redis Queue & Ingestion Worker | Huy Hoàng | Done | [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Đã triển khai và merge |
-| ERA-38 – Embedding Persistence | Huy Hoàng | Done | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32) | Đã triển khai và merge chung với Embedding Baseline |
-| ERA-39 – Retrieval | Huy Hoàng | Done | [#72](https://github.com/mliotlab/task_grp_intern261/pull/72) | Hybrid Retrieval: Dense + BM25 + RRF |
-| ERA-40 – Queue & Vector Store ADRs | Huy Hoàng | Review | [#83](https://github.com/mliotlab/task_grp_intern261/pull/83), [#84](https://github.com/mliotlab/task_grp_intern261/pull/84) | Chờ mentor duyệt |
-| ERA-41 – Ingestion Smoke Test | Huy Hoàng | In Progress | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69), [#85](https://github.com/mliotlab/task_grp_intern261/pull/85) | Đã có test thành phần; bổ sung smoke test qua Redis RQ thực tế |
-| ERA-43 – LLM Adapter | Hoàng Nhân | Done | [#82](https://github.com/mliotlab/task_grp_intern261/pull/82) | LangChain, Gemini/Mock, retry và error handling |
-| ERA-44 – Research Worker | Hoàng Nhân | In Progress | TBD | Đã lập implementation plan, đang triển khai |
-| ERA-45 – Worker & Citation Tests | Hoàng Nhân | To Do | — | Phụ thuộc ERA-44 |
-| ERA-46 – Agent Design ADR | Hoàng Nhân | In Progress | TBD | Đang hoàn thiện, sẽ sớm mở PR |
-| ERA-47 – WSR-S2 & Demo | Hoàng Nhân | In Progress | TBD | Đã soạn WSR, chuyển Review khi mở PR |
-| ERA-49 – Login UI | Gia Huy | In Progress | TBD | Đã có thiết kế UI nội bộ |
-| ERA-50 – Upload UI | Gia Huy | To Do | — | Tích hợp Upload API |
-| ERA-51 – Research & Citation UI | Gia Huy | In Progress | TBD | Đã có thiết kế UI nội bộ |
-| ERA-52 – Docker Compose & CI Smoke | Gia Huy | To Do | — | Chạy smoke test và xác nhận CI |
-| ERA-53 – Frontend ADR | Gia Huy | To Do | — | Hoàn thiện tài liệu ADR |
-| ERA-55 – Reconciler & Retry Status | Gia Bảo | To Do | — | Task phát sinh nhằm hoàn thiện NFR-04 |
+| ERA-32 – DB/JWT | Gia Bảo | Chưa Done | [#71](https://github.com/mliotlab/task_grp_intern261/pull/71) | PR mở 28/11 01:10; merge 28/11 22:10 (S3). |
+| ERA-33 – Collection/Upload API | Gia Bảo | Chưa Done | [#85](https://github.com/mliotlab/task_grp_intern261/pull/85) | PR do Hoàng Nhân thực hiện; merge 29/11 02:21 (S3). |
+| ERA-34 – Research API | Gia Bảo | Chưa Done | [#86](https://github.com/mliotlab/task_grp_intern261/pull/86) | PR mở 29/11 02:36; merge 29/11 20:52 (S3). |
+| ERA-35 – Auth Tests/OpenAPI/Design | Gia Bảo | Chưa Done | [#93](https://github.com/mliotlab/task_grp_intern261/pull/93) | PR authorization tests merge 30/11; không đồng nghĩa toàn bộ issue đã Done. |
+| ERA-37 – Redis Queue/Ingestion Worker | Huy Hoàng | Done* | [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Merge 27/11 14:03; review APPROVED và CI nhánh PR/main pass. Smoke E2E theo ERA-41 còn thiếu. |
+| ERA-38 – Embedding Persistence | Huy Hoàng | Done* | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) | Implementation và test embedding dùng chung với ERA-11; Nhóm xác nhận đạt AC riêng của ERA-38, bao gồm persistence và integration test PostgreSQL/pgvector. Không có PR riêng mang mã ERA-38. |
+| ERA-39 – Retrieval | Huy Hoàng | Done* (phạm vi ban đầu) | [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50); mở rộng: [#70](https://github.com/mliotlab/task_grp_intern261/pull/70), [#72](https://github.com/mliotlab/task_grp_intern261/pull/72) | Dense Top-K và test đã có trong ERA-11 theo xác nhận Scrum Master; Hybrid Retrieval (Dense + BM25 + RRF) là phần mở rộng, #72 merge 28/11 23:41 (S3). Mentor ghi nhận thay đổi và yêu cầu cập nhật ADR-0007 tại #38 sau Sprint; R2 đã phản hồi cập nhật baseline Hybrid. Không tính phần Hybrid vào kết quả S2; xem mục 6. |
+| ERA-40 – Queue/Vector ADRs | Huy Hoàng | Chưa Done | [#80](https://github.com/mliotlab/task_grp_intern261/pull/80), [#83](https://github.com/mliotlab/task_grp_intern261/pull/83), [#84](https://github.com/mliotlab/task_grp_intern261/pull/84) | Các PR mở sau Sprint; #80 đóng không merge, #84 merge 30/11, #83 còn mở tại thời điểm đối chiếu. |
+| ERA-41 – Ingestion Smoke Test | Huy Hoàng | Chưa Done | [#51](https://github.com/mliotlab/task_grp_intern261/pull/51), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) (ERA-37) | ERA-41 liên kết ERA-37. #51 là PR unit test ingestion, đóng không merge độc lập ngày 27/11; #52 có kiểm thử thành phần theo xác nhận của Scrum Master. Chưa có PR/evidence riêng chứng minh smoke test toàn tuyến đạt toàn bộ AC ERA-41. |
+| ERA-43 – LLM Adapter | Hoàng Nhân | Chưa Done | [#82](https://github.com/mliotlab/task_grp_intern261/pull/82) | Merge 29/11 01:37 (S3). |
+| ERA-44 – Research Worker | Hoàng Nhân | Chưa Done | [#89](https://github.com/mliotlab/task_grp_intern261/pull/89), [#90](https://github.com/mliotlab/task_grp_intern261/pull/90) | Cả hai phần merge 29/11 (S3). |
+| ERA-45 – Worker/Citation Tests | Hoàng Nhân | Chưa Done | [#99](https://github.com/mliotlab/task_grp_intern261/pull/99) | Merge 30/11 09:23 (S3). |
+| ERA-46 – Agent Design ADR | Hoàng Nhân | Chưa Done | [#92](https://github.com/mliotlab/task_grp_intern261/pull/92) | PR mở 29/11 (S3). |
+| ERA-47 – WSR-S2/Demo | Hoàng Nhân | Chưa Done | [#87](https://github.com/mliotlab/task_grp_intern261/pull/87) | WSR PR mở 29/11 04:14, nộp trễ; chưa có demo E2E tại mốc chốt. |
+| ERA-49 – Login UI | Gia Huy | Chưa Done | [#96](https://github.com/mliotlab/task_grp_intern261/pull/96) | Merge 30/11 20:32 (S3). |
+| ERA-50 – Upload UI | Gia Huy | Chưa Done | [#97](https://github.com/mliotlab/task_grp_intern261/pull/97) | PR mở 29/11 (S3). |
+| ERA-51 – Research/Citation UI | Gia Huy | Chưa Done | [#98](https://github.com/mliotlab/task_grp_intern261/pull/98) | PR mở 29/11 (S3). |
+| ERA-52 – Compose/CI Smoke | Gia Huy (assignee); Hoàng Nhân (thực hiện Part A) | Chưa Done | [#111](https://github.com/mliotlab/task_grp_intern261/pull/111) | Part A do Hoàng Nhân thực hiện, PR mở 30/11 (S3); đã kiểm thử luồng backend bằng Docker theo review, chưa kiểm thử luồng frontend và chưa nghiệm thu full Walking Skeleton. |
+| ERA-53 – Frontend ADR | Gia Huy | Chưa Done | [#95](https://github.com/mliotlab/task_grp_intern261/pull/95) | PR mở 29/11 (S3). |
 
-**Công việc chuyển tiếp từ Sprint 1:**
 
-- ERA-8: API Contract đã merge tại [#49](https://github.com/mliotlab/task_grp_intern261/pull/49); vẫn ở Review, chờ xác nhận các tiêu chí còn lại.
-- ERA-11: Implementation đã merge tại [#32](https://github.com/mliotlab/task_grp_intern261/pull/32) và [#50](https://github.com/mliotlab/task_grp_intern261/pull/50); ADR đang Review tại [#38](https://github.com/mliotlab/task_grp_intern261/pull/38).
-- ERA-12 và ERA-18 đang Review, chờ mentor phản hồi và phê duyệt.
-- ERA-13 và ERA-14 đã Done ([#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69)).
+**Issue phát sinh ngoài commitment ban đầu:** ERA-55 (Reconciler/Retry Status), Gia Bảo; chưa Done tại mốc chốt, [#94](https://github.com/mliotlab/task_grp_intern261/pull/94) merge 30/11. Ghi riêng, không cộng vào mẫu số 19.
 
-Các issue ở Review chưa được tính Done theo Definition of Done.
+**Công việc chuyển tiếp Sprint 1 (theo danh sách trong WSR cũ):**
+
+- ERA-8: API contract [#49](https://github.com/mliotlab/task_grp_intern261/pull/49) merge 26/11; Design Doc PR [#65](https://github.com/mliotlab/task_grp_intern261/pull/65) còn mở tại mốc chốt.
+- ERA-11: implementation [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50) merge 23/11 và 27/11; ADR [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) chưa hoàn tất, đang chờ nhóm xử lý feedback từ 23/11.
+- ERA-12: ADR LLM [#67](https://github.com/mliotlab/task_grp_intern261/pull/67) mở 27/11, chưa merge.
+- ERA-18: WSR-S1 [#35](https://github.com/mliotlab/task_grp_intern261/pull/35) còn mở, cần xử lý feedback.
+- ERA-13 và ERA-14: [#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69) đã merge và có peer approval ngày 27/11; ghi nhận deliverable đã merge, không cộng vào tỷ lệ hoàn thành commitment Sprint 2.
 
 ## 4. Chỉ số
 
-- **Issue hoàn thành / cam kết:** 6/19 theo backlog Sprint 2 ban đầu; 6/20 (30%) nếu tính cả ERA-55 phát sinh.
-- **Carry-over Sprint 1:** 2/6 Done, 4/6 Review.
-- **Tiến độ tổng thể trên Sprint 2 Board:** 8/26 issue Done (30,77%).
-- **Phân bố trạng thái:** 8 Done, 6 Review, 6 In Progress, 6 To Do. Trong đó, 5/6 issue đang Review là tài liệu, ADR và WSR đang chờ mentor phản hồi hoặc phê duyệt.
-- **Pull Request merged:** 8 PR ghi nhận trong kỳ ([#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52), [#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69), [#71](https://github.com/mliotlab/task_grp_intern261/pull/71), [#72](https://github.com/mliotlab/task_grp_intern261/pull/72), [#82](https://github.com/mliotlab/task_grp_intern261/pull/82), [#85](https://github.com/mliotlab/task_grp_intern261/pull/85)). Trong đó, #32, #68 và #69 thuộc công việc chuyển tiếp từ Sprint 1.
-- **Thời gian review trung bình:** 13,85 giờ (Thời gian review trực tiếp từ dữ liệu GitHub CLi) .
-- **CI pass rate trên main:** 100% (23/11–29/11/2026, theo kết quả workflow đã kiểm tra).
-- **Test coverage (Backend):** 82% (Unit + Integration), vượt mục tiêu Sprint 2 (≥ 40%).
-- **Kết quả kiểm thử:** 174 passed, 3 skipped, 0 failed.
-- **Test evidence:** [ERA Backend CI #46](https://github.com/mliotlab/task_grp_intern261/actions/runs/46180733024/job/141089443439).
-- **Chỉ số sản phẩm:** NFR-07 đạt 82% backend coverage; Eval v0 gồm 15 câu hỏi và RAG Spike đã hoàn thành. Các NFR còn lại sẽ được đánh giá đầy đủ trong Sprint 3; chưa đủ số liệu cùng phạm vi để so sánh định lượng với Sprint 1.
-- **Giờ làm theo thành viên (ước tính):** Gia Bảo: 11h; Huy Hoàng: 11h; Hoàng Nhân: 11h; Gia Huy: 10h45. Tổng: **43h45** 
+- **Issue hoàn thành / cam kết lúc Planning: 3/19 (15,79%).** Tử số gồm ERA-37, ERA-38 và ERA-39 theo phạm vi Dense Top-K ban đầu, dựa trên PR/CI và xác nhận AC của Scrum Master (mục 3); mốc chốt cuối ngày 27/11. Phần Hybrid đã được mentor approve theo ADR004. Không tính issue phát sinh, carry-over S1 hoặc PR merge sau Sprint.
+- **Pull Request merged vào main:** 10 PR của ERA trong khoảng 23–27/11 : [#37](https://github.com/mliotlab/task_grp_intern261/pull/37), [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#27](https://github.com/mliotlab/task_grp_intern261/pull/27), [#34](https://github.com/mliotlab/task_grp_intern261/pull/34), [#30](https://github.com/mliotlab/task_grp_intern261/pull/30), [#49](https://github.com/mliotlab/task_grp_intern261/pull/49), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50), [#52](https://github.com/mliotlab/task_grp_intern261/pull/52), [#68](https://github.com/mliotlab/task_grp_intern261/pull/68), [#69](https://github.com/mliotlab/task_grp_intern261/pull/69). Trong đó #52 mang mã issue S2; #32/#50 mang mã ERA-11 nhưng cũng là evidence dùng chung cho ERA-38 và phạm vi Dense ban đầu của ERA-39. Các PR còn lại thuộc công việc chuyển tiếp hoặc bổ sung. Số PR merge không đồng nghĩa số issue đạt DoD.
+- **Thời gian review trung bình:** 23,47 giờ (từ lúc mở PR đến review đầu tiên của người thật trước merge; 9/10 PR có review trong dữ liệu xuất, loại #37 không có review ghi nhận). Bao gồm PR mở trước Sprint nhưng merge trong Sprint; không phải thời gian đến final approval.
+- **CI pass rate trên main:** 100% (6/6 workflow runs: Backend 5/5, Frontend 1/1). Tính trên các run được xuất trong kỳ, gồm cả các lần chạy liên quan carry-over. Tổng mọi nhánh: Backend 17/19, Frontend 3/3. Bằng chứng main:
+  - Backend: [#52](https://github.com/mliotlab/task_grp_intern261/actions/runs/45955861312), [#50](https://github.com/mliotlab/task_grp_intern261/actions/runs/45953579662), [#49](https://github.com/mliotlab/task_grp_intern261/actions/runs/45772063821), [#32](https://github.com/mliotlab/task_grp_intern261/actions/runs/45195465551), [#37](https://github.com/mliotlab/task_grp_intern261/actions/runs/45189360995).
+  - Frontend: [#34](https://github.com/mliotlab/task_grp_intern261/actions/runs/45211459476).
+- **Test coverage tại mốc S2:** Chưa xác minh được giá trị từ log CI trong kỳ. Số 82% (174 passed, 3 skipped theo WSR cũ) gắn với [CI run 46180733024](https://github.com/mliotlab/task_grp_intern261/actions/runs/46180733024) khởi chạy 29/11 lúc 02:21, thuộc S3. Metadata xác nhận workflow thành công.
+- **Chỉ số sản phẩm:** Eval v0 15 câu hỏi và RAG Spike đã merge; chưa đủ bằng chứng nghiệm thu Walking Skeleton và các NFR ở mốc S2.
+- **Giờ làm theo thành viên :** Gia Bảo 11h; Huy Hoàng 11h; Hoàng Nhân 11h; Gia Huy 10h45; tổng 43h45. 
+
 ## 5. Demo
 
-Đã có RAG Spike tại [PR #69](https://github.com/mliotlab/task_grp_intern261/pull/69) và các PR triển khai thành phần nền tảng tại mục 3.
+RAG Spike [#69](https://github.com/mliotlab/task_grp_intern261/pull/69) và Ingestion Worker [#52](https://github.com/mliotlab/task_grp_intern261/pull/52) đã merge tại mốc chốt. Đây là bằng chứng thành phần, chưa thay thế demo Walking Skeleton.
 
-Các thành phần Database, Authentication, Upload API, Redis Queue, Ingestion Worker, Embedding Persistence, Hybrid Retrieval và LLM Adapter đã được triển khai.
+**Demo Walking Skeleton tại mốc S2:** Chưa có bằng chứng kiểm thử full skeleton từ bản clone mới. 
 
-ERA-41 đang bổ sung bằng chứng kiểm thử luồng:
-
-`PDF Upload → Redis RQ → Ingestion Worker → Parsing → Chunking → Embedding → PostgreSQL → READY`
-
-**Demo Walking Skeleton:** Chưa hoàn thành tại thời điểm báo cáo; nhóm sẽ bổ sung ảnh demo sau khi hoàn tất tích hợp và kiểm thử E2E trong ngày 29/11/2026.
+**Cập nhật sau Sprint (S3, không tính vào S2):** ERA-52 Part A [#111](https://github.com/mliotlab/task_grp_intern261/pull/111) do Hoàng Nhân thực hiện đã kiểm thử luồng backend đầy đủ bằng Docker: đăng nhập qua API → upload PDF → ingestion → gửi câu hỏi → nhận báo cáo có citation; reviewer xác nhận chạy với API và hai worker thật thành công. PR còn mở tại thời điểm xuất dữ liệu. Frontend chưa tích hợp đầy đủ (#97/#98 chưa merge), chưa chạy kiểm thử frontend end-to-end và chưa có bằng chứng full Walking Skeleton trên web.
 
 ## 6. Quyết định kỹ thuật
 
-- Sử dụng Redis RQ để quản lý tác vụ bất đồng bộ và PostgreSQL + pgvector để lưu trữ dữ liệu/vector. ADR đang Review tại [#83](https://github.com/mliotlab/task_grp_intern261/pull/83), [#84](https://github.com/mliotlab/task_grp_intern261/pull/84).
-- Sử dụng Hybrid Retrieval kết hợp Dense Search, BM25 và RRF ([#72](https://github.com/mliotlab/task_grp_intern261/pull/72)).
-- Sử dụng LangChain LLM Adapter với Gemini và Mock Provider, hỗ trợ bounded retry và error handling ([#82](https://github.com/mliotlab/task_grp_intern261/pull/82)).
-- Agent Design ADR (ERA-46): định hướng Python Pipeline Runner kết hợp LangChain, triển khai Retrieve → Write → Verify Citations trong Sprint 2 và mở rộng Plan/Extract/Verify trong Sprint 3.
-- Bổ sung ERA-55 để triển khai Reconciler và chuẩn hóa trạng thái retry của Ingestion Worker theo DESIGN.md §4.1, §4.5.
+- Redis RQ và PostgreSQL + pgvector là hướng thiết kế đã xác định; ADR của ERA-40 chưa merge tại mốc chốt.
+- Embedding và Dense Top-K baseline của ERA-11 đã merge qua [#32](https://github.com/mliotlab/task_grp_intern261/pull/32), [#50](https://github.com/mliotlab/task_grp_intern261/pull/50); ADR-0004 và ADR-0007 tại [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) chưa hoàn tất review.
+- **Thay đổi phạm vi ERA-39:** WSR-S1 và ADR-0007 ban đầu ưu tiên Dense Retrieval Top-K cho Walking Skeleton, để Hybrid/BM25 sau Sprint 2. Phạm vi Dense ban đầu đã hoàn thành qua PR dùng chung của ERA-11 theo xác nhận của Scrum Master. R2 sau đó mở rộng implementation thành Hybrid Retrieval (Dense + BM25 + RRF); PR [#70](https://github.com/mliotlab/task_grp_intern261/pull/70) mở 28/11, sau đó được thay bằng [#72](https://github.com/mliotlab/task_grp_intern261/pull/72), merge 28/11. Người thực hiện: R2 – Huy Hoàng. Lý do kỹ thuật: bổ sung truy xuất từ khóa cho mã/thuật ngữ NIST và hợp nhất với semantic retrieval. R1 – Gia Bảo review và approve implementation #72 sau Sprint. Trong phản hồi tại PR [#38](https://github.com/mliotlab/task_grp_intern261/pull/38) sau Sprint, mentor Trần Phan Đăng Khôi ghi nhận phạm vi Hybrid đã thay đổi và yêu cầu cập nhật ADR-0007 cho khớp với code; R2 phản hồi đã cập nhật Hybrid Retrieval (Dense + BM25 + RRF) thành retrieval baseline của Walking Skeleton. Đây là bằng chứng mentor ghi nhận thay đổi và yêu cầu đồng bộ tài liệu. Hướng triển khai hiện tại và kế hoạch S3 sử dụng Hybrid Retrieval; giữ Dense Top-K trong báo cáo chỉ để phản ánh phạm vi Planning ban đầu.
+- LangChain LLM Adapter và Python Pipeline Runner là hướng triển khai; PR tương ứng ERA-43/44/46 mở hoặc merge sau mốc chốt nên được theo dõi ở S3.
+- ERA-55 phát sinh để hoàn thiện Reconciler và retry status theo NFR-04; ghi riêng ngoài commitment ban đầu.
 
-Agent Design ADR và DESIGN.md v1 đang được hoàn thiện, nhóm sẽ sớm mở PR để mentor review.
+**Bổ sung sau Sprint (S3):** Tại #38, R2 đã phản hồi cập nhật ADR-0004 và ADR-0007 theo góp ý mentor, trong đó ADR-0007 mô tả Hybrid Retrieval là baseline hiện tại. Cần xác nhận approval/merge sau cập nhật; không thay đổi trạng thái R5 tại mốc S2.
 
 ## 7. Rủi ro và vấn đề
 
-| ID | Mô tả | Ảnh hưởng (H/M/L) | Khả năng (H/M/L) | Hướng xử lý | Người phụ trách | Trạng thái |
+| ID | Mô tả | Ảnh hưởng | Khả năng | Hướng xử lý | Người phụ trách | Trạng thái |
 |---|---|---|---|---|---|---|
-| R1 | Chưa nghiệm thu Walking Skeleton E2E; UI đã có thiết kế nội bộ nhưng chưa ghi nhận code push | H | H | Ưu tiên hoàn thiện Research API/Worker, Frontend và Docker integration | Cả nhóm | Open |
-| R2 | Queue và retry đã triển khai; còn edge case khi mất hoặc kẹt job | H | M | ERA-55 triển khai Reconciler, chuẩn hóa retry status và phối hợp ERA-44 | Gia Bảo + R2/R3 | Mitigating |
-| R3 | Đã có kiểm thử thành phần; còn thiếu bằng chứng tích hợp Redis thật và Docker E2E | H | M | Chạy và bổ sung test ERA-35/41/45/52, lưu log và CI evidence | Cả nhóm | Mitigating |
-| R4 | Đã có bounded retry và Mock Adapter; còn rủi ro quota và chất lượng citation khi tích hợp | M | M | Hoàn thiện ERA-44/45, kiểm tra citation và đo NFR ở Sprint 3 | Hoàng Nhân | Mitigating |
-| R5 | Tài liệu, ADR và WSR đang chờ mentor review | M | H | Ưu tiên review theo dependency, xử lý feedback | Cả nhóm | Open |
+| R1 | Chưa nghiệm thu Walking Skeleton E2E | H | H | Ưu tiên API/Worker/UI và Docker integration | Cả nhóm | Open |
+| R2 | Job có nguy cơ kẹt hoặc mất khi worker crash | H | M | ERA-55, regression tests và kiểm tra recovery | Gia Bảo + R2/R3 | Open |
+| R3 | Thiếu bằng chứng tích hợp Redis thật, phân quyền và Docker E2E | H | M | ERA-35/41/45/52; lưu log/CI evidence | Cả nhóm | Open |
+| R4 | Quota LLM và chất lượng citation chưa được đánh giá đủ | M | M | Bounded retry, quota evidence, đánh giá NFR-01/02/03 | Hoàng Nhân | Open |
+| R5 | ADR chưa hoàn tất; #38 còn feedback từ 23/11 chưa xử lý | M | H | Owner sửa feedback, request review lại; phân biệt chờ nhóm sửa với chờ mentor | Huy Hoàng và owner từng ADR | Open |
+| R6 | NFR-03: Hybrid Retrieval dựng lại corpus/BM25 cho mỗi truy vấn/câu hỏi con, tăng latency khi corpus lớn (rủi ro được xác nhận trong review #72 sau Sprint) | H | M | Benchmark trên corpus NIST; đo p95, tái sử dụng index trong từng job, đánh giá cache theo collection/version | Huy Hoàng | Open |
+| R7 | NFR-03: Gemini embedding giới hạn client 80 đoạn/phút; PDF 100 trang ước khoảng 300 chunk có thể mất khoảng 3,75 phút chỉ để embed, chưa tính parse/chunk; không đạt mục tiêu ingestion 120 giây trong kịch bản ước tính | H | H | Đo thực tế PDF ~100 trang, CPU/RAM/throughput; xác minh quota TPM/RPM/RPD, đánh giá local e5 và rate limiter | Huy Hoàng | Open |
+
+R7 là ước tính theo feedback #38 ngày 23/11, không phải benchmark đã đo. R6 ảnh hưởng research latency; R7 chủ yếu ảnh hưởng ingestion và có thể ảnh hưởng query embedding khi dùng chung tài nguyên/quota. Hai rủi ro cần đo riêng.
 
 ## 8. Bài học từ Retrospective
 
-**Giữ:** Quy trình Pull Request, Code Review, CI và liên kết giữa Jira với GitHub; phối hợp giữa các thành viên để hoàn thành các module nền tảng.
+**Giữ:** PR review, CI, liên kết Jira–GitHub và phối hợp tích hợp.
 
-**Cần sửa:** Tích hợp các module sớm hơn, bổ sung bằng chứng kiểm thử ngay khi hoàn thành chức năng và cập nhật trạng thái Jira kịp thời.
+**Cần sửa:** Tích hợp sớm theo critical path; kiểm soát scope change; xử lý feedback tồn đọng; thu thập evidence ngay khi merge; chốt báo cáo đúng kỳ và nộp đúng hạn.
 
-**Hành động:** Ưu tiên các task nằm trên critical path, thực hiện smoke test sớm, hạn chế trùng lặp kiểm thử và cập nhật đầy đủ PR/test evidence theo Definition of Done.
+**Action items đề xuất cho Sprint 3 (owner và deadline cần nhóm xác nhận):**
 
-
+| Hành động | Owner | Deadline (UTC+7) | Kết quả cần đạt |
+|---|---|---|---|
+| Chốt commitment, carry-over và ghi nhận người đồng ý thay đổi scope ERA-39 | Hoàng Nhân (Scrum Master) + Huy Hoàng | 01/12 | Danh sách issue, scope change log; đối chiếu ADR-0007 đã được R2 cập nhật theo feedback mentor với Design Doc và xác nhận trạng thái review |
+| Rà soát API contract, authorization tests, OpenAPI/Design và feedback tồn | Gia Bảo | 02/12 | PR và test evidence rõ ràng; xác nhận AC của ERA-35 |
+| Hoàn tất review #38 sau khi R2 cập nhật ADR-0004/0007, bổ sung đối chiếu test với AC ERA-38, benchmark Hybrid Retrieval và embedding PDF ~100 trang | Huy Hoàng | 03/12 | Bảng AC/evidence, throughput và latency; PR cập nhật ADR |
+| Rà soát Research Worker/citation tests và chuẩn bị evaluation | Hoàng Nhân | 03/12 | Test evidence, eval plan và kết quả đo theo NFR |
+| Tích hợp UI và chạy fresh-clone Docker E2E | Gia Huy + Hoàng Nhân + cả nhóm | 03/12 | Demo/video và CI evidence của toàn tuyến |
+| Cập nhật PR, CI, trạng thái issue và worklog ngay khi thay đổi | Mỗi thành viên; Scrum Master kiểm tra | Cuối mỗi ngày làm việc | Evidence và trạng thái đúng DoD |
+| Chốt snapshot WSR-S3 và nộp đúng hạn | Hoàng Nhân (Scrum Master) | 12:00, 04/12 | Báo cáo theo cutoff đã thống nhất, không trộn kết quả khác kỳ |
 
 ## 9. Kế hoạch sprint tới
 
-**Goal:** Hoàn thành các FR mức Must và Should; thực hiện kiểm thử ba tầng (Unit Test, Integration Test và End-to-End Test); đo đầy đủ các chỉ tiêu NFR theo Requirement Specification.
+**Goal:** Hoàn thiện Walking Skeleton còn thiếu trước khi mở rộng pipeline; thực hiện các FR Must/Should theo Sprint 3 Planning, kiểm thử unit/integration/E2E và đo NFR.
 
-**Issue cam kết:** Cập nhật danh sách issue và link Jira sau khi hoàn tất Sprint 3 Planning, thống nhất phạm vi công việc và capacity của từng thành viên.
+**Carry-over:** 16 issue cam kết S2 chưa Done tại mốc chốt theo mục 4; phần mở rộng Hybrid của ERA-39 được ghi nhận riêng trong S3; các issue S1 còn mở và ERA-55 được theo dõi riêng. Rà soát lại backlog và capacity trước khi cam kết.
 
-Nhóm ưu tiên hoàn thiện các phần Sprint 2 còn thiếu trong ngày Chủ nhật 29/11/2026 trước khi chuyển sang Sprint 3.
+**Tiến độ sau mốc S2 (chỉ ghi nhận cho S3):** Database/JWT [#71](https://github.com/mliotlab/task_grp_intern261/pull/71), Hybrid Retrieval [#72](https://github.com/mliotlab/task_grp_intern261/pull/72), LLM Adapter [#82](https://github.com/mliotlab/task_grp_intern261/pull/82), Upload API [#85](https://github.com/mliotlab/task_grp_intern261/pull/85), Research API [#86](https://github.com/mliotlab/task_grp_intern261/pull/86), Research Pipeline/Worker [#89](https://github.com/mliotlab/task_grp_intern261/pull/89), [#90](https://github.com/mliotlab/task_grp_intern261/pull/90), authorization tests [#93](https://github.com/mliotlab/task_grp_intern261/pull/93), Reconciler [#94](https://github.com/mliotlab/task_grp_intern261/pull/94), Login UI [#96](https://github.com/mliotlab/task_grp_intern261/pull/96), Worker/Citation Tests [#99](https://github.com/mliotlab/task_grp_intern261/pull/99), Vector Store ADR [#84](https://github.com/mliotlab/task_grp_intern261/pull/84) đã merge từ 28–30/11. Ngoài ra, ERA-52 Part A [#111](https://github.com/mliotlab/task_grp_intern261/pull/111) do Hoàng Nhân thực hiện đã có kiểm thử Docker backend; PR chưa merge tại thời điểm xuất dữ liệu và FE chưa nghiệm thu. 
+
+Danh sách cam kết Sprint 3 và deadline chính thức cần được nhóm xác nhận tại Planning: [ERA Backlog](https://hoangnhanbkag.atlassian.net/jira/software/projects/ERA/boards/2/backlog).
 
 ## 10. Cần hỗ trợ từ mentor
 
-- Review và phê duyệt các tài liệu, ADR và WSR còn đang mở: ERA-8, ERA-11, ERA-12, ERA-18 và ERA-40.
-- Review WSR-S2, Agent Design ADR và DESIGN.md v1 sau khi nhóm mở PR.
-- Góp ý phạm vi Sprint 3 sau khi nhóm hoàn tất Sprint Planning.
+- Xác nhận mốc kết thúc Sprint nếu khác cuối ngày 27/11; xác nhận việc phê duyệt scope change ERA-39 tại thời điểm triển khai nếu có. Mentor đã ghi nhận Hybrid và yêu cầu đồng bộ ADR-0007 tại #38 sau Sprint.
+- Góp ý thứ tự ưu tiên và phạm vi Sprint 3 sau khi nhóm đối chiếu carry-over/capacity.
+- Review các PR tài liệu sau khi nhóm xử lý feedback và gửi lại; không coi các PR chưa xử lý feedback là đang chờ mentor.
+- Xác nhận cách nghiệm thu NFR-03 và bộ benchmark để đo ingestion/research latency riêng.
 
-Nhóm cam kết bổ sung các phần Sprint 2 còn thiếu trong ngày 29/11/2026 và tiếp tục xử lý feedback từ mentor.
+Scrum Master chịu trách nhiệm về việc nộp WSR trễ và trộn số liệu sau Sprint trong bản đầu. Nhóm sẽ áp dụng các action items đã thống nhất để tránh lặp lại ở WSR-S3.
