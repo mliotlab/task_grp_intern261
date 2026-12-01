@@ -1,7 +1,6 @@
 # ADR-0005: Frontend framework
 
-**Status:** Proposed · **Date:** 29/11/2026 · **Deciders:** R4 (Frontend & DevOps), team, mentor
-
+**Status:** Accepted · **Date:** 01/12/2026 · **Deciders:** R4 (Frontend & DevOps), team, mentor
 ## Context
 
 The web app (FR-06) lets a signed-in user manage collections, upload documents and watch their
