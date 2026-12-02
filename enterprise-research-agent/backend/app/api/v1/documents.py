@@ -14,14 +14,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     PageParams,
     get_current_user,
-    not_implemented,
     page_params,
 )
 from app.api.errors import error_responses
 from app.api.upload import cleanup_file, promote_staged_file, stage_pdf_upload
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.models import Collection, Document, DocumentStatus, User
+from app.models import Chunk, Collection, Document, DocumentStatus, User
 from app.schemas.common import Page
 from app.schemas.document import ChunkOut, DocumentOut
 from workers.queue import enqueue
@@ -32,6 +31,7 @@ router = APIRouter(tags=["documents"], responses=error_responses(401, 404, 422))
 
 COLLECTION_NOT_FOUND = "Collection not found"
 DOCUMENT_NOT_FOUND = "Document not found"
+CHUNK_NOT_FOUND = "Chunk not found"
 # Dùng dotted path để API không phải import các thư viện nặng của ingestion worker lúc khởi động.
 INGEST_TASK_PATH = "workers.ingestion.tasks.process_document"
 
@@ -273,6 +273,24 @@ def get_document(
 
 
 @router.get("/chunks/{chunk_id}", response_model=ChunkOut)
-def get_chunk(chunk_id: uuid.UUID, user: User = Depends(get_current_user)) -> ChunkOut:
+def get_chunk(
+    chunk_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChunkOut:
     """Source passage behind a citation – the UI opens this when a citation is clicked (FR-06)."""
-    raise not_implemented("FR-06")
+    row = db.execute(
+        select(
+            Chunk.id,
+            Chunk.document_id,
+            Document.filename,
+            Chunk.page,
+            Chunk.section,
+            Chunk.text,
+        )
+        .join(Document, Document.id == Chunk.document_id)
+        .where(Chunk.id == chunk_id, Document.owner_id == user.id)
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, CHUNK_NOT_FOUND)
+    return ChunkOut.model_validate(row, from_attributes=True)

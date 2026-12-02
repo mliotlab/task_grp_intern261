@@ -405,13 +405,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '415':
-          description: File type is not .pdf, .docx or .md
+          description: File is not a valid PDF (wrong extension or MIME type, corrupted
+            or encrypted)
           content:
             application/json:
               example:
                 error:
                   code: unsupported_media_type
-                  message: 'Unsupported file type: .xlsx'
+                  message: 'Unsupported file type: .xlsx (only .pdf is supported)'
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
