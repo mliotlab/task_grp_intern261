@@ -508,7 +508,13 @@ def test_retrieve_hybrid_returns_empty_for_empty_corpus(monkeypatch):
 
     monkeypatch.setattr(
         retrieval,
-        "_bm25_search",
+        "_build_bm25_index",
+        unexpected_call,
+    )
+
+    monkeypatch.setattr(
+        retrieval,
+        "_search_bm25_index",
         unexpected_call,
     )
 
@@ -595,10 +601,15 @@ def test_retrieve_hybrid_many_reuses_bm25_index(monkeypatch):
     def tracked_search(index, query, candidate_k):
         calls["search"] += 1
         used_indices.append(index)
+        bm25_questions.append(query)
         return original_search(index, query, candidate_k)
+
+    dense_questions = []
+    bm25_questions = []
 
     def fake_dense(**kwargs):
         calls["dense"] += 1
+        dense_questions.append(kwargs["question"])
         return []
 
     monkeypatch.setattr(retrieval, "_load_authorized_chunks", fake_load)
@@ -629,8 +640,15 @@ def test_retrieve_hybrid_many_reuses_bm25_index(monkeypatch):
     assert used_indices[0] is used_indices[1]
 
     assert len(results) == 2
-    assert results[0]
-    assert results[1]
+    assert [r["chunk_id"] for r in results[0]] == ["A"]
+    assert [r["chunk_id"] for r in results[1]] == ["B"]
+    expected_questions = [
+        "What is MFA authentication?",
+        "How does access control work?",
+    ]
+
+    assert dense_questions == expected_questions
+    assert bm25_questions == expected_questions
 
 
 def test_retrieve_hybrid_delegates_to_many(monkeypatch):
@@ -671,3 +689,97 @@ def test_retrieve_hybrid_delegates_to_many(monkeypatch):
     )
 
     assert result == expected[0]
+
+
+@pytest.mark.parametrize(
+    "questions",
+    [
+        [],
+        ["Question 1", ""],
+        ["Question 1", "   "],
+        ["Question 1", None],
+        ["Question 1", 123],
+    ],
+)
+def test_retrieve_hybrid_many_rejects_invalid_questions(
+    questions,
+):
+    with pytest.raises(ValueError, match="Questions"):
+        retrieval.retrieve_hybrid_many(
+            questions=questions,
+            collection_id=uuid.uuid4(),
+            owner_id=uuid.uuid4(),
+        )
+
+
+def test_retrieve_hybrid_many_returns_empty_groups_for_empty_corpus(
+    monkeypatch,
+):
+    mock_settings(monkeypatch)
+
+    monkeypatch.setattr(
+        retrieval,
+        "_load_authorized_chunks",
+        lambda **kwargs: [],
+    )
+
+    questions = [
+        "What is MFA?",
+        "How does access control work?",
+    ]
+
+    results = retrieval.retrieve_hybrid_many(
+        questions=questions,
+        collection_id=uuid.uuid4(),
+        owner_id=uuid.uuid4(),
+    )
+
+    assert results == [[], []]
+
+
+def test_retrieve_hybrid_many_matches_single_question_results(
+    monkeypatch,
+):
+    collection_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+
+    mock_settings(monkeypatch)
+
+    chunks = [
+        make_chunk("A", "MFA authentication protects user accounts."),
+        make_chunk("B", "Access control manages user permissions."),
+    ]
+
+    monkeypatch.setattr(
+        retrieval,
+        "_load_authorized_chunks",
+        lambda **kwargs: chunks,
+    )
+
+    monkeypatch.setattr(
+        retrieval,
+        "_dense_search",
+        lambda **kwargs: [],
+    )
+
+    questions = [
+        "What is MFA authentication?",
+        "How does access control work?",
+    ]
+
+    many = retrieval.retrieve_hybrid_many(
+        questions=questions,
+        collection_id=collection_id,
+        owner_id=owner_id,
+    )
+
+    single = [
+        retrieval.retrieve_hybrid(
+            question=question,
+            collection_id=collection_id,
+            owner_id=owner_id,
+        )
+        for question in questions
+    ]
+
+    assert many == single
