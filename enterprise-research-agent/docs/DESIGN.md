@@ -303,7 +303,7 @@ Contract đầy đủ nằm ở [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 
 | POST | `/v1/research/{job_id}/cancel` | – | 200 `ResearchOut` | 401, 404, 409, 422 | FR-10 (Should) |
 | POST | `/v1/research/{job_id}/retry` | – | 202 `{job_id, status}` | 401, 404, 409, 422 | FR-10 (Should) |
 
-**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `DELETE /v1/collections/{collection_id}` (FR-06), `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
+**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
 
 Upload trong Sprint 2 chỉ nhận PDF, nên `.docx` và `.md` hiện trả 415. FR-02 đầy đủ làm ở Sprint 3.
 
@@ -506,7 +506,11 @@ Nhóm chọn lưu tiến trình (`steps`), báo cáo (`report_markdown`) và tr�
 
 - **Tải lại cùng file:** unique `(collection_id, sha256)` ngăn bản trùng. API trả document đã có.
 - **Xử lý lại tài liệu:** worker chỉ nhận document đang `queued`, nên document `ready` không bị xử lý lại. Khi ghi kết quả, worker xóa chunk cũ của document rồi ghi chunk mới và `ready` trong cùng một transaction, nên một lượt retry không để lại chunk trùng hay trạng thái nửa vời.
-- **Xóa tài liệu hoặc bộ sưu tập:** CASCADE xóa chunk. Xóa bộ sưu tập còn xóa cả tác vụ nghiên cứu của nó.
+- **Xóa bộ sưu tập** (`DELETE /v1/collections/{collection_id}`, ERA-56): API làm theo thứ tự khóa dòng → lấy danh sách file → xóa → commit → xóa file. Chưa có endpoint xóa từng tài liệu.
+  - **Khóa dòng collection** (`SELECT … FOR UPDATE`, lọc `owner_id`; không phải chủ sở hữu thì 404). Upload chen ngang vì vậy chỉ có hai khả năng: đã commit trước, nên file của nó nằm trong danh sách cần xóa; hoặc phải chờ, rồi vi phạm khóa ngoại và nhận 404, file tạm được dọn. Không có file nào bị bỏ sót trên đĩa.
+  - **Xóa dữ liệu:** lấy `storage_path` của các document, rồi xóa collection. CASCADE xóa documents, chunks và research_jobs của nó; trích dẫn cũ trỏ tới chunk đã xóa nhận 404 (Mục 6.3).
+  - **Xóa file upload sau khi commit:** nếu transaction lỗi và rollback thì file vẫn còn, dữ liệu không mất. File đã mất sẵn hoặc xóa lỗi thì bỏ qua (`cleanup_file`), request vẫn trả 204.
+  - **Job đang chạy hoặc còn trong hàng đợi:** worker ingestion không tìm thấy document thì ném `LookupError` (lỗi vĩnh viễn, không retry); worker research thấy job không còn thì dừng mà không ghi gì (Mục 4.2).
 - **Migration:** Alembic (`backend/migrations/`). `0001_initial_schema` bật extension `vector` và tạo 5 bảng trên. `0002_document_attempts` thêm `documents.attempts` (dòng cũ nhận giá trị 0). API chạy `alembic upgrade head` khi khởi động. Số chiều vector (384) phải khớp `EMBEDDING_DIM` và model embedding.
 - **Index vector:** chưa có. Theo ADR-0009, ở quy mô 50–100 tài liệu nhóm dùng tìm kiếm chính xác (quét tuần tự), vừa đủ nhanh vừa làm mốc so sánh cho đánh giá. Chỉ thêm index xấp xỉ (HNSW) khi đo thấy độ trễ truy xuất không đạt NFR-03.
 - **Mốc thời gian của research job (chốt ở v1, làm ở Sprint 3):** thêm 2 cột `started_at`, `finished_at` (timestamptz, cho phép null) vào `research_jobs`, migration `0003` (R1). Không dùng `updated_at` để đo NFR-03 vì cột này đổi ở mọi lần ghi `steps`, và reconciler còn dùng nó để giữ chỗ (Mục 4.5).
