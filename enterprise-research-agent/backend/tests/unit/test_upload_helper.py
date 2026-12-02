@@ -18,6 +18,7 @@ from app.api import upload as upload_module
 from app.api.upload import (
     DOCX_MIME,
     MAX_FILENAME_LENGTH,
+    STREAM_CHUNK_BYTES,
     normalize_filename,
     promote_staged_file,
     stage_upload,
@@ -156,6 +157,25 @@ def test_stage_and_promote_valid_docx_and_markdown(
 
 MACRO_TYPES = '<Types ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/>'
 MACRO_DOCX = make_zip({"[Content_Types].xml": MACRO_TYPES, "word/document.xml": "<x/>"})
+CT = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{}</Types>'
+OVERRIDE = '<Override PartName="/word/{}.xml" ContentType="application/vnd.{}.main+xml"/>'
+WORD_TYPES = CT.format(
+    OVERRIDE.format("document", "openxmlformats-officedocument.wordprocessingml.document")
+)
+MISLABELED = CT.format(
+    OVERRIDE.format("document", "ms-word.document.macroEnabled")
+    + OVERRIDE.format("other", "openxmlformats-officedocument.wordprocessingml.document")
+)
+
+
+def docx_with(entries: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(make_docx_bytes())) as src, zipfile.ZipFile(buffer, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, entries.pop(item.filename, None) or src.read(item))
+        for name, data in entries.items():
+            dst.writestr(name, data)
+    return buffer.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -165,8 +185,12 @@ MACRO_DOCX = make_zip({"[Content_Types].xml": MACRO_TYPES, "word/document.xml": 
         ("legacy.docx", b"\xd0\xcf\x11\xe0" + b"\x00" * 64, 415),
         ("no-word.docx", make_zip({"[Content_Types].xml": DOCX_MIME + ".main+xml"}), 415),
         ("macro.docx", MACRO_DOCX, 415),
+        ("mislabeled.docx", docx_with({"[Content_Types].xml": MISLABELED}), 415),
+        ("vba.docx", docx_with({"word/vbaProject.bin": "VBA"}), 415),
+        ("doctype.docx", docx_with({"[Content_Types].xml": "<!DOCTYPE x>" + WORD_TYPES}), 415),
         ("truncated.docx", make_docx_bytes()[:200], 415),
         ("latin.md", "Café\n".encode("latin-1"), 415),
+        ("late-invalid.md", b"# T\n" + b"a" * STREAM_CHUNK_BYTES + b"\xff\xfe", 415),
         ("binary.md", b"# Title\x00\x01", 415),
         ("blank.md", b" \n\t\n", 422),
         ("bom-only.md", b"\xef\xbb\xbf", 422),

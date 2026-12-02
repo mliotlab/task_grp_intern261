@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 import pymupdf
 from fastapi import HTTPException, UploadFile, status
+from lxml import etree
 
 STREAM_CHUNK_BYTES = 64 * 1024  # 64 KB bounded memory buffer
 MAX_FILENAME_LENGTH = 255
@@ -21,7 +22,9 @@ PDF_MAGIC = b"%PDF-"
 ZIP_MAGIC = b"PK\x03\x04"
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-DOCX_MAIN_PART = b"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+DOCX_MAIN_PART = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+CONTENT_TYPES_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+XML_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
 MARKDOWN_MIME = "text/markdown"
 OCTET_STREAM = "application/octet-stream"
 UPLOAD_TYPES: dict[str, tuple[str, frozenset[str]]] = {
@@ -135,6 +138,16 @@ def _unsupported(message: str) -> HTTPException:
     return HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, message)
 
 
+def _docx_main_content_type(declared: bytes) -> str | None:
+    """Content type declared for /word/document.xml in [Content_Types].xml."""
+    if b"<!DOCTYPE" in declared:
+        return None
+    for override in etree.fromstring(declared, XML_PARSER).iter(f"{CONTENT_TYPES_NS}Override"):
+        if override.get("PartName", "").lower() == "/word/document.xml":
+            return override.get("ContentType")
+    return None
+
+
 def _verify_docx_content(path: Path, header: bytes) -> None:
     """Verify a ZIP-based Word document (not legacy, encrypted or macro-enabled), no zip bomb."""
     if not header.startswith(ZIP_MAGIC):
@@ -147,9 +160,11 @@ def _verify_docx_content(path: Path, header: bytes) -> None:
                 raise _unsupported("Invalid DOCX file: missing Word document part")
             if sum(info.file_size for info in infos.values()) > MAX_DOCX_UNCOMPRESSED_BYTES:
                 raise _unsupported("DOCX file expands beyond the allowed size")
+            if "word/vbaProject.bin" in infos:
+                raise _unsupported("Macro-enabled DOCX file is not supported")
             with archive.open(types) as types_file:
                 declared = types_file.read(1024 * 1024)
-            if DOCX_MAIN_PART not in declared:
+            if _docx_main_content_type(declared) != DOCX_MAIN_PART:
                 raise _unsupported("Invalid DOCX file: not a Word document")
     except HTTPException:
         raise
@@ -166,7 +181,8 @@ def _verify_markdown_content(path: Path) -> None:
             while chunk := file_obj.read(STREAM_CHUNK_BYTES):
                 if b"\x00" in chunk:
                     raise _unsupported("Invalid Markdown file: binary content")
-                has_text = has_text or bool(decoder.decode(chunk).strip())
+                decoded = decoder.decode(chunk)
+                has_text = has_text or bool(decoded.strip())
             decoder.decode(b"", final=True)
     except UnicodeDecodeError as exc:
         raise _unsupported("Invalid Markdown file: not UTF-8 text") from exc
