@@ -299,11 +299,13 @@ Contract đầy đủ nằm ở [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 
 | GET | `/v1/chunks/{chunk_id}` | – | 200 `ChunkOut {id, document_id, filename, page, section, text}` | 401, 404, 422 | FR-06 |
 | POST | `/v1/research` | `{question (10–2000), collection_id, web_search=false}` | 202 `{job_id, status}` | 401, 404, 422 | FR-03 |
 | GET | `/v1/research/{job_id}` | – | 200 `ResearchOut` | 401, 404, 422 | FR-04, FR-05 |
-| GET | `/v1/research` | `?q&limit&offset` | 200 `Page[ResearchOut]` | 401, 422 | FR-08 (Should) |
+| GET | `/v1/research` | `?q (≤200)&limit&offset` | 200 `Page[ResearchOut]` | 401, 422 | FR-08 (Should) |
 | POST | `/v1/research/{job_id}/cancel` | – | 200 `ResearchOut` | 401, 404, 409, 422 | FR-10 (Should) |
 | POST | `/v1/research/{job_id}/retry` | – | 202 `{job_id, status}` | 401, 404, 409, 422 | FR-10 (Should) |
 
-**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
+**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
+
+`GET /v1/research` (S3-02) chỉ trả tác vụ của người gọi, sắp xếp `created_at` giảm dần rồi `id` giảm dần để các trang không trùng hay sót khi nhiều tác vụ cùng thời điểm. `q` được bỏ khoảng trắng hai đầu; rỗng nghĩa là không lọc. Khi có `q`, API giữ tác vụ có `question` chứa chuỗi đó, không phân biệt hoa thường; `%` và `_` được hiểu theo nghĩa đen. Tìm kiếm vẫn phân biệt dấu tiếng Việt ("quan ly" không khớp "quản lý"). `total` đếm theo cùng bộ lọc.
 
 Upload nhận `.pdf`, `.docx`, `.md` (S3-04) và lưu `content_type` chuẩn (`application/pdf`, `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `text/markdown`) để worker chọn cách đọc. Worker đọc DOCX và Markdown ở S3-05.
 
@@ -541,6 +543,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | FR-05 | Báo cáo có đủ Tóm tắt / Các phát hiện / Kết luận. Mọi `citations[].chunk_id` nằm trong nguồn đã truy xuất từ bộ sưu tập của tác vụ | unit + integration | Đã có: `tests/unit/test_citations.py`, `test_hybrid_retrieval.py`, `test_research_worker.py` |
 | FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Một phần: trang Collections và upload (ERA-50), trang Research và panel nguồn (ERA-51), `GET /v1/chunks` (ERA-56, `tests/integration/test_chunks_api.py`) đã có. `e2e/tests/smoke.spec.ts` vẫn `test.skip` luồng chính, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Hoàn tất ở Sprint 3 |
 | FR-07 | 13 route cần đăng nhập × 9 kiểu token sai. User B gọi các endpoint với `id` của user A và nhận 404 | integration | Đã có (ERA-35): `tests/integration/test_ownership.py`; `GET /v1/chunks` có thêm `tests/integration/test_chunks_api.py` (ERA-56) |
+| FR-08 | `GET /v1/research` chỉ trả tác vụ của người gọi, phân trang đúng `total`, thứ tự ổn định khi trùng `created_at`, tìm theo câu hỏi không phân biệt hoa thường, `%`/`_` theo nghĩa đen | integration | Đã có (S3-02): `tests/integration/test_research_history_api.py` |
 | NFR-01 | Lấy mẫu ≥ 50 phần tử từ `research_jobs.citations`, chấm tay, mục tiêu ≥ 90% đúng | thủ công | Chưa: Sprint 3 |
 | NFR-02 | 30 câu hỏi có ý chính tham chiếu, LLM-as-judge, 10 mẫu chấm tay, mục tiêu ≥ 70% | eval | Một phần: `eval/run_eval.py`, `eval/datasets/v0/questions.jsonl` (15/30 câu) |
 | NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | Chưa đo: log thời gian ingestion đã có; `started_at` / `finished_at` và Locust làm ở Sprint 3 |
