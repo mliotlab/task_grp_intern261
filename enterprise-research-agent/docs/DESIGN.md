@@ -208,7 +208,7 @@ sequenceDiagram
     end
     U->>FE: Bấm trích dẫn [n]
     FE->>API: GET /v1/chunks/{chunk_id}
-    API-->>FE: filename, page, section, text (hiện trả 501, xem dưới)
+    API-->>FE: filename, page, section, text (404 nếu chunk không thuộc user hoặc tài liệu đã bị xóa)
 ```
 
 Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM qua adapter, mỗi lượt chạy gọi LLM tối đa một lần; LangGraph và agent tự quyết định số bước (ReAct) chưa dùng. Lỗi và retry theo quy tắc ở Mục 4.1. Chi tiết của từng bước:
@@ -217,7 +217,7 @@ Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM 
 - **Write** gọi LLM qua `workers/llm/` (`LLMAdapter.generate_answer`). Adapter Gemini có timeout 45 s mỗi request, chỉ tự thử lại 1 lần khi gặp 429 có thời gian chờ ngắn; chờ lâu hơn thì trả lỗi tạm thời để RQ lên lịch retry.
 - **Verify_citations** (`citations.py`) phân tích Markdown bằng `markdown-it` để không nhầm marker nằm trong code block hay link. Báo cáo phải có đúng 3 tiêu đề `## Tóm tắt`, `## Các phát hiện`, `## Kết luận` và ít nhất một trích dẫn hợp lệ, nếu không thì job `failed` không retry. Ngoại lệ là báo cáo từ chối chuẩn: khi không truy xuất được nguồn, hoặc model trả đúng câu `NO_EVIDENCE` ("Không đủ bằng chứng…"), worker ghi báo cáo 3 mục cố định với `citations = []` và job vẫn `succeeded`. Bước này chỉ kiểm tra trích dẫn trỏ đúng tới nguồn đã đưa cho LLM; việc nội dung có thật sự được nguồn hỗ trợ hay không được đo riêng bằng đánh giá (NFR-01, NFR-02).
 
-**`GET /v1/chunks/{chunk_id}` chưa làm:** endpoint đã có trong contract nhưng đang trả 501, nên frontend chưa mở được đoạn nguồn khi bấm trích dẫn. Hiện chưa có task nhận (Mục 11, R5).
+**`GET /v1/chunks/{chunk_id}`** (ERA-56): API join `chunks` với `documents` và lọc theo `owner_id`, chỉ đọc 6 cột trả về (không đọc `embedding` và `storage_path`). Chunk của user khác và chunk không tồn tại trả cùng lỗi 404 `Chunk not found`, nên người gọi không biết được chunk đó có tồn tại hay không (FR-07). Tài liệu bị xóa thì chunk bị xóa theo (CASCADE), nên trích dẫn cũ trỏ tới nó cũng nhận 404.
 
 ### 4.3 Luồng dữ liệu giữa các module
 
@@ -229,7 +229,7 @@ Bảng này là thỏa thuận giữa các module: **W** là module được ph�
 | `collections` | W / R | – | R |
 | `documents` | W (tạo, xóa) / R | W (`status`, `attempts`, `error`) | R (lọc theo bộ sưu tập, lấy `filename` cho trích dẫn) |
 | File gốc (volume uploads) | W (lưu) | R | – |
-| `chunks` | R (`GET /v1/chunks/{id}`, chưa làm) | W | R (truy xuất dense và BM25) |
+| `chunks` | R (`GET /v1/chunks/{id}`) | W | R (truy xuất dense và BM25) |
 | `research_jobs` | W (tạo) / R | – | W (`status`, `attempts`, `steps`, `report_markdown`, `citations`, `error`) |
 
 Frontend không truy cập trực tiếp bảng nào, mọi thứ đi qua API.
@@ -303,7 +303,7 @@ Contract đầy đủ nằm ở [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 
 | POST | `/v1/research/{job_id}/cancel` | – | 200 `ResearchOut` | 401, 404, 409, 422 | FR-10 (Should) |
 | POST | `/v1/research/{job_id}/retry` | – | 202 `{job_id, status}` | 401, 404, 409, 422 | FR-10 (Should) |
 
-**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `DELETE /v1/collections/{collection_id}` (FR-06), `GET /v1/chunks/{chunk_id}` (FR-06), `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
+**Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `DELETE /v1/collections/{collection_id}` (FR-06), `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
 
 Upload trong Sprint 2 chỉ nhận PDF, nên `.docx` và `.md` hiện trả 415. FR-02 đầy đủ làm ở Sprint 3.
 
@@ -535,8 +535,8 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | FR-02 | Tải PDF, chờ tới `ready`. File rỗng, hỏng, mã hóa, lớn hơn 20 MB hoặc sai loại bị từ chối. Tải trùng trả cùng `id` | unit + integration | Đã có cho PDF: `test_collections_documents_api.py`, `test_upload_helper.py`, `test_ingestion_retry.py`. DOCX/MD: Sprint 3 |
 | FR-03, FR-04 | `POST /v1/research` trả 202 + `job_id`, kể cả khi Redis lỗi. Polling thấy `queued → running → succeeded` và `steps` tăng dần | unit + integration | Đã có: `test_research_api.py`, `test_research_worker.py`, `test_pipeline_runner.py`, `test_research_pipeline.py` |
 | FR-05 | Báo cáo có đủ Tóm tắt / Các phát hiện / Kết luận. Mọi `citations[].chunk_id` nằm trong nguồn đã truy xuất từ bộ sưu tập của tác vụ | unit + integration | Đã có: `tests/unit/test_citations.py`, `test_hybrid_retrieval.py`, `test_research_worker.py` |
-| FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Một phần: trang Collections và upload đã có (ERA-50, `CollectionsPage.test.tsx`). Còn thiếu trang Research (ERA-51) và `GET /v1/chunks` (R5); `e2e/tests/smoke.spec.ts` vẫn `test.skip` luồng chính, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Hoàn tất ở Sprint 3 |
-| FR-07 | 13 route cần đăng nhập × 9 kiểu token sai. User B gọi các endpoint với `id` của user A và nhận 404 | integration | Đã có (ERA-35): `tests/integration/test_ownership.py` |
+| FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Một phần: trang Collections và upload (ERA-50), trang Research và panel nguồn (ERA-51), `GET /v1/chunks` (ERA-56, `tests/integration/test_chunks_api.py`) đã có. `e2e/tests/smoke.spec.ts` vẫn `test.skip` luồng chính, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Hoàn tất ở Sprint 3 |
+| FR-07 | 13 route cần đăng nhập × 9 kiểu token sai. User B gọi các endpoint với `id` của user A và nhận 404 | integration | Đã có (ERA-35): `tests/integration/test_ownership.py`; `GET /v1/chunks` có thêm `tests/integration/test_chunks_api.py` (ERA-56) |
 | NFR-01 | Lấy mẫu ≥ 50 phần tử từ `research_jobs.citations`, chấm tay, mục tiêu ≥ 90% đúng | thủ công | Chưa: Sprint 3 |
 | NFR-02 | 30 câu hỏi có ý chính tham chiếu, LLM-as-judge, 10 mẫu chấm tay, mục tiêu ≥ 70% | eval | Một phần: `eval/run_eval.py`, `eval/datasets/v0/questions.jsonl` (15/30 câu) |
 | NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | Chưa đo: log thời gian ingestion đã có; `started_at` / `finished_at` và Locust làm ở Sprint 3 |
@@ -579,7 +579,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | R2 | Worker chết giữa chừng, hoặc API chết sau khi ghi DB mà chưa enqueue: job bị kẹt | **Đã xử lý (ERA-55):** reconciler ở Mục 4.5, có test với worker RQ thật | R1 ✓ |
 | R3 | Requirement 9.5 yêu cầu phân trang và định dạng lỗi thống nhất | **Đã xử lý (ERA-8):** Mục 5.3, 5.4; frontend đã đọc `body.error` (ERA-49) | R1 + R4 ✓ |
 | R4 | Image backend không cài nhóm `embeddings` (sentence-transformers) nên không chạy được provider `local` trong Docker | **Đã xử lý (ERA-52):** target `worker` cài PyTorch và `.[embeddings]`, CI chạy smoke test với E5 thật (Mục 3.1, 8) | R4 ✓ |
-| R5 | `GET /v1/chunks/{chunk_id}` vẫn trả 501, nên người dùng chưa mở được đoạn nguồn khi bấm trích dẫn (FR-06, phần cuối của luồng FR-05) | **Đã giao:** R1 (Nguyễn Huỳnh Gia Bảo) làm ngay đầu Sprint 3, PR riêng; đã ghi trong cam kết Sprint 3 của WSR-S2. Endpoint đọc `chunks` join `documents` lọc theo `owner_id`, trả `ChunkOut`; chunk không thuộc user hoặc tài liệu đã bị xóa trả 404, frontend hiển thị "nguồn không còn tồn tại". ERA-51 (trang Research) đang cần | R1 |
+| R5 | `GET /v1/chunks/{chunk_id}` trả 501, nên người dùng chưa mở được đoạn nguồn khi bấm trích dẫn (FR-06, phần cuối của luồng FR-05) | **Đã xử lý (ERA-56):** endpoint đọc `chunks` join `documents` lọc theo `owner_id`, trả `ChunkOut`; chunk không thuộc user hoặc tài liệu đã bị xóa trả 404 (Mục 4.2). Còn phía frontend: `SourcesPanel` vẫn giữ nhánh xử lý 501 ("Source preview isn't available yet."); R4 bỏ nhánh này và hiển thị "nguồn không còn tồn tại" khi nhận 404 | R1 ✓, R4 |
 | R6 | Coverage backend 92% nhưng `fail_under = 0`, nên CI không chặn khi coverage giảm (NFR-07) | **Đã chốt:** nâng `fail_under` lên 70 trong Sprint 3 bằng PR riêng, vì exit criteria Sprint 3 yêu cầu coverage đạt NFR-07 | R4 |
 | R7 | Ingestion lưu `error` dạng `Tên lỗi: nội dung` (ví dụ `ValueError: No extractable text found in the document.`) từ nguyên văn exception; frontend (ERA-50, `userFacingError`) chỉ bỏ phần tên lỗi nên người dùng vẫn thấy thông báo kỹ thuật tiếng Anh, có thể lộ chi tiết nội bộ. Ingestion cũng chưa truyền `request_id` | **Đang mở.** Làm như research worker: backend lưu thông báo an toàn đã phân loại, gửi `meta.request_id` khi upload (Mục 4.1, 4.3). Sprint 3 | R1 + R2 |
 | R8 | Pipeline Sprint 2 chưa có `plan` và `extract`, nên câu hỏi phức tạp chỉ được truy xuất một lần với câu hỏi gốc | **Theo kế hoạch:** làm ở Sprint 3 (ADR-0010), đo trước và sau bằng `eval/` (NFR-02) | R3 |
