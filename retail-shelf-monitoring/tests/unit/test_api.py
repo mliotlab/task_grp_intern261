@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import services.api.main as api_main
 from services.api.main import (
@@ -282,6 +284,7 @@ def test_analyze_requires_image_and_store_id(
     [
         ("a.gif", b"GIF89a", "image/gif", 415, "UNSUPPORTED_FORMAT"),
         ("a.jpg", b"not an image", "image/jpeg", 422, "INVALID_IMAGE"),
+        ("a.jpg", b"", "image/jpeg", 422, "INVALID_IMAGE"),
         (
             "a.jpg",
             b"0" * (10 * 1024 * 1024 + 1),
@@ -299,7 +302,13 @@ def test_bad_inputs_return_standard_4xx(
     content_type: str,
     expected: int,
     code: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    repository, image_storage = fake_api_dependencies
+    runner = Mock()
+    decode = Mock()
+    app.dependency_overrides[get_analysis_runner] = lambda: runner
+    monkeypatch.setattr(cv2, "imdecode", decode)
     response = api_client.post(
         "/v1/analyze",
         files={"image": (filename, content, content_type)},
@@ -307,6 +316,109 @@ def test_bad_inputs_return_standard_4xx(
     )
     assert response.status_code == expected
     assert response.json()["error"]["code"] == code
+    decode.assert_not_called()
+    runner.assert_not_called()
+    assert not image_storage.saved
+    assert not repository.saved
+
+
+@pytest.mark.parametrize("decode_error", [False, True])
+def test_analyze_rejects_failed_decode(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    monkeypatch: pytest.MonkeyPatch,
+    decode_error: bool,
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    runner = Mock()
+    decode = Mock(
+        return_value=None, side_effect=cv2.error("decode failed") if decode_error else None
+    )
+    app.dependency_overrides[get_analysis_runner] = lambda: runner
+    monkeypatch.setattr(cv2, "imdecode", decode)
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": ("shelf.png", encode_png(), "image/png")},
+        data={"store_id": "S001"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_IMAGE"
+    decode.assert_called_once()
+    runner.assert_not_called()
+    assert not image_storage.saved
+    assert not repository.saved
+
+
+@pytest.mark.parametrize(("suffix", "mime"), [(".jpg", "image/jpeg"), (".png", "image/png")])
+@pytest.mark.parametrize("max_pixels", [255, 256])
+def test_analyze_checks_pixel_limit_before_decode(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    mime: str,
+    max_pixels: int,
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    app.dependency_overrides[get_settings] = lambda: Settings(max_image_pixels=max_pixels)
+    runner = Mock(wraps=app.dependency_overrides[get_analysis_runner]())
+    decode = Mock(wraps=cv2.imdecode)
+    app.dependency_overrides[get_analysis_runner] = lambda: runner
+    monkeypatch.setattr(cv2, "imdecode", decode)
+    success, encoded = cv2.imencode(suffix, np.zeros((16, 16, 3), dtype=np.uint8))
+    assert success
+
+    response = api_client.post(
+        "/v1/analyze",
+        files={"image": (f"shelf{suffix}", encoded.tobytes(), mime)},
+        data={"store_id": "S001"},
+    )
+
+    if max_pixels == 256:
+        assert response.status_code == 200
+        decode.assert_called_once()
+        runner.assert_called_once()
+        assert len(image_storage.saved) == len(repository.saved) == 1
+    else:
+        assert response.status_code == 413
+        assert response.json()["error"]["code"] == "IMAGE_TOO_LARGE"
+        decode.assert_not_called()
+        runner.assert_not_called()
+        assert not image_storage.saved
+        assert not repository.saved
+
+
+@pytest.mark.parametrize("pillow_limit", [100, 200])
+def test_analyze_rejects_unsafe_pillow_dimensions(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    monkeypatch: pytest.MonkeyPatch,
+    pillow_limit: int,
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    decode = Mock()
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", pillow_limit)
+    monkeypatch.setattr(cv2, "imdecode", decode)
+
+    def upload() -> int:
+        response = api_client.post(
+            "/v1/analyze",
+            files={"image": ("shelf.png", encode_png(), "image/png")},
+            data={"store_id": "S001"},
+        )
+        assert response.json()["error"]["code"] == "IMAGE_TOO_LARGE"
+        return response.status_code
+
+    if pillow_limit == 200:
+        with pytest.warns(Image.DecompressionBombWarning):
+            assert upload() == 413
+    else:
+        assert upload() == 413
+    decode.assert_not_called()
+    assert not image_storage.saved
+    assert not repository.saved
 
 
 def test_invalid_store_id_is_rejected(

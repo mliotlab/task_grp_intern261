@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import re
+import struct
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,6 +18,7 @@ import numpy as np
 from fastapi import Depends, FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from PIL import Image
 from sqlalchemy.orm import Session
 
 from shelfmon import __version__
@@ -102,6 +105,33 @@ def _error_response(status_code: int, code: str, message: str) -> JSONResponse:
     )
 
 
+def _decode_upload(image_bytes: bytes, max_pixels: int) -> np.ndarray:
+    invalid_message = "The uploaded image could not be decoded."
+    if not image_bytes:
+        raise APIError(422, "INVALID_IMAGE", invalid_message)
+
+    try:
+        with Image.open(BytesIO(image_bytes), formats=("JPEG", "PNG")) as header:
+            width, height = header.size
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+        raise APIError(413, "IMAGE_TOO_LARGE", "Image dimensions are unsafe.") from exc
+    except (EOFError, OSError, struct.error, SyntaxError, ValueError) as exc:
+        raise APIError(422, "INVALID_IMAGE", invalid_message) from exc
+
+    if width * height > max_pixels:
+        raise APIError(413, "IMAGE_TOO_LARGE", f"Image exceeds the {max_pixels} pixel limit.")
+    if Image.MAX_IMAGE_PIXELS is not None and width * height > Image.MAX_IMAGE_PIXELS:
+        raise APIError(413, "IMAGE_TOO_LARGE", "Image dimensions are unsafe.")
+
+    try:
+        decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error as exc:
+        raise APIError(422, "INVALID_IMAGE", invalid_message) from exc
+    if decoded is None:
+        raise APIError(422, "INVALID_IMAGE", invalid_message)
+    return decoded
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
@@ -166,9 +196,7 @@ def analyze(
             f"Image exceeds the {settings.max_upload_mb} MB limit.",
         )
 
-    decoded = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if decoded is None:
-        raise APIError(422, "INVALID_IMAGE", "The uploaded image could not be decoded.")
+    decoded = _decode_upload(image_bytes, settings.max_image_pixels)
 
     try:
         result = runner(decoded, store_id)
