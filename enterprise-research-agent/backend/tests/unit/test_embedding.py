@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import SecretStr
 
+from app.core.config import Settings
 from workers import embedding as embedding_module
 
 
@@ -200,8 +201,16 @@ def test_local_provider_adds_query_prefix(monkeypatch):
     assert model.inputs == ["query: hello"]
 
 
-def test_embed_query_uses_gemini_by_default(monkeypatch):
+def test_embed_query_uses_gemini_when_configured(monkeypatch):
     configure_embedding(monkeypatch, dimension=3)
     install_fake_client(monkeypatch, FakeEmbeddingModels(dimension=3))
 
     assert len(embedding_module.embed_query("hello")) == 3
+
+
+def test_default_embedding_provider_is_local(monkeypatch):
+    monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.embedding_provider == "local"
