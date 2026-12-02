@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from typing import Any
 
 from rank_bm25 import BM25Okapi
@@ -178,19 +179,24 @@ def _dense_search(
 # ============================================================
 
 
-def _bm25_search(
+@dataclass(frozen=True)
+class _BM25Index:
+    """BM25 index built from one authorized corpus."""
+
+    retriever: BM25Okapi
+    chunks: tuple[dict[str, Any], ...]
+    tokenized_documents: tuple[tuple[str, ...], ...]
+
+
+def _build_bm25_index(
     chunks: list[dict[str, Any]],
-    query: str,
-    candidate_k: int,
-) -> list[dict[str, Any]]:
-    """Retrieve candidates using BM25Okapi."""
+) -> _BM25Index | None:
+    """Build a BM25 index from the supplied corpus."""
 
-    query_tokens = _tokenize(query)
+    if not chunks:
+        return None
 
-    if not query_tokens or not chunks:
-        return []
-
-    # Tokenize all authorized documents.
+    # Tokenize each document exactly once during index construction.
     tokenized_documents = [_tokenize(chunk["text"]) for chunk in chunks]
 
     # Exclude documents without searchable tokens.
@@ -205,53 +211,85 @@ def _bm25_search(
     ]
 
     if not valid_documents:
-        return []
+        return None
 
-    valid_chunks, corpus = zip(
-        *valid_documents,
-        strict=True,
+    valid_chunks = tuple(chunk for chunk, _ in valid_documents)
+
+    corpus = [tokens for _, tokens in valid_documents]
+
+    retriever = BM25Okapi(corpus)
+
+    return _BM25Index(
+        retriever=retriever,
+        chunks=valid_chunks,
+        tokenized_documents=tuple(tuple(tokens) for tokens in corpus),
     )
 
-    valid_chunks = list(valid_chunks)
-    corpus = list(corpus)
 
-    # Build BM25 index for the authorized corpus.
-    bm25 = BM25Okapi(corpus)
+def _search_bm25_index(
+    index: _BM25Index | None,
+    query: str,
+    candidate_k: int,
+) -> list[dict[str, Any]]:
+    """Search an existing BM25 index without rebuilding the corpus."""
 
-    scores = bm25.get_scores(query_tokens)
+    query_tokens = _tokenize(query)
 
-    # Only keep chunks sharing at least one query token.
-    # A non-positive BM25 score does not necessarily mean no match.
+    if index is None or not query_tokens:
+        return []
+
+    scores = index.retriever.get_scores(query_tokens)
+
+    # Preserve ERA-39 behavior: only include documents
+    # sharing at least one token with the query.
     query_token_set = set(query_tokens)
 
     ranked_indices = [
-        index for index, tokens in enumerate(corpus) if query_token_set.intersection(tokens)
+        position
+        for position, tokens in enumerate(index.tokenized_documents)
+        if query_token_set.intersection(tokens)
     ]
 
     # Sort by BM25 score descending.
     # Use chunk_id as deterministic tie-breaker.
     ranked_indices.sort(
-        key=lambda index: (
-            -float(scores[index]),
-            valid_chunks[index]["chunk_id"],
+        key=lambda position: (
+            -float(scores[position]),
+            index.chunks[position]["chunk_id"],
         )
     )
 
     results: list[dict[str, Any]] = []
 
-    for rank, index in enumerate(
+    for rank, position in enumerate(
         ranked_indices[:candidate_k],
         start=1,
     ):
         results.append(
             {
-                **valid_chunks[index],
+                **index.chunks[position],
                 "bm25_rank": rank,
-                "bm25_score": round(float(scores[index]), 6),
+                "bm25_score": round(float(scores[position]), 6),
             }
         )
 
     return results
+
+
+def _bm25_search(
+    chunks: list[dict[str, Any]],
+    query: str,
+    candidate_k: int,
+) -> list[dict[str, Any]]:
+    """Backward-compatible BM25 search for a single query."""
+
+    index = _build_bm25_index(chunks)
+
+    return _search_bm25_index(
+        index=index,
+        query=query,
+        candidate_k=candidate_k,
+    )
 
 
 # ============================================================
@@ -328,11 +366,50 @@ def retrieve_hybrid(
     candidate_k: int | None = None,
     rrf_k: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Retrieve evidence using Dense Search + BM25 + RRF."""
+    """Backward-compatible single-query Hybrid Retrieval."""
+
+    results_by_question = retrieve_hybrid_many(
+        questions=[question],
+        collection_id=collection_id,
+        owner_id=owner_id,
+        top_k=top_k,
+        candidate_k=candidate_k,
+        rrf_k=rrf_k,
+    )
+
+    return results_by_question[0]
+
+
+# ============================================================
+# Step 8: Multi-query Hybrid Retrieval (ERA-61)
+# ============================================================
+
+
+def retrieve_hybrid_many(
+    questions: list[str],
+    collection_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    top_k: int | None = None,
+    candidate_k: int | None = None,
+    rrf_k: int | None = None,
+) -> list[list[dict[str, Any]]]:
+    """Retrieve Hybrid Top-K evidence for multiple questions.
+
+    The corpus and BM25 index are shared across all questions.
+    Each question retains its own Dense, BM25 and RRF ranking.
+    """
 
     # 1. Validate inputs.
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError("Question must not be empty.")
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("Questions must be a non-empty list.")
+
+    normalized_questions: list[str] = []
+
+    for question in questions:
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError("Questions must not contain empty values.")
+
+        normalized_questions.append(question.strip())
 
     if not isinstance(collection_id, uuid.UUID):
         raise ValueError("Invalid collection_id.")
@@ -340,45 +417,48 @@ def retrieve_hybrid(
     if not isinstance(owner_id, uuid.UUID):
         raise ValueError("Invalid owner_id.")
 
-    # 2. Resolve parameters from Settings or explicit arguments.
+    # 2. Resolve retrieval parameters once.
     top_k, candidate_k, rrf_k = _resolve_retrieval_params(
         top_k=top_k,
         candidate_k=candidate_k,
         rrf_k=rrf_k,
     )
 
-    question = question.strip()
-
-    # 3. Load the authorized corpus.
+    # 3. Load authorized corpus once.
     authorized_chunks = _load_authorized_chunks(
         collection_id=collection_id,
         owner_id=owner_id,
     )
 
     if not authorized_chunks:
-        return []
+        return [[] for _ in normalized_questions]
 
-    # 5. Dense Retrieval.
-    dense_results = _dense_search(
-        question=question,
-        collection_id=collection_id,
-        owner_id=owner_id,
-        candidate_k=candidate_k,
-    )
+    # 4. Build BM25 index once for the shared corpus.
+    bm25_index = _build_bm25_index(authorized_chunks)
 
-    # 6. BM25 Retrieval.
-    bm25_results = _bm25_search(
-        chunks=authorized_chunks,
-        query=question,
-        candidate_k=candidate_k,
-    )
+    # 5. Retrieve independently for each question.
+    results_by_question: list[list[dict[str, Any]]] = []
 
-    # 7. Merge both rankings using RRF.
-    fused_results = _reciprocal_rank_fusion(
-        dense_results=dense_results,
-        bm25_results=bm25_results,
-        rrf_k=rrf_k,
-    )
+    for question in normalized_questions:
+        dense_results = _dense_search(
+            question=question,
+            collection_id=collection_id,
+            owner_id=owner_id,
+            candidate_k=candidate_k,
+        )
 
-    # 8. Return final Top-K.
-    return fused_results[:top_k]
+        bm25_results = _search_bm25_index(
+            index=bm25_index,
+            query=question,
+            candidate_k=candidate_k,
+        )
+
+        fused_results = _reciprocal_rank_fusion(
+            dense_results=dense_results,
+            bm25_results=bm25_results,
+            rrf_k=rrf_k,
+        )
+
+        results_by_question.append(fused_results[:top_k])
+
+    return results_by_question
