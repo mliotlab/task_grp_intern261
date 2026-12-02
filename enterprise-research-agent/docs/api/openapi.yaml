@@ -268,8 +268,8 @@ paths:
       tags:
       - collections
       summary: Delete Collection
-      description: 'TODO(FR-07): return 404 (not 403) for collections owned by someone
-        else.'
+      description: Delete an owned collection with its documents, chunks, research
+        jobs and uploaded files.
       operationId: delete_collection_v1_collections__collection_id__delete
       security:
       - HTTPBearer: []
