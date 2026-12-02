@@ -534,3 +534,92 @@ def test_retrieve_hybrid_propagates_authorization_error(monkeypatch):
             collection_id=collection_id,
             owner_id=owner_id,
         )
+
+
+def test_retrieve_hybrid_many_reuses_bm25_index(monkeypatch):
+    collection_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+
+    mock_settings(monkeypatch)
+
+    chunks = [
+        {
+            "chunk_id": "A",
+            "document_id": "doc-A",
+            "filename": "auth.pdf",
+            "ordinal": 0,
+            "text": "MFA authentication protects user accounts.",
+            "page": 1,
+            "section": "Authentication",
+        },
+        {
+            "chunk_id": "B",
+            "document_id": "doc-B",
+            "filename": "access.pdf",
+            "ordinal": 0,
+            "text": "Access control manages user permissions.",
+            "page": 2,
+            "section": "Access Control",
+        },
+    ]
+
+    calls = {
+        "load": 0,
+        "build": 0,
+        "dense": 0,
+        "search": 0,
+    }
+
+    used_indices = []
+
+    def fake_load(**kwargs):
+        calls["load"] += 1
+        return chunks
+
+    original_build = retrieval._build_bm25_index
+
+    def tracked_build(corpus):
+        calls["build"] += 1
+        return original_build(corpus)
+
+    original_search = retrieval._search_bm25_index
+
+    def tracked_search(index, query, candidate_k):
+        calls["search"] += 1
+        used_indices.append(index)
+        return original_search(index, query, candidate_k)
+
+    def fake_dense(**kwargs):
+        calls["dense"] += 1
+        return []
+
+    monkeypatch.setattr(retrieval, "_load_authorized_chunks", fake_load)
+    monkeypatch.setattr(retrieval, "_build_bm25_index", tracked_build)
+    monkeypatch.setattr(retrieval, "_search_bm25_index", tracked_search)
+    monkeypatch.setattr(retrieval, "_dense_search", fake_dense)
+
+    results = retrieval.retrieve_hybrid_many(
+        questions=[
+            "What is MFA authentication?",
+            "How does access control work?",
+        ],
+        collection_id=collection_id,
+        owner_id=owner_id,
+        top_k=2,
+        candidate_k=2,
+        rrf_k=60,
+    )
+
+    assert calls == {
+        "load": 1,
+        "build": 1,
+        "dense": 2,
+        "search": 2,
+    }
+
+    assert len(used_indices) == 2
+    assert used_indices[0] is used_indices[1]
+
+    assert len(results) == 2
+    assert results[0]
+    assert results[1]
