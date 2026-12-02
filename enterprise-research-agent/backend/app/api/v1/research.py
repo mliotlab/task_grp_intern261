@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
@@ -152,13 +152,37 @@ def get_research(
     return _out(db, job)
 
 
-@router.get("", response_model=Page[ResearchOut])
+@router.get(
+    "",
+    response_model=Page[ResearchOut],
+    description="List research jobs owned by the caller, newest first. `q` keeps jobs whose "
+    "question contains the text, ignoring case; blank `q` means no filter.",
+)
 def list_research(
-    q: str | None = Query(default=None, description="Search in questions (FR-08)"),
+    q: str | None = Query(default=None, max_length=200, description="Search in questions (FR-08)"),
     page: PageParams = Depends(page_params),
     user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> Page[ResearchOut]:
-    raise not_implemented("FR-08")
+    filters = [ResearchJob.owner_id == user.id]
+    term = (q or "").strip()
+    if term:
+        filters.append(ResearchJob.question.icontains(term, autoescape=True))
+
+    total = db.scalar(select(func.count()).select_from(ResearchJob).where(*filters)) or 0
+    jobs = db.scalars(
+        select(ResearchJob)
+        .where(*filters)
+        .order_by(ResearchJob.created_at.desc(), ResearchJob.id.desc())
+        .offset(page.offset)
+        .limit(page.limit)
+    ).all()
+    return Page[ResearchOut](
+        items=[_out(db, job) for job in jobs],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
 
 
 @router.post(

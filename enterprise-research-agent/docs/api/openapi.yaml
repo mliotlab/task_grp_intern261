@@ -692,6 +692,8 @@ paths:
       tags:
       - research
       summary: List Research
+      description: List research jobs owned by the caller, newest first. `q` keeps
+        jobs whose question contains the text, ignoring case; blank `q` means no filter.
       operationId: list_research_v1_research_get
       security:
       - HTTPBearer: []
@@ -702,6 +704,7 @@ paths:
         schema:
           anyOf:
           - type: string
+            maxLength: 200
           - type: 'null'
           description: Search in questions (FR-08)
           title: Q
