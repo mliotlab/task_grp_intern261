@@ -2,6 +2,7 @@
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -414,6 +415,7 @@ def test_retrieve_hybrid_combines_dense_and_bm25(monkeypatch):
     chunks = [
         make_chunk("A", "MFA authentication"),
         make_chunk("B", "Access control"),
+        make_chunk("C", "Access control policy"),
     ]
 
     dense_results = [
@@ -456,7 +458,13 @@ def test_retrieve_hybrid_combines_dense_and_bm25(monkeypatch):
 
     monkeypatch.setattr(
         retrieval,
-        "_bm25_search",
+        "_build_bm25_index",
+        lambda chunks: object(),
+    )
+
+    monkeypatch.setattr(
+        retrieval,
+        "_search_bm25_index",
         lambda **kwargs: bm25_results,
     )
 
@@ -623,3 +631,43 @@ def test_retrieve_hybrid_many_reuses_bm25_index(monkeypatch):
     assert len(results) == 2
     assert results[0]
     assert results[1]
+
+
+def test_retrieve_hybrid_delegates_to_many(monkeypatch):
+    collection_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+
+    expected = [
+        [
+            {"chunk_id": "chunk-1"},
+            {"chunk_id": "chunk-2"},
+        ]
+    ]
+
+    retrieve_many = Mock(return_value=expected)
+
+    monkeypatch.setattr(
+        retrieval,
+        "retrieve_hybrid_many",
+        retrieve_many,
+    )
+
+    result = retrieval.retrieve_hybrid(
+        question="How does PEP work?",
+        collection_id=collection_id,
+        owner_id=owner_id,
+        top_k=5,
+        candidate_k=20,
+        rrf_k=60,
+    )
+
+    retrieve_many.assert_called_once_with(
+        questions=["How does PEP work?"],
+        collection_id=collection_id,
+        owner_id=owner_id,
+        top_k=5,
+        candidate_k=20,
+        rrf_k=60,
+    )
+
+    assert result == expected[0]

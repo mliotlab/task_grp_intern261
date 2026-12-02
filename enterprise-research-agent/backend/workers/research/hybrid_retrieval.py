@@ -366,60 +366,18 @@ def retrieve_hybrid(
     candidate_k: int | None = None,
     rrf_k: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Retrieve evidence using Dense Search + BM25 + RRF."""
+    """Backward-compatible single-query Hybrid Retrieval."""
 
-    # 1. Validate inputs.
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError("Question must not be empty.")
-
-    if not isinstance(collection_id, uuid.UUID):
-        raise ValueError("Invalid collection_id.")
-
-    if not isinstance(owner_id, uuid.UUID):
-        raise ValueError("Invalid owner_id.")
-
-    # 2. Resolve parameters from Settings or explicit arguments.
-    top_k, candidate_k, rrf_k = _resolve_retrieval_params(
+    results_by_question = retrieve_hybrid_many(
+        questions=[question],
+        collection_id=collection_id,
+        owner_id=owner_id,
         top_k=top_k,
         candidate_k=candidate_k,
         rrf_k=rrf_k,
     )
 
-    question = question.strip()
-
-    # 3. Load the authorized corpus.
-    authorized_chunks = _load_authorized_chunks(
-        collection_id=collection_id,
-        owner_id=owner_id,
-    )
-
-    if not authorized_chunks:
-        return []
-
-    # 5. Dense Retrieval.
-    dense_results = _dense_search(
-        question=question,
-        collection_id=collection_id,
-        owner_id=owner_id,
-        candidate_k=candidate_k,
-    )
-
-    # 6. BM25 Retrieval.
-    bm25_results = _bm25_search(
-        chunks=authorized_chunks,
-        query=question,
-        candidate_k=candidate_k,
-    )
-
-    # 7. Merge both rankings using RRF.
-    fused_results = _reciprocal_rank_fusion(
-        dense_results=dense_results,
-        bm25_results=bm25_results,
-        rrf_k=rrf_k,
-    )
-
-    # 8. Return final Top-K.
-    return fused_results[:top_k]
+    return results_by_question[0]
 
 
 # ============================================================
