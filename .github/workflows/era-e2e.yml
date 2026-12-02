@@ -1,34 +1,124 @@
 name: ERA E2E (Playwright)
 
-# Enabled from Sprint 3. Runs the full stack with Docker Compose and executes Playwright tests.
 on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["enterprise-research-agent/frontend/**", "enterprise-research-agent/e2e/**", "enterprise-research-agent/backend/**", "enterprise-research-agent/docker-compose*.yml", "enterprise-research-agent/.env.example", ".github/workflows/era-e2e.yml"]
   workflow_dispatch:
+    inputs:
+      require_source_preview:
+        description: "Require FR-06 source passage retrieval (after ERA-56 is implemented)"
+        type: boolean
+        default: false
   schedule:
-    - cron: "0 19 * * 1-5"   # 02:00 Asia/Ho_Chi_Minh, weekdays
+    - cron: "0 19 * * 1-5"   # 02:00 UTC+7 on the following day
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: era-e2e-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  e2e:
+  changes:
+    name: ERA E2E - detect changes
     runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            relevant:
+              - 'enterprise-research-agent/frontend/**'
+              - 'enterprise-research-agent/e2e/**'
+              - 'enterprise-research-agent/backend/**'
+              - 'enterprise-research-agent/docker-compose*.yml'
+              - 'enterprise-research-agent/.env.example'
+              - '.github/workflows/era-e2e.yml'
+
+  e2e:
+    name: ERA E2E - Browser golden path
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: enterprise-research-agent
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.e2e.yml
+      COMPOSE_PROJECT_NAME: era-e2e
+      POSTGRES_PORT: "55433"
+      REDIS_PORT: "56380"
+      API_PORT: "18001"
+      FRONTEND_PORT: "15174"
+      VITE_API_URL: http://127.0.0.1:18001
+      CORS_ORIGINS: '["http://127.0.0.1:15174"]'
+      E2E_BASE_URL: http://127.0.0.1:15174
+      E2E_REQUIRE_SOURCE_PREVIEW: ${{ inputs.require_source_preview && 'true' || 'false' }}
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: local
+      LOCAL_EMBEDDING_MODEL: intfloat/multilingual-e5-small
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: "22" }
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: enterprise-research-agent/e2e/package-lock.json
       - run: cp .env.example .env
-      - run: docker compose up -d --build --wait
-      - working-directory: enterprise-research-agent/e2e
+      - name: Install browser test dependencies
+        working-directory: enterprise-research-agent/e2e
         run: |
-          npm install
+          npm ci
+          npm run typecheck
           npx playwright install --with-deps chromium
-          npx playwright test
-        env:
-          E2E_BASE_URL: http://localhost:5173
-      - if: always()
+      - name: Build and start the real stack
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 300
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$E2E_BASE_URL/"
+      - name: Download E5 before timing UI ingestion
+        timeout-minutes: 10
+        run: >-
+          docker compose exec -T worker-ingestion python -c
+          'import os; from sentence_transformers import SentenceTransformer;
+          SentenceTransformer(os.environ["LOCAL_EMBEDDING_MODEL"])'
+      - name: Run Playwright against the real stack
+        working-directory: enterprise-research-agent/e2e
+        run: npm test
+      - name: Summarize browser coverage
+        if: always()
+        working-directory: enterprise-research-agent/e2e
+        run: |
+          if [ -f test-results/results.json ]; then
+            node - <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          const {stats} = require('./test-results/results.json');
+          console.log('### ERA-52 Part B — real Docker stack');
+          console.log(`Passed: ${stats.expected}; failed: ${stats.unexpected}; flaky: ${stats.flaky}; skipped: ${stats.skipped}.`);
+          console.log('Source preview is marked fixme only for HTTP 501 until ERA-56 is available. A skipped preview does not complete FR-06.');
+          console.log('Use require_source_preview=true on a manual run to require that endpoint. See the HTML report for each step.');
+          NODE
+          fi
+      - name: Upload browser report, traces and screenshots
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
-          path: enterprise-research-agent/e2e/playwright-report/
-      - if: always()
+          name: era-e2e-report
+          path: |
+            enterprise-research-agent/e2e/playwright-report/
+            enterprise-research-agent/e2e/test-results/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Dump stack logs on failure
+        if: failure()
+        run: docker compose ps -a && docker compose logs --no-color --tail=200
+      - name: Stop the isolated stack
+        if: always()
         run: docker compose down -v

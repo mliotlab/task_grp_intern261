@@ -112,6 +112,13 @@ Verifies the backend-only Walking Skeleton inside Docker via REST API (does not 
    docker compose stop    # keep DB data (use `docker compose down -v` only to wipe volumes)
    ```
 
+### Frontend end-to-end tests (ERA-52 Part B)
+
+Playwright drives registration/login, collection creation, PDF upload/ingestion, research and
+citation display against the Docker stack. Source-passage retrieval has a separately reported
+dependency on ERA-56 while its API returns 501. See [`e2e/README.md`](e2e/README.md) for real-stack
+and frontend-only local commands, CI artifacts and the strict source-preview option.
+
 Quality gates:
 
 ```bash
