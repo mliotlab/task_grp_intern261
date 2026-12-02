@@ -1,0 +1,27 @@
+{
+  "benchmark": "ERA-61 PostgreSQL authorized chunk loading",
+  "generated_at": "2026-12-02T17:43:04.924313+00:00",
+  "loader": "_load_authorized_chunks(collection_id, owner_id)",
+  "methodology": {
+    "warmup": "One complete loader call, excluded from measurements.",
+    "timing": "Wall-clock time measured around the production loader.",
+    "summary": "Median across repeated measurements.",
+    "scope": "Includes database session creation, ownership verification, SQL query, row fetching, and conversion to Python dictionaries.",
+    "embedding": "Embeddings are stored to satisfy the schema but are not selected by the loader."
+  },
+  "result": {
+    "chunk_count": 30000,
+    "repeats": 5,
+    "warmup_runs": 1,
+    "median_loading_time_ms": 2503.418,
+    "min_loading_time_ms": 1530.153,
+    "max_loading_time_ms": 4639.413,
+    "individual_timings_ms": [
+      1530.153,
+      2984.075,
+      2503.418,
+      4639.413,
+      2496.398
+    ]
+  }
+}

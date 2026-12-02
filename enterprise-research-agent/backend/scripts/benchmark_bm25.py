@@ -61,11 +61,7 @@ def build_synthetic_corpus(
     """Generate one synthetic document represented by multiple chunks."""
 
     all_tokens = list(
-        dict.fromkeys(
-            token
-            for query in queries
-            for token in _tokenize(query["question"])
-        )
+        dict.fromkeys(token for query in queries for token in _tokenize(query["question"]))
     )
 
     if not all_tokens:
@@ -79,8 +75,7 @@ def build_synthetic_corpus(
 
         # Rotate through the evaluation vocabulary to vary chunk content.
         extra_tokens = [
-            all_tokens[(index * 13 + offset * 7) % len(all_tokens)]
-            for offset in range(30)
+            all_tokens[(index * 13 + offset * 7) % len(all_tokens)] for offset in range(30)
         ]
 
         text = (
@@ -178,13 +173,9 @@ def assert_same_results(
     if len(baseline) != len(optimized):
         raise AssertionError("Number of query result groups differs.")
 
-    for query_index, (old_results, new_results) in enumerate(
-        zip(baseline, optimized, strict=True)
-    ):
+    for query_index, (old_results, new_results) in enumerate(zip(baseline, optimized, strict=True)):
         if len(old_results) != len(new_results):
-            raise AssertionError(
-                f"Result count differs for query {query_index}."
-            )
+            raise AssertionError(f"Result count differs for query {query_index}.")
 
         for old, new in zip(old_results, new_results, strict=True):
             for key in ("chunk_id", "bm25_rank", "bm25_score"):
@@ -218,9 +209,7 @@ def benchmark_configuration(
     optimized_total_times = []
 
     for _ in range(repeats):
-        baseline_results, baseline_ms = run_baseline(
-            corpus, questions, candidate_k
-        )
+        baseline_results, baseline_ms = run_baseline(corpus, questions, candidate_k)
 
         (
             optimized_results,
@@ -239,17 +228,9 @@ def benchmark_configuration(
     baseline_median = statistics.median(baseline_times)
     optimized_median = statistics.median(optimized_total_times)
 
-    speedup = (
-        baseline_median / optimized_median
-        if optimized_median > 0
-        else None
-    )
+    speedup = baseline_median / optimized_median if optimized_median > 0 else None
 
-    reduction_pct = (
-        (1 - optimized_median / baseline_median) * 100
-        if baseline_median > 0
-        else None
-    )
+    reduction_pct = (1 - optimized_median / baseline_median) * 100 if baseline_median > 0 else None
 
     return {
         "chunk_count": len(corpus),
@@ -262,34 +243,24 @@ def benchmark_configuration(
         },
         "optimized": {
             "index_build_count": 1,
-            "index_build_time_ms_median": round(
-                statistics.median(optimized_build_times), 3
-            ),
-            "search_time_ms_median": round(
-                statistics.median(optimized_search_times), 3
-            ),
+            "index_build_time_ms_median": round(statistics.median(optimized_build_times), 3),
+            "search_time_ms_median": round(statistics.median(optimized_search_times), 3),
             "total_bm25_time_ms_median": round(optimized_median, 3),
         },
         "speedup": round(speedup, 3) if speedup is not None else None,
-        "time_reduction_pct": (
-            round(reduction_pct, 2)
-            if reduction_pct is not None
-            else None
-        ),
+        "time_reduction_pct": (round(reduction_pct, 2) if reduction_pct is not None else None),
         "results_identical": True,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Benchmark BM25 index rebuilding vs. reuse."
-    )
+    parser = argparse.ArgumentParser(description="Benchmark BM25 index rebuilding vs. reuse.")
 
     parser.add_argument(
         "--sizes",
         nargs="+",
         type=int,
-        default=[100, 1000, 5000],
+        default=[100, 1000, 5000, 30000],
     )
     parser.add_argument(
         "--query-counts",
@@ -310,13 +281,8 @@ def main() -> None:
 
     query_records = load_queries()
 
-    if any(
-        count <= 0 or count > len(query_records)
-        for count in args.query_counts
-    ):
-        parser.error(
-            f"query-counts must be between 1 and {len(query_records)}."
-        )
+    if any(count <= 0 or count > len(query_records) for count in args.query_counts):
+        parser.error(f"query-counts must be between 1 and {len(query_records)}.")
 
     results = []
 
@@ -326,10 +292,7 @@ def main() -> None:
         corpus = build_synthetic_corpus(chunk_count, query_records)
 
         for query_count in args.query_counts:
-            print(
-                f"Benchmarking {chunk_count} chunks, "
-                f"{query_count} queries..."
-            )
+            print(f"Benchmarking {chunk_count} chunks, {query_count} queries...")
 
             result = benchmark_configuration(
                 corpus=corpus,
@@ -340,17 +303,9 @@ def main() -> None:
 
             results.append(result)
 
-            print(
-                f"  Baseline:  "
-                f"{result['baseline']['total_bm25_time_ms_median']:.3f} ms"
-            )
-            print(
-                f"  Optimized: "
-                f"{result['optimized']['total_bm25_time_ms_median']:.3f} ms"
-            )
-            print(
-                f"  Speedup:   {result['speedup']}x"
-            )
+            print(f"  Baseline:  {result['baseline']['total_bm25_time_ms_median']:.3f} ms")
+            print(f"  Optimized: {result['optimized']['total_bm25_time_ms_median']:.3f} ms")
+            print(f"  Speedup:   {result['speedup']}x")
 
     report = {
         "benchmark": "ERA-61 BM25 index reuse",
@@ -359,8 +314,7 @@ def main() -> None:
             "type": "synthetic",
             "document_count": 1,
             "description": (
-                "One synthetic technical reference document "
-                "represented by multiple chunks."
+                "One synthetic technical reference document represented by multiple chunks."
             ),
             "target_chunk_tokens": TARGET_CHUNK_TOKENS,
             "query_source": "eval/datasets/v0/questions.jsonl",
@@ -369,10 +323,7 @@ def main() -> None:
             "baseline": "Build BM25 index separately for every query.",
             "optimized": "Build BM25 index once and reuse for all queries.",
             "timing": "Median wall-clock time after one warm-up.",
-            "correctness": (
-                "Baseline and optimized BM25 rankings and scores "
-                "must be identical."
-            ),
+            "correctness": ("Baseline and optimized BM25 rankings and scores must be identical."),
             "excluded": [
                 "PostgreSQL loading",
                 "Dense retrieval",

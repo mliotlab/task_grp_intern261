@@ -1,6 +1,6 @@
 {
   "benchmark": "ERA-61 BM25 index reuse",
-  "generated_at": "2026-12-02T08:40:32.556061+00:00",
+  "generated_at": "2026-12-02T15:27:21.171789+00:00",
   "corpus": {
     "type": "synthetic",
     "document_count": 1,
@@ -22,288 +22,60 @@
   },
   "results": [
     {
-      "chunk_count": 100,
+      "chunk_count": 30000,
       "query_count": 1,
       "candidate_k": 20,
-      "repeats": 5,
+      "repeats": 3,
       "baseline": {
         "index_build_count": 1,
-        "total_bm25_time_ms_median": 5.85
+        "total_bm25_time_ms_median": 10761.591
       },
       "optimized": {
         "index_build_count": 1,
-        "index_build_time_ms_median": 4.995,
-        "search_time_ms_median": 0.496,
-        "total_bm25_time_ms_median": 5.485
+        "index_build_time_ms_median": 9332.805,
+        "search_time_ms_median": 1225.017,
+        "total_bm25_time_ms_median": 10256.788
       },
-      "speedup": 1.067,
-      "time_reduction_pct": 6.24,
+      "speedup": 1.049,
+      "time_reduction_pct": 4.69,
       "results_identical": true
     },
     {
-      "chunk_count": 100,
-      "query_count": 3,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 3,
-        "total_bm25_time_ms_median": 17.563
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 5.044,
-        "search_time_ms_median": 1.881,
-        "total_bm25_time_ms_median": 6.924
-      },
-      "speedup": 2.536,
-      "time_reduction_pct": 60.57,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 100,
+      "chunk_count": 30000,
       "query_count": 5,
       "candidate_k": 20,
-      "repeats": 5,
+      "repeats": 3,
       "baseline": {
         "index_build_count": 5,
-        "total_bm25_time_ms_median": 30.68
+        "total_bm25_time_ms_median": 66371.282
       },
       "optimized": {
         "index_build_count": 1,
-        "index_build_time_ms_median": 5.156,
-        "search_time_ms_median": 3.452,
-        "total_bm25_time_ms_median": 8.608
+        "index_build_time_ms_median": 9555.237,
+        "search_time_ms_median": 8075.979,
+        "total_bm25_time_ms_median": 17511.123
       },
-      "speedup": 3.564,
-      "time_reduction_pct": 71.94,
+      "speedup": 3.79,
+      "time_reduction_pct": 73.62,
       "results_identical": true
     },
     {
-      "chunk_count": 100,
-      "query_count": 10,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 10,
-        "total_bm25_time_ms_median": 57.886
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 5.032,
-        "search_time_ms_median": 5.942,
-        "total_bm25_time_ms_median": 10.951
-      },
-      "speedup": 5.286,
-      "time_reduction_pct": 81.08,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 100,
+      "chunk_count": 30000,
       "query_count": 15,
       "candidate_k": 20,
-      "repeats": 5,
+      "repeats": 3,
       "baseline": {
         "index_build_count": 15,
-        "total_bm25_time_ms_median": 87.173
+        "total_bm25_time_ms_median": 124896.57
       },
       "optimized": {
         "index_build_count": 1,
-        "index_build_time_ms_median": 5.016,
-        "search_time_ms_median": 9.102,
-        "total_bm25_time_ms_median": 14.116
+        "index_build_time_ms_median": 7521.833,
+        "search_time_ms_median": 16849.351,
+        "total_bm25_time_ms_median": 24371.184
       },
-      "speedup": 6.176,
-      "time_reduction_pct": 83.81,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 1000,
-      "query_count": 1,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 1,
-        "total_bm25_time_ms_median": 57.807
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 51.515,
-        "search_time_ms_median": 4.011,
-        "total_bm25_time_ms_median": 55.526
-      },
-      "speedup": 1.041,
-      "time_reduction_pct": 3.95,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 1000,
-      "query_count": 3,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 3,
-        "total_bm25_time_ms_median": 176.862
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 51.627,
-        "search_time_ms_median": 14.956,
-        "total_bm25_time_ms_median": 66.4
-      },
-      "speedup": 2.664,
-      "time_reduction_pct": 62.46,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 1000,
-      "query_count": 5,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 5,
-        "total_bm25_time_ms_median": 294.416
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 51.278,
-        "search_time_ms_median": 25.231,
-        "total_bm25_time_ms_median": 77.25
-      },
-      "speedup": 3.811,
-      "time_reduction_pct": 73.76,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 1000,
-      "query_count": 10,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 10,
-        "total_bm25_time_ms_median": 596.654
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 51.056,
-        "search_time_ms_median": 45.64,
-        "total_bm25_time_ms_median": 96.509
-      },
-      "speedup": 6.182,
-      "time_reduction_pct": 83.83,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 1000,
-      "query_count": 15,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 15,
-        "total_bm25_time_ms_median": 880.81
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 51.04,
-        "search_time_ms_median": 68.691,
-        "total_bm25_time_ms_median": 119.569
-      },
-      "speedup": 7.367,
-      "time_reduction_pct": 86.43,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 5000,
-      "query_count": 1,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 1,
-        "total_bm25_time_ms_median": 318.354
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 279.738,
-        "search_time_ms_median": 27.512,
-        "total_bm25_time_ms_median": 307.786
-      },
-      "speedup": 1.034,
-      "time_reduction_pct": 3.32,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 5000,
-      "query_count": 3,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 3,
-        "total_bm25_time_ms_median": 963.278
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 272.939,
-        "search_time_ms_median": 92.268,
-        "total_bm25_time_ms_median": 365.141
-      },
-      "speedup": 2.638,
-      "time_reduction_pct": 62.09,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 5000,
-      "query_count": 5,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 5,
-        "total_bm25_time_ms_median": 1658.294
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 277.345,
-        "search_time_ms_median": 163.936,
-        "total_bm25_time_ms_median": 439.263
-      },
-      "speedup": 3.775,
-      "time_reduction_pct": 73.51,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 5000,
-      "query_count": 10,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 10,
-        "total_bm25_time_ms_median": 3240.253
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 275.237,
-        "search_time_ms_median": 294.755,
-        "total_bm25_time_ms_median": 571.263
-      },
-      "speedup": 5.672,
-      "time_reduction_pct": 82.37,
-      "results_identical": true
-    },
-    {
-      "chunk_count": 5000,
-      "query_count": 15,
-      "candidate_k": 20,
-      "repeats": 5,
-      "baseline": {
-        "index_build_count": 15,
-        "total_bm25_time_ms_median": 4957.048
-      },
-      "optimized": {
-        "index_build_count": 1,
-        "index_build_time_ms_median": 280.21,
-        "search_time_ms_median": 450.01,
-        "total_bm25_time_ms_median": 730.22
-      },
-      "speedup": 6.788,
-      "time_reduction_pct": 85.27,
+      "speedup": 5.125,
+      "time_reduction_pct": 80.49,
       "results_identical": true
     }
   ]
