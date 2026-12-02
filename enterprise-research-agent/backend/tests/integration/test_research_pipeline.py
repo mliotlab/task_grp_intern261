@@ -122,3 +122,48 @@ def test_foreign_collection_rejected_before_embedding(corpus):
     with pytest.raises(PermissionError):
         run_pipeline(state, lambda *args: None, steps=WALKING_SKELETON_STEPS)
     embedding.assert_not_called()
+
+
+def test_pipeline_retrieves_multiple_subquestions_with_global_ranking(
+    corpus,
+    monkeypatch,
+):
+    owner, _, collection, _, _, ids, embedding = corpus
+
+    build_index = Mock(wraps=hybrid_retrieval._build_bm25_index)
+    monkeypatch.setattr(
+        hybrid_retrieval,
+        "_build_bm25_index",
+        build_index,
+    )
+
+    state = make_walking_skeleton_state(
+        "How does PEP enforce access decisions?",
+        collection,
+        owner,
+    )
+
+    state.sub_questions = [
+        "What role does PEP perform?",
+        "How does PEP enforce access decisions?",
+    ]
+
+    pipeline.retrieve(state)
+
+    # One BM25 index shared across both sub-questions.
+    build_index.assert_called_once()
+
+    # Dense retrieval still runs independently per sub-question.
+    assert embedding.call_count == 2
+
+    # The same authorized chunk is found by both queries.
+    assert len(state.evidence) == 1
+
+    evidence = state.evidence[0]
+
+    assert (evidence.document_id, evidence.chunk_id) == ids["nist.pdf"]
+    assert evidence.global_rank == 1
+    assert evidence.global_rrf_score > 0
+
+    # Preserve provenance from both sub-questions.
+    assert [match.sub_question for match in evidence.query_matches] == state.sub_questions
