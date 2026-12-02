@@ -52,7 +52,7 @@ retail-shelf-monitoring/
 ├── services/
 │   ├── api/                  # FastAPI app + Dockerfile
 │   └── dashboard/            # Streamlit app + Dockerfile
-├── training/                 # configs/, scripts/ (prepare_subset, train, evaluate, export_model), results.csv
+├── training/                 # baseline/, fine_tuning/ (ADR-0004 local configs & notebook; actual runs on Colab L4), configs/, scripts/, results.csv
 ├── models/                   # registry: <version>/MODEL_CARD.md + SHA256SUMS (weights git-ignored)
 ├── data/                     # SKU-110K raw + subset (git-ignored)
 ├── tests/                    # unit/, data/
