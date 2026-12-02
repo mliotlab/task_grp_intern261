@@ -36,7 +36,16 @@ class EvidenceMatch:
 
 @dataclass
 class Evidence:
-    """A retrieved chunk with metadata and retrieval provenance."""
+    """A unique retrieved chunk with aggregated retrieval provenance.
+
+    A chunk may be retrieved by multiple sub-questions.
+
+    `sub_question` and `rrf_score` are legacy compatibility fields
+    representing only the first query that retrieved this chunk.
+
+    Use `query_matches` for complete per-query provenance.
+    Use `global_rrf_score` and `global_rank` for aggregate ranking.
+    """
 
     sub_question: str
     chunk_id: str
@@ -157,6 +166,55 @@ def _aggregate_evidence(
     return ranked_evidence
 
 
+def _limit_evidence(
+    evidence: list[Evidence],
+    max_evidence: int,
+) -> list[Evidence]:
+    """Limit evidence while preserving each sub-question's top-ranked chunk."""
+
+    if isinstance(max_evidence, bool) or not isinstance(max_evidence, int) or max_evidence <= 0:
+        raise ValueError("max_evidence must be a positive integer.")
+
+    if not evidence:
+        return []
+
+    # Preserve the top-1 chunk of every sub-question.
+    protected_ids = {
+        item.chunk_id for item in evidence if any(match.rank == 1 for match in item.query_matches)
+    }
+
+    # A shared chunk is counted only once, even if it is top-1
+    # for multiple sub-questions.
+    if len(protected_ids) > max_evidence:
+        raise ValueError(
+            "max_evidence is smaller than the number of "
+            "distinct top-ranked chunks across sub-questions."
+        )
+
+    ranked_evidence = sorted(
+        evidence,
+        key=lambda item: item.global_rank,
+    )
+
+    selected_ids = set(protected_ids)
+
+    selected = [item for item in ranked_evidence if item.chunk_id in protected_ids]
+
+    # Fill remaining slots according to global ranking.
+    for item in ranked_evidence:
+        if len(selected) >= max_evidence:
+            break
+
+        if item.chunk_id not in selected_ids:
+            selected.append(item)
+            selected_ids.add(item.chunk_id)
+
+    return sorted(
+        selected,
+        key=lambda item: item.global_rank,
+    )
+
+
 # ============================================================
 # Step 1: Plan
 # ============================================================
@@ -201,10 +259,18 @@ def retrieve(state: ResearchState) -> ResearchState:
     )
 
     # 3. Aggregate, deduplicate and calculate global ranking.
-    state.evidence = _aggregate_evidence(
+    settings = get_settings()
+
+    aggregated_evidence = _aggregate_evidence(
         sub_questions=normalized_questions,
         results_by_question=results_by_question,
-        rrf_k=get_settings().retrieval_rrf_k,
+        rrf_k=settings.retrieval_rrf_k,
+    )
+
+    # 4. Limit evidence while preserving sub-question coverage.
+    state.evidence = _limit_evidence(
+        evidence=aggregated_evidence,
+        max_evidence=settings.research_max_evidence,
     )
 
     return state
