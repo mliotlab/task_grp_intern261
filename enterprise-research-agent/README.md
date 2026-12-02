@@ -115,9 +115,8 @@ Verifies the backend-only Walking Skeleton inside Docker via REST API (does not 
 ### Frontend end-to-end tests (ERA-52 Part B)
 
 Playwright drives registration/login, collection creation, PDF upload/ingestion, research and
-citation display against the Docker stack. Source-passage retrieval has a separately reported
-dependency on ERA-56 while its API returns 501. See [`e2e/README.md`](e2e/README.md) for real-stack
-and frontend-only local commands, CI artifacts and the strict source-preview option.
+citation display and source-passage retrieval against the Docker stack. See
+[`e2e/README.md`](e2e/README.md) for real-stack and frontend-only local commands and CI artifacts.
 
 Quality gates:
 

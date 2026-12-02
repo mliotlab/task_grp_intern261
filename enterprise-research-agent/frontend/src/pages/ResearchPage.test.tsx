@@ -191,9 +191,9 @@ describe("research question and cited report (FR-03..06)", () => {
     expect(calls).toBe(2);
   });
 
-  it.each([501, 503])("handles a source preview response with HTTP %s", async (status) => {
+  it.each([404, 503])("handles a source preview response with HTTP %s", async (status) => {
     server.use(http.get(`${API_URL}/v1/chunks/:chunkId`, () => HttpResponse.json({
-      error: { code: status === 501 ? "not_implemented" : "unavailable", message: status === 501 ? "Not implemented yet (FR-06)" : "Source service unavailable." },
+      error: { code: status === 404 ? "not_found" : "unavailable", message: status === 404 ? "Chunk not found" : "Source service unavailable." },
     }, { status })));
     await seedReadyCollection();
     renderSignedIn();
@@ -204,13 +204,13 @@ describe("research question and cited report (FR-03..06)", () => {
     fireEvent.click(within(report).getAllByRole("button", { name: /^Source 2:/ })[0]);
     const sources = screen.getByRole("complementary", { name: "Sources" });
 
-    if (status === 501) {
-      expect(await within(sources).findByRole("status")).toHaveTextContent("Source preview isn't available yet.");
-      expect(within(sources).queryByRole("alert")).toBeNull();
-      expect(within(sources).getAllByText("Page 21 · AC-6 Least Privilege").length).toBeGreaterThan(0);
-    } else {
-      expect(await within(sources).findByRole("alert")).toHaveTextContent("Source service unavailable.");
-    }
+    expect(await within(sources).findByRole("alert")).toHaveTextContent(
+      status === 404 ? "This source is no longer available." : "Source service unavailable.",
+    );
+    expect(within(sources).queryByRole("blockquote")).toBeNull();
+    expect(within(sources).getAllByText("Page 21 · AC-6 Least Privilege").length).toBeGreaterThan(0);
+    fireEvent.click(within(sources).getByRole("button", { name: "Close source" }));
+    expect(within(sources).getByText(/Select a numbered citation/)).toBeInTheDocument();
   });
 
   it("keeps polling and shows the previous error while a failed attempt waits for its retry", async () => {

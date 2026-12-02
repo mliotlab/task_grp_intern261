@@ -10,12 +10,9 @@ it does not enable frontend/MSW mocks.
 - Register, sign out, sign back in, create a private collection, reject a non-PDF, upload a valid
   generated PDF, wait for Ready, submit research, wait for Completed, and read the three report
   sections and citations. The report screenshot is attached to the HTML report.
-- Open a citation and check source metadata. Until ERA-56 implements `GET /v1/chunks/{id}`, the
-  core flow verifies the friendly 501 notice. Errors other than 200/501 fail.
-- A separate source-passage test checks the response ID, filename, text and page against the
-  Sources panel, then closes it. **Only HTTP 501 marks this test fixme**; 401/404/500 fail.
-  `E2E_REQUIRE_SOURCE_PREVIEW=true` makes 501 fail too. Once the endpoint returns 200, this test
-  runs automatically. A fixme does not mean FR-06 source preview is complete.
+- In the same research flow, open a citation, require HTTP 200 and check the response ID,
+  filename, text and page against the Sources panel, then close it. The source-preview screenshot
+  is attached to the HTML report. Any non-200 response fails; ingestion/research only run once.
 
 Every test gets a fresh browser context and creates unique synthetic accounts/collections.
 The PDF fixture is generated in memory, with selectable English text and no external download.
@@ -69,7 +66,10 @@ Compose project and ports, keeping Part A's backend workflow unchanged. No Gemin
 
 Installations use the committed lockfile (`npm ci`). HTML/JSON reports, failed traces, screenshots
 and the cited-report screenshot are uploaded as `era-e2e-report`; stack logs are dumped on failure.
-The job summary exposes passed/failed/skipped counts. For a manual strict source-preview run,
-check `require_source_preview` under Actions → ERA E2E (Playwright) → Run workflow.
+The job summary exposes passed/failed/skipped counts. Pushing an update to an open PR starts CI
+automatically. From the PR's Checks tab, open `ERA E2E - Browser golden path` to inspect the run.
+Open the run summary and download `era-e2e-report` under Artifacts; its HTML report includes
+the cited-report and source-preview screenshots. Link the run in the PR's testing section.
 
-When ERA-56 lands, run strict mode and remove the temporary 501 allowance in a follow-up.
+Follow-up in ERA-71: sign in as another account and verify it cannot access the first user's
+collection, research job or cited source (spec 10.1, step 4 / FR-07).

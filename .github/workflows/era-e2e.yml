@@ -6,11 +6,6 @@ on:
     branches: [main]
     paths: ["enterprise-research-agent/frontend/**", "enterprise-research-agent/e2e/**", "enterprise-research-agent/backend/**", "enterprise-research-agent/docker-compose*.yml", "enterprise-research-agent/.env.example", ".github/workflows/era-e2e.yml"]
   workflow_dispatch:
-    inputs:
-      require_source_preview:
-        description: "Require FR-06 source passage retrieval (after ERA-56 is implemented)"
-        type: boolean
-        default: false
   schedule:
     - cron: "0 19 * * 1-5"   # 02:00 UTC+7 on the following day
 
@@ -61,7 +56,6 @@ jobs:
       VITE_API_URL: http://127.0.0.1:18001
       CORS_ORIGINS: '["http://127.0.0.1:15174"]'
       E2E_BASE_URL: http://127.0.0.1:15174
-      E2E_REQUIRE_SOURCE_PREVIEW: ${{ inputs.require_source_preview && 'true' || 'false' }}
       LLM_PROVIDER: mock
       EMBEDDING_PROVIDER: local
       LOCAL_EMBEDDING_MODEL: intfloat/multilingual-e5-small
@@ -102,8 +96,6 @@ jobs:
           const {stats} = require('./test-results/results.json');
           console.log('### ERA-52 Part B — real Docker stack');
           console.log(`Passed: ${stats.expected}; failed: ${stats.unexpected}; flaky: ${stats.flaky}; skipped: ${stats.skipped}.`);
-          console.log('Source preview is marked fixme only for HTTP 501 until ERA-56 is available. A skipped preview does not complete FR-06.');
-          console.log('Use require_source_preview=true on a manual run to require that endpoint. See the HTML report for each step.');
           NODE
           fi
       - name: Upload browser report, traces and screenshots
