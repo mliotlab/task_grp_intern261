@@ -2,13 +2,12 @@
 
 **Version:** v1 (Sprint 2 – Walking Skeleton; cập nhật thiết kế ERA-61A/ERA-61B) · **Authors:** Nguyễn Huỳnh Gia Bảo · **Reviewer:** Trần Phan Đăng Khôi · **Last updated:** 03/12/2026
 
-**Thay đổi so với v0 (23/11/2026):** v1 ghi lại baseline kiến trúc sau Sprint 2 và các cập nhật thiết kế liên quan. Những gì chưa triển khai được ghi rõ trạng thái và sprint dự kiến.
+**Thay đổi so với v0 (23/11/2026):** v1 mô tả hệ thống **đúng như code trên `main`** sau Sprint 2 và các cập nhật đã merge đầu Sprint 3. Những gì chưa triển khai được ghi rõ trạng thái và sprint dự kiến.
 
 - Q2 đã chốt theo ADR-0004: embedding mặc định `intfloat/multilingual-e5-small` chạy trong worker (Mục 3.1, 11).
 - Sprint 2 chỉ nhận PDF. DOCX và Markdown được tiếp nhận ở S3-04 và worker đọc ở S3-05 (Mục 4.1).
-- Research pipeline Sprint 2 chạy 3 bước `retrieve → write → verify_citations` theo ADR-0010. `plan` và `extract` vẫn thuộc kế hoạch Sprint 3 (Mục 4.2).
-- ERA-61A đã được merge vào `main`, bổ sung khả năng tái sử dụng BM25 index khi retrieval có nhiều query.
-- ERA-61B đang được phát triển trong PR #133. Các nội dung được đánh dấu ERA-61B tại Mục 4.2 mô tả thiết kế và thay đổi của nhánh này; không mặc định coi chúng đã có trên `main` trước khi PR được merge.
+- Research pipeline mặc định vẫn chạy 3 bước `retrieve → write → verify_citations` theo ADR-0010; bước `plan` đã sẵn sàng qua danh sách bước tường minh (`ERA-63`), còn `extract` và bật mặc định 5 bước thuộc `ERA-64` (Mục 4.2).
+- ERA-61A và ERA-61B đã merge vào `main`: tái sử dụng BM25 index khi retrieval nhiều query, gộp evidence theo `chunk_id`, xếp hạng RRF tầng 2 và giới hạn `RESEARCH_MAX_EVIDENCE` (Mục 4.2, 9).
 - Reconciler đã implement (ERA-55): giữ chỗ bằng `updated_at`, quét theo trang, chạy trong chu kỳ bảo trì của worker (Mục 4.5).
 - Data model thêm `documents.attempts` (migration `0002`) và chốt thêm `research_jobs.started_at`, `finished_at` cho NFR-03 (migration Sprint 3). ERD chuyển sang Mermaid để sửa cùng code (Mục 6).
 - Image backend tách 2 target `api` / `worker` (ERA-52). R4 đã đóng (Mục 9, 11).
@@ -213,8 +212,9 @@ sequenceDiagram
     API-->>FE: filename, page, section, text (404 nếu chunk không thuộc user hoặc tài liệu đã bị xóa)
 ```
 
-Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM qua adapter, mỗi lượt chạy gọi LLM tối đa một lần; LangGraph và agent tự quyết định số bước (ReAct) chưa dùng. Lỗi và retry theo quy tắc ở Mục 4.1. Chi tiết của từng bước:
+Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM qua adapter; LangGraph và agent tự quyết định số bước (ReAct) chưa dùng. Luồng mặc định `retrieve → write → verify_citations` gọi tối đa một lần ở write trước retry. ERA-63B hỗ trợ luồng tường minh `plan → retrieve → write → verify_citations`: hai lần gọi khi có evidence (plan + write), một lần nếu retrieval rỗng. Planning chưa bật trong worker/web mặc định; ERA-64 ghép extract và bật đủ năm bước. Retry adapter/RQ có thể tăng số request thực tế (ADR-0003 Mục 3.2–3.3). Lỗi và retry theo quy tắc ở Mục 4.1. Chi tiết của từng bước:
 - **Runner** (`run_pipeline` trong `workers/research/pipeline.py`) báo tiến trình theo dạng `(tên bước, trạng thái, duration_ms)` với trạng thái `running` / `done` / `cancelled`. Trước mỗi bước, runner gọi `is_cancelled()`. Worker cài hàm này bằng cách đọc lại job: nếu job không còn `running` với đúng `attempts` của lượt này (đã bị hủy, bị xóa, hoặc một lượt mới đã nhận) thì dừng mà không ghi gì thêm.
+- **Plan (ERA-63):** adapter chuẩn hóa/dedupe và kiểm strict 3–5 câu, không cắt hay tự thêm. Pipeline chỉ bắt `LLMOutputValidationError`, bỏ toàn bộ plan lỗi và dùng `[question.strip()]`, log warning `Research planning fallback: reason=invalid_output` với `step=plan`, không ghi nội dung input/output. Đây là chế độ phục hồi Walking Skeleton, không phải `PlanOutput` hợp lệ. Không gọi lại LLM để sửa plan. Runner ghi `plan: done` khi xử lý xong, kể cả fallback; job chỉ succeeded khi các bước sau hoàn tất hợp lệ. Timeout, rate limit, phản hồi rỗng/blocked, lỗi API/cấu hình không fallback, tiếp tục theo retry/fail của worker. Cancellation được kiểm tra giữa các bước, không ngắt request đang chạy. Không có checkpoint nên RQ retry chạy lại từ đầu; thống kê warning cần phân biệt job/attempt để không đếm nhầm các lượt retry.
 - **Retrieve** (ADR-0007, ERA-61A, ERA-61B, `hybrid_retrieval.py`, `pipeline.py`):
   - **Kiểm tra quyền và tải corpus:** xác minh collection thuộc `owner_id` của research job. Chỉ truy xuất chunks thuộc các document có trạng thái `ready` trong collection đó.
   - **Retrieval cho từng query:** với mỗi query đầu vào, chạy Dense Search (pgvector, cosine similarity) và BM25 trên corpus được phép truy cập. Hai danh sách kết quả được kết hợp bằng RRF tầng 1, giữ tối đa `RETRIEVAL_TOP_K` chunks cho mỗi query. Dense và BM25 sử dụng `RETRIEVAL_CANDIDATE_K`; tham số RRF dùng `RETRIEVAL_RRF_K`.
@@ -227,7 +227,7 @@ Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM 
     Trong đó `rank_i` là thứ hạng của chunk trong kết quả retrieval của query thứ i. Các chunk được sắp xếp theo `global_rrf_score` giảm dần và gán `global_rank`.
   - **Giới hạn evidence (ERA-61B):** trước bước `write`, giới hạn tổng số evidence theo `RESEARCH_MAX_EVIDENCE`. Ưu tiên giữ ít nhất chunk hạng 1 của mỗi query; các slot còn lại được bổ sung theo `global_rank`. Một chunk được chọn làm top-1 bởi nhiều query vẫn chỉ tính một lần. Nếu số chunk top-1 khác nhau vượt quá giới hạn cấu hình, pipeline báo lỗi thay vì âm thầm loại bỏ độ phủ của một query.
 
-**Phạm vi multi-query:** tầng retrieval hỗ trợ nhận nhiều query và xử lý, gộp evidence trên các query đó. Tuy nhiên, pipeline Sprint 2 hiện vẫn truyền câu hỏi gốc vì bước `plan` tự động tạo câu hỏi con chưa được triển khai. Việc tích hợp `plan` và `extract` vào pipeline vẫn thuộc kế hoạch Sprint 3.
+**Phạm vi multi-query:** tầng retrieval hỗ trợ nhận nhiều query và xử lý, gộp evidence trên các query đó. Luồng mặc định của worker/web hiện vẫn chạy ba bước Sprint 2 với câu hỏi gốc; bước `plan` đã sẵn sàng khi truyền danh sách bước tường minh (`ERA-63B`), còn việc ghép `extract` và bật mặc định năm bước thuộc `ERA-64`.
 
 **Hợp đồng metadata của Evidence (ERA-61B):**
 
@@ -237,7 +237,6 @@ Thiết kế điều phối theo ADR-0010: runner Python tự viết, gọi LLM 
 - Bước `write` sử dụng tập evidence đã giới hạn; citation mapping sử dụng `chunk_id` để ánh xạ nguồn.
 
 - **Write** nhận tập evidence sau khi đã áp dụng giới hạn `RESEARCH_MAX_EVIDENCE`, sau đó gọi LLM qua `workers/llm/` (`LLMAdapter.generate_answer`). Adapter Gemini có timeout 45 s mỗi request, chỉ tự thử lại 1 lần khi gặp 429 có thời gian chờ ngắn; chờ lâu hơn thì trả lỗi tạm thời để RQ lên lịch retry.
-
 - **Verify_citations** (`citations.py`) phân tích Markdown bằng `markdown-it` để không nhầm marker nằm trong code block hay link. Báo cáo phải có đúng 3 tiêu đề `## Tóm tắt`, `## Các phát hiện`, `## Kết luận` và ít nhất một trích dẫn hợp lệ, nếu không thì job `failed` không retry. Ngoại lệ là báo cáo từ chối chuẩn: khi không truy xuất được nguồn, hoặc model trả đúng câu `NO_EVIDENCE` ("Không đủ bằng chứng…"), worker ghi báo cáo 3 mục cố định với `citations = []` và job vẫn `succeeded`. Bước này chỉ kiểm tra trích dẫn trỏ đúng tới nguồn đã đưa cho LLM; việc nội dung có thật sự được nguồn hỗ trợ hay không được đo riêng bằng đánh giá (NFR-01, NFR-02).
 
 **`GET /v1/chunks/{chunk_id}`** (ERA-56): API join `chunks` với `documents` và lọc theo `owner_id`, chỉ đọc 6 cột trả về (không đọc `embedding` và `storage_path`). Chunk của user khác và chunk không tồn tại trả cùng lỗi 404 `Chunk not found`, nên người gọi không biết được chunk đó có tồn tại hay không (FR-07). Tài liệu bị xóa thì chunk bị xóa theo (CASCADE), nên trích dẫn cũ trỏ tới nó cũng nhận 404.
@@ -583,10 +582,8 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
   - Hệ thống: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRE_MINUTES=60`, `MAX_UPLOAD_MB=20`, `JOB_MAX_RETRIES=2`.
   - LLM: `LLM_PROVIDER` (mặc định `mock`, nên CI không cần secret), `LLM_MODEL`, `LLM_TIMEOUT_SECONDS=45`, `LLM_MAX_RETRIES=1`, `GEMINI_API_KEY`. `LLM_BASE_URL` và `LLM_API_KEY` để dành cho provider khác Gemini sau này.
   - Embedding: `EMBEDDING_PROVIDER=local`, `LOCAL_EMBEDDING_MODEL`, `EMBEDDING_MODEL` (chỉ cho `gemini`), `EMBEDDING_DIM=384`, `EMBEDDING_MAX_TEXTS_PER_MINUTE=80`.
-
-- **Chia đoạn và truy xuất:** `CHUNK_STRATEGY=advanced`, `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`, `RETRIEVAL_TOP_K=5`, `RETRIEVAL_CANDIDATE_K=20`, `RETRIEVAL_RRF_K=60`.
-- **Research evidence (ERA-61B):** `RESEARCH_MAX_EVIDENCE=10` (mặc định, tối thiểu 5). Đây là số chunks tối đa sau khi aggregation và global ranking, trước khi đưa vào prompt của LLM. Giá trị tối thiểu là 5 để bảo đảm có đủ slot giữ các chunk top-1 khác nhau của tối đa 5 câu hỏi con theo thiết kế `plan` trong ADR-0010. `Settings` kiểm tra ràng buộc này khi khởi tạo; cấu hình nhỏ hơn 5 khiến ứng dụng không khởi động thay vì để research job thất bại lúc chạy.
-
+  - Chia đoạn và truy xuất: `CHUNK_STRATEGY=advanced`, `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`, `RETRIEVAL_TOP_K=5`, `RETRIEVAL_CANDIDATE_K=20`, `RETRIEVAL_RRF_K=60`.
+  - Research evidence (ERA-61B): `RESEARCH_MAX_EVIDENCE=10` (mặc định, tối thiểu 5). Đây là số chunks tối đa sau khi aggregation và global ranking, trước khi đưa vào prompt của LLM. Giá trị tối thiểu là 5 để bảo đảm có đủ slot giữ các chunk top-1 khác nhau của tối đa 5 câu hỏi con theo thiết kế `plan` trong ADR-0010. `Settings` kiểm tra ràng buộc này khi khởi tạo; cấu hình nhỏ hơn 5 khiến ứng dụng không khởi động thay vì để research job thất bại lúc chạy.
 - **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) chỉ cần khi `LLM_PROVIDER=gemini` hoặc `EMBEDDING_PROVIDER=gemini`. LLM adapter ở `workers/llm/` (ERA-43). Model `gemini-3.5-flash-lite` qua Gemini API Free Tier theo ADR-0003 (Accepted). Sprint 2 gọi model một lần ở bước `write`.
 - **Logging:** log JSON gồm `ts`, `level`, `logger`, `msg`, `request_id`, `job_id`, `step`, `duration_ms`. API gắn `request_id` cho mỗi request. Worker gắn `job_id` qua contextvars (và `request_id` với research, Mục 4.3). Research worker không log nguyên văn exception, chỉ log loại lỗi.
 - **Health:** `GET /health` trả `{status, version}`, dùng cho healthcheck của container `api`. Healthcheck của worker kiểm có worker RQ nào đăng ký đúng hàng đợi trong Redis hay không. Cách này chậm phát hiện worker bị kill đột ngột (bản ghi worker trong Redis còn tới khi hết hạn), nên chỉ dùng để biết worker đã khởi động.

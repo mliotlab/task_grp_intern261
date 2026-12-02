@@ -10,7 +10,7 @@ from rq.timeouts import JobTimeoutException
 from sqlalchemy.exc import OperationalError
 
 from app.core.logging import job_id_var, request_id_var
-from workers.llm.errors import LLMRateLimitError
+from workers.llm.errors import LLMOutputValidationError, LLMRateLimitError, LLMTimeoutError
 from workers.research import tasks
 from workers.research.citations import ReportContractError
 from workers.research.tasks import _classify_step_failure
@@ -25,6 +25,8 @@ from workers.research.tasks import _classify_step_failure
             True,
         ),
         (LLMRateLimitError("Daily quota", retryable=False), "write", False),
+        (LLMOutputValidationError("Generated research plan failed validation."), "plan", False),
+        (LLMTimeoutError("Planning timed out.", retryable=True), "plan", True),
         (ReportContractError("bad marker"), "verify_citations", False),
         (PermissionError("private collection"), "retrieve", False),
         (httpx.ReadTimeout("secret"), "write", True),

@@ -90,38 +90,6 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
 
 
 class GeminiAdapter:
-    def generate_plan(self, question: str) -> PlanResponse:
-        messages = build_plan_messages(question)
-        # include_raw giữ lỗi parser riêng; lỗi HTTP vẫn đi qua retry chung của adapter.
-        result = self._call_with_retry(
-            lambda model: model.with_structured_output(
-                PlanOutput, method="json_schema", include_raw=True
-            ).invoke(messages)
-        )
-        if isinstance(result, dict):
-            parsed, error, raw = (
-                result.get("parsed"),
-                result.get("parsing_error"),
-                result.get("raw"),
-            )
-            if error is None and isinstance(parsed, PlanOutput):
-                return PlanResponse(tuple(parsed.sub_questions), "gemini", self.settings.llm_model)
-            if isinstance(raw, AIMessage) and not raw.text.strip():
-                raise LLMAPIError("Gemini returned no plan (empty or blocked).") from None
-            # LangChain bọc ValidationError trong OutputParserException.__cause__.
-            cause = error.__cause__ if isinstance(error, OutputParserException) else error
-            if isinstance(cause, ValidationError) and any(
-                item["type"] == "plan_invalid_count" for item in cause.errors(include_input=False)
-            ):
-                reason = "invalid_count"
-            else:
-                reason = "schema_error"
-        else:
-            reason = "schema_error"
-        # Không log raw response/exception vì có thể chứa câu hỏi hoặc dữ liệu nhạy cảm.
-        logger.warning("Gemini plan validation failed: reason=%s", reason)
-        raise LLMOutputValidationError("Generated research plan failed validation.") from None
-
     def __init__(self, settings: Settings):
         self.settings = settings
         key = settings.gemini_api_key
@@ -235,6 +203,38 @@ class GeminiAdapter:
                         type(close_exc).__name__,
                     )
         raise LLMAPIError("Gemini did not produce an answer.")
+
+    def generate_plan(self, question: str) -> PlanResponse:
+        messages = build_plan_messages(question)
+        # include_raw giữ lỗi parser riêng; lỗi HTTP vẫn đi qua retry chung của adapter.
+        result = self._call_with_retry(
+            lambda model: model.with_structured_output(
+                PlanOutput, method="json_schema", include_raw=True
+            ).invoke(messages)
+        )
+        if isinstance(result, dict):
+            parsed, error, raw = (
+                result.get("parsed"),
+                result.get("parsing_error"),
+                result.get("raw"),
+            )
+            if error is None and isinstance(parsed, PlanOutput):
+                return PlanResponse(tuple(parsed.sub_questions), "gemini", self.settings.llm_model)
+            if isinstance(raw, AIMessage) and not raw.text.strip():
+                raise LLMAPIError("Gemini returned no plan (empty or blocked).") from None
+            # LangChain bọc ValidationError trong OutputParserException.__cause__.
+            cause = error.__cause__ if isinstance(error, OutputParserException) else error
+            if isinstance(cause, ValidationError) and any(
+                item["type"] == "plan_invalid_count" for item in cause.errors(include_input=False)
+            ):
+                reason = "invalid_count"
+            else:
+                reason = "schema_error"
+        else:
+            reason = "schema_error"
+        # Không log raw response/exception vì có thể chứa câu hỏi hoặc dữ liệu nhạy cảm.
+        logger.warning("Gemini plan validation failed: reason=%s", reason)
+        raise LLMOutputValidationError("Generated research plan failed validation.") from None
 
     # Bước sinh câu trả lời Markdown có trích dẫn: chỉ lo chuẩn bị messages và kiểm tra đầu ra,
     # toàn bộ vòng đời client / timeout / retry 429 đã ủy quyền cho _call_with_retry().

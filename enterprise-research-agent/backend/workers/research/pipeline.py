@@ -1,11 +1,12 @@
 """Research pipeline: plan → retrieve → extract → write → verify citations (FR-05).
 
-Each step is a small, separately testable function. The runner records progress after every step
-so the UI can show it (FR-04) and a restarted worker can resume (NFR-04).
+Each step is a small, separately testable function. The runner reports progress for the UI
+(FR-04); RQ retries restart the pipeline, since intermediate state is not checkpointed.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.config import get_settings
+from workers.llm.errors import LLMOutputValidationError
 from workers.llm.factory import get_llm_adapter
 from workers.llm.prompts import CANONICAL_NO_EVIDENCE_REPORT, NO_EVIDENCE
 from workers.research.citations import (
@@ -21,6 +23,8 @@ from workers.research.citations import (
     to_llm_evidence,
 )
 from workers.research.hybrid_retrieval import retrieve_hybrid_many
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -221,8 +225,21 @@ def _limit_evidence(
 
 
 def plan(state: ResearchState) -> ResearchState:
-    """TODO: ask the LLM to split the question into 3–5 sub-questions (JSON output, validated)."""
-    raise NotImplementedError
+    """Phân rã câu hỏi; chỉ fallback khi nội dung plan không đạt hợp đồng."""
+    if not state.question.strip():
+        raise ValueError("Question must not be blank.")
+    try:
+        response = get_llm_adapter().generate_plan(state.question)
+    except LLMOutputValidationError:
+        # Bỏ toàn bộ plan lỗi, giữ câu hỏi gốc đầy đủ. Adapter vẫn strict 3–5;
+        # lỗi timeout/API/quota/cấu hình phải truyền về worker, không bị nuốt ở đây.
+        logger.warning("Research planning fallback: reason=invalid_output", extra={"step": "plan"})
+        sub_questions = [state.question.strip()]
+    else:
+        sub_questions = list(response.sub_questions)
+    # Thay toàn bộ sau khi có kết quả: không nối câu cũ hoặc cập nhật dở khi lỗi hạ tầng.
+    state.sub_questions = sub_questions
+    return state
 
 
 # ============================================================
@@ -304,7 +321,7 @@ def verify_citations(state: ResearchState) -> ResearchState:
     return state
 
 
-# Future pipeline: plan/extract remain placeholders until the multi-step implementation.
+# Plan đã sẵn sàng; extract còn chờ ERA-64 nên chưa bật danh sách này mặc định.
 STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("plan", plan),
     ("retrieve", retrieve),
@@ -313,7 +330,7 @@ STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("verify_citations", verify_citations),
 ]
 
-# Sprint 2 uses the original question once; plan/extract remain Sprint 3 placeholders.
+# Luồng mặc định vẫn dùng câu hỏi gốc một lần cho tới khi ghép đủ pipeline ở ERA-64.
 WALKING_SKELETON_STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("retrieve", retrieve),
     ("write", write),

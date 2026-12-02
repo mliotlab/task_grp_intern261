@@ -7,7 +7,7 @@ và cập nhật kết quả vào PostgreSQL.
 | File | Trách nhiệm |
 |---|---|
 | `tasks.py` | Entry point RQ `run_research(job_id)`: claim job, đồng bộ bước chạy, phân loại lỗi và retry |
-| `pipeline.py` | `ResearchState`, `make_walking_skeleton_state()`, `run_pipeline()` và bước `retrieve → write → verify_citations` |
+| `pipeline.py` | `ResearchState`, runner và `plan()`; mặc định `retrieve → write → verify_citations`, hỗ trợ thêm planning qua `steps` tường minh |
 | `citations.py` | Kiểm tra cấu trúc 3 tiêu đề, tách/chuẩn hóa `[n]` và `[1, 2]`, ánh xạ `CitationOut` |
 | `hybrid_retrieval.py` | Kết hợp dense search (`pgvector`) + BM25 (`rank_bm25`) qua RRF |
 | `retrieve.py` | `retrieve_top_k()` dense search (`pgvector`) dùng trong hybrid; kèm CLI baseline ERA-11 (`load_questions`, `run_dataset`, `main`) chạy retrieval trên tập eval (dự kiến tách sang `eval/` ở Sprint 3) |
@@ -50,8 +50,34 @@ print(state.report_markdown)
 print(state.citations)
 ```
 
-- Không truyền `steps` hoặc truyền `None` sẽ chạy mặc định ba bước Sprint 2 (`retrieve`, `write`, `verify_citations`). Caller có thể truyền danh sách `steps` riêng (kể cả `[]`); `plan` và `extract` thuộc lộ trình mở rộng Sprint 3.
+- Không truyền `steps` hoặc truyền `None` sẽ chạy mặc định ba bước Sprint 2 (`retrieve`, `write`, `verify_citations`). Caller có thể truyền danh sách `steps` riêng (kể cả `[]`); `extract` còn chờ ERA-64.
 - Pipeline có thể return state dở dang nếu `is_cancelled()` báo dừng ở ranh giới bước.
+
+**Structured planning (ERA-63):** `plan(state)` gọi `LLMAdapter.generate_plan()` và
+thay `state.sub_questions` bằng 3–5 câu đã được adapter chuẩn hóa/validate.
+Chỉ khi adapter ném `LLMOutputValidationError`, pipeline bỏ toàn bộ plan lỗi và dùng
+`[question.strip()]`, log warning `Research planning fallback: reason=invalid_output`.
+Adapter vẫn strict 3–5; không gọi lại LLM để sửa. Timeout/429, phản hồi rỗng/blocked,
+lỗi API/cấu hình không fallback, giữ chính sách retry/fail hiện có. `plan: done` có thể
+là plan hợp lệ hoặc fallback; job chỉ succeeded khi hoàn tất các bước sau.
+Quyết định phục hồi và quota ghi ở DESIGN Mục 4.2 / ADR-0003 Mục 3.2–3.3.
+Chạy thử bốn bước tường minh:
+
+```python
+from workers.research.pipeline import ResearchState, WALKING_SKELETON_STEPS, plan, run_pipeline
+
+state = ResearchState(question, collection_id, owner_id)
+run_pipeline(state, on_progress=print, steps=[("plan", plan), *WALKING_SKELETON_STEPS])
+```
+
+Retrieve tìm theo từng câu con; write vẫn tổng hợp theo câu hỏi gốc và dedupe chunk
+trước khi đánh số citation. Runner phát `plan: running/done` và kiểm tra hủy giữa các bước;
+không ngắt ngay request LLM đang chạy. Chưa lưu checkpoint: RQ retry chạy lại từ đầu.
+Planning chưa bật trong worker/web mặc định; `retrieve()` đã dùng `retrieve_hybrid_many()`
+và gộp evidence theo `chunk_id` (ERA-61B), còn ERA-64 bổ sung `extract` trước khi bật
+pipeline năm bước. Integration tests bên dưới dùng PostgreSQL thật,
+mock planning/generation và query embedding; không cần API key hay tải E5.
+Luồng bốn bước gọi LLM hai lần trước retry (plan + write), một lần nếu không có evidence.
 
 ## 3. Quy tắc báo cáo và citation (`citations.py`)
 
