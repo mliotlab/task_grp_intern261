@@ -58,10 +58,33 @@ question + evidence -> ChatPromptTemplate -> ChatGoogleGenerativeAI.invoke()
 
 Dùng package `langchain-google-genai` trong extra `.[llm]`, không cần cài toàn bộ
 package `langchain`. Bên dưới integration vẫn dùng SDK `google-genai`.
-Mock không cần import integration Gemini. Chưa triển khai planning/LangGraph;
-sau này planning có thể dùng structured output riêng, giữ nguyên interface sinh
-Markdown của ERA-43 cho bước viết báo cáo.
+Mock không cần import integration Gemini. Planning dùng structured output riêng,
+giữ nguyên interface sinh Markdown của ERA-43 cho bước viết báo cáo.
 
+### Planning Adapter (ERA-63A)
+
+`generate_plan(question)` trả `PlanResponse(sub_questions, provider, model)` bất biến.
+Gemini dùng LangChain `json_schema` + `include_raw=True`;
+`PlanOutput` kiểm kiểu, chuẩn hóa Unicode/khoảng trắng, bỏ rỗng và dedupe trước khi
+kiểm strict 3–5 câu (mỗi câu tối đa 500 ký tự). Không cắt bớt hoặc tự thêm câu.
+Mock tạo ba câu mẫu xác định từ tối đa 400 ký tự đầu, chỉ để kiểm thử hợp đồng.
+
+Output có nội dung nhưng sai hợp đồng ném `LLMOutputValidationError(retryable=False)`;
+phản hồi rỗng ném `LLMAPIError(retryable=False)`. Không fallback hay gọi thêm LLM để sửa.
+Đây là chính sách bổ sung cho planning của ERA-63. Timeout/429/quota ngày dùng lại
+chính sách adapter bên dưới: tối đa hai request/lượt, RQ có thể chạy lại cả job.
+Log chỉ ghi `schema_error`/`invalid_count`, không ghi payload gốc.
+
+Planning **chưa bật trong worker/web mặc định**. ERA-63B nối `plan(state)` vào runner;
+ERA-64 tích hợp đủ năm bước, cancellation tại ranh giới bước, chưa có checkpoint.
+
+Test từ `backend/`: `python -m pytest -q tests/unit/test_planning_adapter.py tests/unit/test_llm.py`
+(LangChain + Google SDK + HTTP giả lập, không gọi mạng).
+Smoke thật từ thư mục project (cần `GEMINI_API_KEY` trong `.env`, tiêu tốn quota):
+
+```bash
+python -c "import sys; sys.path.insert(0, 'backend'); from app.core.config import get_settings; from workers.llm import get_llm_adapter; s=get_settings().model_copy(update={'llm_provider': 'gemini'}); r=get_llm_adapter(s).generate_plan('Theo NIST SP 800-207, PDP và PEP khác nhau và phối hợp ra sao?'); print(r)"
+```
 Cấu hình trong `.env` (không commit file này):
 
 ```dotenv

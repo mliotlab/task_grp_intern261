@@ -10,18 +10,22 @@ from typing import TypeVar
 
 import httpx
 from google.genai.errors import APIError
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import AIMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
+from pydantic import ValidationError
 
 from app.core.config import Settings
-from workers.llm.base import LLMEvidence, LLMResponse
+from workers.llm.base import LLMEvidence, LLMResponse, PlanOutput, PlanResponse
 from workers.llm.errors import (
     LLMAPIError,
     LLMConfigurationError,
+    LLMOutputValidationError,
     LLMRateLimitError,
     LLMTimeoutError,
 )
-from workers.llm.prompts import NO_EVIDENCE, build_messages
+from workers.llm.prompts import NO_EVIDENCE, build_messages, build_plan_messages
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,38 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
 
 
 class GeminiAdapter:
+    def generate_plan(self, question: str) -> PlanResponse:
+        messages = build_plan_messages(question)
+        # include_raw giữ lỗi parser riêng; lỗi HTTP vẫn đi qua retry chung của adapter.
+        result = self._call_with_retry(
+            lambda model: model.with_structured_output(
+                PlanOutput, method="json_schema", include_raw=True
+            ).invoke(messages)
+        )
+        if isinstance(result, dict):
+            parsed, error, raw = (
+                result.get("parsed"),
+                result.get("parsing_error"),
+                result.get("raw"),
+            )
+            if error is None and isinstance(parsed, PlanOutput):
+                return PlanResponse(tuple(parsed.sub_questions), "gemini", self.settings.llm_model)
+            if isinstance(raw, AIMessage) and not raw.text.strip():
+                raise LLMAPIError("Gemini returned no plan (empty or blocked).") from None
+            # LangChain bọc ValidationError trong OutputParserException.__cause__.
+            cause = error.__cause__ if isinstance(error, OutputParserException) else error
+            if isinstance(cause, ValidationError) and any(
+                item["type"] == "plan_invalid_count" for item in cause.errors(include_input=False)
+            ):
+                reason = "invalid_count"
+            else:
+                reason = "schema_error"
+        else:
+            reason = "schema_error"
+        # Không log raw response/exception vì có thể chứa câu hỏi hoặc dữ liệu nhạy cảm.
+        logger.warning("Gemini plan validation failed: reason=%s", reason)
+        raise LLMOutputValidationError("Generated research plan failed validation.") from None
+
     def __init__(self, settings: Settings):
         self.settings = settings
         key = settings.gemini_api_key

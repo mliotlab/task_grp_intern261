@@ -15,6 +15,10 @@ class LLMConfigurationError(LLMError):
     pass
 
 
+class LLMOutputValidationError(LLMError):
+    """Model đã trả nội dung nhưng nội dung không đạt hợp đồng đầu ra."""
+
+
 class LLMTimeoutError(LLMError):
     pass
 
