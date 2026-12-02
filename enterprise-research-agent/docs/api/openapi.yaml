@@ -328,8 +328,8 @@ paths:
       tags:
       - documents
       summary: Upload Document
-      description: Validate and store a PDF, persist queued metadata, and enqueue
-        async ingestion.
+      description: Validate and store a PDF, DOCX or Markdown file, save queued metadata,
+        enqueue ingestion.
       operationId: upload_document_v1_collections__collection_id__documents_post
       security:
       - HTTPBearer: []
@@ -405,14 +405,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '415':
-          description: File is not a valid PDF (wrong extension or MIME type, corrupted
-            or encrypted)
+          description: File type is not .pdf, .docx or .md
           content:
             application/json:
               example:
                 error:
                   code: unsupported_media_type
-                  message: 'Unsupported file type: .xlsx (only .pdf is supported)'
+                  message: 'Unsupported file type: .xlsx (only .pdf, .docx or .md
+                    is supported)'
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'

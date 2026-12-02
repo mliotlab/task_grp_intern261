@@ -13,7 +13,7 @@
 
 ## 1. Tóm tắt
 
-1. Hệ thống là một ứng dụng web. Người dùng tải tài liệu vào bộ sưu tập, gửi câu hỏi nghiên cứu và nhận báo cáo Markdown có trích dẫn tới tài liệu và trang. Sprint 2 nhận PDF; DOCX và Markdown (FR-02) làm ở Sprint 3.
+1. Hệ thống là một ứng dụng web. Người dùng tải tài liệu vào bộ sưu tập, gửi câu hỏi nghiên cứu và nhận báo cáo Markdown có trích dẫn tới tài liệu và trang. API nhận PDF, DOCX và Markdown (FR-02, S3-04); worker đọc DOCX và Markdown ở S3-05, trước đó các file này sẽ thành `failed`.
 2. **Đường đồng bộ** (Frontend ↔ API) chỉ làm việc nhanh: xác thực, ghi dữ liệu, đưa tác vụ vào hàng đợi, trả trạng thái.
 3. **Đường bất đồng bộ** (Redis + RQ → hai worker: `worker-ingestion` xử lý tài liệu, `worker-research` chạy research pipeline) làm việc chạy lâu.
 4. **PostgreSQL + pgvector là nơi lưu trạng thái chính thức** của tài liệu và tác vụ. Hàng đợi chỉ chở `id`, nên worker luôn đọc lại dữ liệu từ cơ sở dữ liệu.
@@ -112,11 +112,11 @@ sequenceDiagram
     U->>FE: Chọn file và bộ sưu tập
     FE->>API: POST /v1/collections/{collection_id}/documents (multipart, JWT)
     API->>DB: Kiểm tra collection thuộc user (không thì 404)
-    API->>API: Ghi file tạm, tính sha256. Kiểm tra đuôi .pdf, MIME, chữ ký %PDF-, PDF mở được và không mã hóa, tối đa 20 MB (413 / 415)
+    API->>API: Ghi file tạm, tính sha256, tối đa 20 MB (413). Kiểm đuôi .pdf / .docx / .md, MIME hợp với đuôi và nội dung thật (415, Mục 10)
     alt Đã có document cùng (collection_id, sha256)
         API-->>FE: Trả document hiện có ở mọi trạng thái, không enqueue lại
     else File mới
-        API->>FS: Chuyển file tạm thành {document_id}.pdf (storage_path)
+        API->>FS: Chuyển file tạm thành {document_id}.pdf / .docx / .md (storage_path)
         API->>DB: INSERT documents (status = queued), commit
         API-)Q: enqueue ingestion process_document(document_id), job_id = document_id
         API-->>FE: 202 Accepted {id, status: queued}
@@ -305,7 +305,7 @@ Contract đầy đủ nằm ở [`api/openapi.yaml`](api/openapi.yaml) (OpenAPI 
 
 **Endpoint còn trả 501 `not_implemented`** (đã có trong contract, chưa có logic): `GET /v1/research` (FR-08), `POST /v1/research/{job_id}/cancel` và `/retry` (FR-10). Các endpoint này vẫn yêu cầu JWT, nên gọi không có token trả 401 chứ không phải 501. Các endpoint còn lại đã chạy thật và có test integration.
 
-Upload trong Sprint 2 chỉ nhận PDF, nên `.docx` và `.md` hiện trả 415. FR-02 đầy đủ làm ở Sprint 3.
+Upload nhận `.pdf`, `.docx`, `.md` (S3-04) và lưu `content_type` chuẩn (`application/pdf`, `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `text/markdown`) để worker chọn cách đọc. Worker đọc DOCX và Markdown ở S3-05.
 
 Các FR không có endpoint riêng: FR-05 chạy trong worker, kết quả trả qua `GET /v1/research/{job_id}`. FR-07 áp dụng cho mọi endpoint (Mục 5.2). FR-11 là cờ `web_search` trong `POST /v1/research`; API hiện nhận cờ này nhưng chưa lưu và chưa dùng. Contract **chưa có** endpoint cho FR-09 (xuất báo cáo, Should) và FR-12 (đánh giá báo cáo, Could). Contract của chúng sẽ bổ sung khi nhóm lên kế hoạch làm.
 
@@ -331,7 +331,7 @@ Mọi phản hồi không phải 2xx, kể cả lỗi validate của FastAPI và
 | 404 | `not_found` | Tài nguyên không tồn tại hoặc thuộc người khác; route không tồn tại |
 | 409 | `conflict` | Email đã đăng ký; hủy tác vụ đã kết thúc; chạy lại tác vụ không ở trạng thái `failed` |
 | 413 | `payload_too_large` | File lớn hơn `MAX_UPLOAD_MB` (20 MB) |
-| 415 | `unsupported_media_type` | File không phải PDF hợp lệ: sai đuôi, sai MIME, thiếu chữ ký `%PDF-`, hỏng hoặc có mật khẩu (Sprint 2; Sprint 3 thêm `.docx`, `.md`) |
+| 415 | `unsupported_media_type` | Đuôi khác `.pdf` / `.docx` / `.md`, MIME không hợp với đuôi, hoặc nội dung không đúng loại: PDF hỏng hay có mật khẩu, DOCX không phải gói Word (file `.doc` cũ, mã hóa, có macro, giải nén quá 200 MB), Markdown không phải UTF-8 hoặc có byte nhị phân |
 | 422 | `validation_error` | Body, query hoặc path sai kiểu hay vượt giới hạn. Có thêm `details: [{loc, msg, type}]` |
 | 500 | `internal_error` | Lỗi không lường trước. Log ghi kèm `request_id` |
 | 501 | `not_implemented` | Endpoint chưa làm (chỉ có trong giai đoạn scaffold) |
@@ -376,7 +376,7 @@ curl -X POST http://localhost:8000/v1/collections/5d1e7f20-3b4a-4c8d-8e9f-0a1b2c
  "filename": "NIST.SP.800-53r5.pdf", "size_bytes": 482133, "status": "queued", "error": null,
  "created_at": "2026-11-20T09:15:00Z"}
 // 415
-{"error": {"code": "unsupported_media_type", "message": "Unsupported file type: .xlsx (only .pdf is supported)", "request_id": "3f2b9c1e..."}}
+{"error": {"code": "unsupported_media_type", "message": "Unsupported file type: .xlsx (only .pdf, .docx or .md is supported)", "request_id": "3f2b9c1e..."}}
 ```
 
 **Tạo tác vụ nghiên cứu** – `POST /v1/research`
@@ -536,7 +536,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 | Yêu cầu | Cách kiểm chứng | Loại | Trạng thái và vị trí trong repo |
 |---|---|---|---|
 | FR-01 | Băm/kiểm mật khẩu, JWT hết hạn. Đăng ký trùng email trả 409. Gọi API không token, token sai, hết hạn hoặc của user đã xóa trả 401 | unit + integration | Đã có: `tests/unit/test_security.py`, `tests/integration/test_auth_api.py` |
-| FR-02 | Tải PDF, chờ tới `ready`. File rỗng, hỏng, mã hóa, lớn hơn 20 MB hoặc sai loại bị từ chối. Tải trùng trả cùng `id` | unit + integration | Đã có cho PDF: `test_collections_documents_api.py`, `test_upload_helper.py`, `test_ingestion_retry.py`. DOCX/MD: Sprint 3 |
+| FR-02 | Tải PDF, chờ tới `ready`. File rỗng, hỏng, mã hóa, lớn hơn 20 MB hoặc sai loại bị từ chối. Tải trùng trả cùng `id` | unit + integration | Đã có cho PDF: `test_collections_documents_api.py`, `test_upload_helper.py`, `test_ingestion_retry.py`. Upload DOCX/MD có trong 2 file test đầu (S3-04); đọc DOCX/MD trong worker: S3-05 |
 | FR-03, FR-04 | `POST /v1/research` trả 202 + `job_id`, kể cả khi Redis lỗi. Polling thấy `queued → running → succeeded` và `steps` tăng dần | unit + integration | Đã có: `test_research_api.py`, `test_research_worker.py`, `test_pipeline_runner.py`, `test_research_pipeline.py` |
 | FR-05 | Báo cáo có đủ Tóm tắt / Các phát hiện / Kết luận. Mọi `citations[].chunk_id` nằm trong nguồn đã truy xuất từ bộ sưu tập của tác vụ | unit + integration | Đã có: `tests/unit/test_citations.py`, `test_hybrid_retrieval.py`, `test_research_worker.py` |
 | FR-06 | Đăng nhập → tải tài liệu → nghiên cứu → bấm trích dẫn → thấy đoạn nguồn | E2E (Playwright) | Một phần: trang Collections và upload (ERA-50), trang Research và panel nguồn (ERA-51), `GET /v1/chunks` (ERA-56, `tests/integration/test_chunks_api.py`) đã có. `e2e/tests/smoke.spec.ts` vẫn `test.skip` luồng chính, workflow `era-e2e.yml` chỉ chạy thủ công hoặc theo lịch. Hoàn tất ở Sprint 3 |
@@ -568,7 +568,7 @@ Bảng dưới đây cho biết cách chứng minh từng yêu cầu và trạng
 - Frontend lưu token trong `localStorage` và gửi qua header `Authorization`.
 - Đăng nhập sai email hay sai mật khẩu đều trả cùng một lỗi 401.
 - Mọi truy vấn lọc theo `owner_id`. Dữ liệu của người khác trả 404.
-- File (Sprint 2): chỉ nhận PDF, tối đa 20 MB. API kiểm đuôi, MIME, chữ ký `%PDF-` và mở thử file; PDF mã hóa bị từ chối. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}.pdf` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
+- File: nhận PDF, DOCX, Markdown, tối đa 20 MB. API kiểm đuôi, MIME hợp với đuôi và nội dung thật. PDF: chữ ký `%PDF-`, mở thử, không mã hóa. DOCX: gói zip có phần Word, khai báo đúng loại tài liệu Word (file có macro bị từ chối), tổng dung lượng giải nén ≤ 200 MB để chặn zip bomb. Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
 - Research worker kiểm lại quyền sở hữu collection trước khi truy xuất, không chỉ dựa vào kiểm tra ở API.
 - Chỉ dùng tài liệu công khai hoặc dữ liệu giả lập. Không commit `.env`.
 
