@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import docx
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
@@ -19,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 import app.api.v1.documents as documents_router
+from app.api.upload import DOCX_MIME
 from app.core.config import get_settings
 from app.core.security import create_access_token
 from app.models import Collection, Document, DocumentStatus, User
@@ -777,3 +780,94 @@ def test_list_documents_pagination_and_get_all_four_statuses(
         assert data["status"] == st.value
         assert data["error"] == err
         assert "storage_path" not in data
+
+
+def _make_docx(text: str = "Account management policy") -> bytes:
+    buffer = io.BytesIO()
+    document = docx.Document()
+    document.add_heading("Policy", level=1)
+    document.add_paragraph(text)
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("filename", "mime", "stored_name", "content_type"),
+    [
+        ("Policy.DOCX", DOCX_MIME, "Policy.docx", DOCX_MIME),
+        ("policy.docx", "application/octet-stream", "policy.docx", DOCX_MIME),
+        ("runbook.md", "text/plain", "runbook.md", "text/markdown"),
+    ],
+)
+def test_upload_docx_and_markdown_store_canonical_type_and_extension(
+    db_client: TestClient,
+    migrated_engine: Any,
+    upload_env: Any,
+    filename: str,
+    mime: str,
+    stored_name: str,
+    content_type: str,
+) -> None:
+    _, headers = _register_and_login(db_client, "formats@example.com")
+    col_id = db_client.post("/v1/collections", json={"name": "Formats"}, headers=headers).json()[
+        "id"
+    ]
+    is_docx = filename.lower().endswith(".docx")
+    content = _make_docx() if is_docx else b"# Runbook\nRestart the worker.\n"
+
+    resp = db_client.post(
+        f"/v1/collections/{col_id}/documents",
+        files={"file": (filename, content, mime)},
+        headers=headers,
+    )
+
+    assert resp.status_code == 202, resp.text
+    out = resp.json()
+    assert (out["filename"], out["status"]) == (stored_name, "queued")
+    assert [call["args"] for call in upload_env.enqueued] == [(out["id"],)]
+    with Session(migrated_engine) as db:
+        stored = db.get(Document, uuid.UUID(out["id"]))
+        assert stored.content_type == content_type
+        assert stored.storage_path.endswith(f"{out['id']}.{'docx' if is_docx else 'md'}")
+        assert Path(stored.storage_path).read_bytes() == content
+
+    again = db_client.post(
+        f"/v1/collections/{col_id}/documents",
+        files={"file": (f"copy-{filename}", content, mime)},
+        headers=headers,
+    )
+    assert (again.status_code, again.json()["id"]) == (202, out["id"])
+    assert len(upload_env.enqueued) == 1
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "mime", "status_code", "code"),
+    [
+        ("spoof.docx", _make_pdf(), "application/octet-stream", 415, "unsupported_media_type"),
+        ("blank.md", b"\n \n", "text/markdown", 422, "validation_error"),
+        ("huge.md", b"#" * (1024 * 1024 + 1), "text/markdown", 413, "payload_too_large"),
+    ],
+)
+def test_upload_rejects_invalid_docx_and_markdown(
+    db_client: TestClient,
+    upload_env: Any,
+    filename: str,
+    content: bytes,
+    mime: str,
+    status_code: int,
+    code: str,
+) -> None:
+    _, headers = _register_and_login(db_client, "badformats@example.com")
+    col_id = db_client.post("/v1/collections", json={"name": "Bad"}, headers=headers).json()["id"]
+    upload_env.settings.max_upload_mb = 1
+
+    resp = db_client.post(
+        f"/v1/collections/{col_id}/documents",
+        files={"file": (filename, content, mime)},
+        headers=headers,
+    )
+
+    _assert_era8_error(resp, status_code, code)
+    assert upload_env.enqueued == []
+    if upload_env.upload_dir.exists():
+        assert list(upload_env.upload_dir.iterdir()) == []

@@ -17,7 +17,7 @@ from app.api.deps import (
     page_params,
 )
 from app.api.errors import error_responses
-from app.api.upload import cleanup_file, promote_staged_file, stage_pdf_upload
+from app.api.upload import cleanup_file, promote_staged_file, stage_upload
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import Chunk, Collection, Document, DocumentStatus, User
@@ -122,12 +122,12 @@ def upload_document(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
-    """Validate and store a PDF, persist queued metadata, and enqueue async ingestion."""
+    """Validate and store a PDF, DOCX or Markdown file, save queued metadata, enqueue ingestion."""
     _require_owned_collection(db, collection_id, user.id)
 
     settings = get_settings()
     upload_dir = settings.upload_dir.resolve()
-    staged = stage_pdf_upload(
+    staged = stage_upload(
         upload=file,
         upload_dir=upload_dir,
         max_upload_mb=settings.max_upload_mb,
