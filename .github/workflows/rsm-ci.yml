@@ -81,7 +81,9 @@ jobs:
         env:
           WITH_ML: "0"
         run: |
-          docker compose up -d --wait api
+          docker compose up -d --wait postgres api
           curl -fsS http://localhost:8000/health
       - if: always()
-        run: docker compose logs && docker compose down -v
+        run: |
+          docker compose logs || true
+          docker compose down -v
