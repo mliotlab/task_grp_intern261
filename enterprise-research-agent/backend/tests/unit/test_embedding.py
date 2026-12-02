@@ -201,7 +201,7 @@ def test_local_provider_adds_query_prefix(monkeypatch):
     assert model.inputs == ["query: hello"]
 
 
-def test_embed_query_uses_gemini_by_default(monkeypatch):
+def test_embed_query_uses_gemini_when_configured(monkeypatch):
     configure_embedding(monkeypatch, dimension=3)
     install_fake_client(monkeypatch, FakeEmbeddingModels(dimension=3))
 
