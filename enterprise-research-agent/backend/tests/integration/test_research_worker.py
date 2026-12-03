@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.logging import job_id_var, request_id_var
+from app.core.security import create_access_token
 from app.models import Chunk, Collection, Document, DocumentStatus, ResearchJob, User
 from app.models.document import EMBEDDING_DIM
 from app.models.research import JobStatus
@@ -331,6 +332,30 @@ def test_cancellation_and_new_attempt_win_over_old_result(data, monkeypatch, can
         assert job.steps == newer_steps
 
 
+def owner_headers(data):
+    return {"Authorization": f"Bearer {create_access_token(str(load(data).owner_id))}"}
+
+
+def test_api_cancel_during_run_is_never_overwritten(data, db_client, monkeypatch):
+    headers, generate, responses = owner_headers(data), data.adapter.generate_answer, []
+
+    def cancelled_mid_write(question, evidence):
+        responses.append(db_client.post(f"/v1/research/{data.job_id}/cancel", headers=headers))
+        return generate(question, evidence)
+
+    monkeypatch.setattr(data.adapter, "generate_answer", cancelled_mid_write)
+    tasks.run_research(str(data.job_id))
+
+    assert responses[0].status_code == 200 and responses[0].json()["status"] == "cancelled"
+    job = load(data)
+    assert job.status == JobStatus.CANCELLED and job.attempts == 1
+    assert job.report_markdown is None and job.citations == []
+    assert [(s["name"], s["status"]) for s in job.steps] == [
+        ("retrieve", "done"),
+        ("write", "running"),
+    ]
+
+
 def test_context_is_propagated_and_restored(data, monkeypatch):
     rq_context(monkeypatch)
     previous_request = request_id_var.set("caller-request")
@@ -587,3 +612,23 @@ def test_rq_exhausts_two_retries_then_persists_terminal_failure(data, rq_queue, 
             assert job.get_status().value == "finished"
             assert job.id not in registry.get_job_ids()
     assert data.adapter.generate_answer.call_count == 3
+
+
+def test_api_retry_reruns_exhausted_job_through_rq(data, db_client, rq_queue, monkeypatch):
+    queue, jobs = rq_queue
+    generate = data.adapter.generate_answer
+    monkeypatch.setattr(data.adapter, "generate_answer", Mock(side_effect=LLMAPIError("Rejected.")))
+    queue_module.enqueue("research", tasks.run_research, str(data.job_id), job_id=str(data.job_id))
+    jobs.append(queue.fetch_job(str(data.job_id)))
+    work(queue)
+    change(data, attempts=3)
+    assert load(data).status == JobStatus.FAILED
+
+    monkeypatch.setattr(data.adapter, "generate_answer", generate)
+    resp = db_client.post(f"/v1/research/{data.job_id}/retry", headers=owner_headers(data))
+    assert resp.status_code == 202 and queue.job_ids == [str(data.job_id)]
+    work(queue)
+
+    saved = load(data)
+    assert saved.status == JobStatus.SUCCEEDED and saved.attempts == 1 and saved.error is None
+    assert saved.citations[0]["chunk_id"] == str(data.chunk_id)
