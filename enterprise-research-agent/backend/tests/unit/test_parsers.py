@@ -2,10 +2,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from docx import Document as WordDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from app.models.document import EMBEDDING_DIM
 from workers.ingestion import tasks
-from workers.ingestion.tasks import parse_markdown
+from workers.ingestion.tasks import parse_docx, parse_markdown
 
 
 def test_parse_markdown_preserves_heading_hierarchy(tmp_path: Path) -> None:
@@ -218,3 +220,203 @@ def test_parse_markdown_truncates_overlong_heading_title(
     assert documents[0].metadata["section"] == f"{title[:499]}…"
     assert len(documents[0].metadata["section"]) == 500
     assert "Content." in documents[0].page_content
+
+
+def test_parse_docx_preserves_heading_hierarchy(tmp_path: Path) -> None:
+    document = WordDocument()
+
+    document.add_heading("Introduction", level=1)
+    document.add_paragraph("Overview text.")
+
+    document.add_heading("Architecture", level=2)
+    document.add_paragraph("Architecture description.")
+
+    document.add_heading("Components", level=3)
+    document.add_paragraph("Component description.")
+
+    document.add_heading("Database", level=2)
+    document.add_paragraph("Database description.")
+
+    path = tmp_path / "document.docx"
+    document.save(path)
+
+    documents = parse_docx(str(path))
+
+    assert [doc.metadata["section"] for doc in documents] == [
+        "Introduction",
+        "Introduction > Architecture",
+        "Introduction > Architecture > Components",
+        "Introduction > Database",
+    ]
+
+
+def test_parse_docx_without_headings(tmp_path: Path) -> None:
+    document = WordDocument()
+    document.add_paragraph("First paragraph.")
+    document.add_paragraph("Second paragraph.")
+
+    path = tmp_path / "document.docx"
+    document.save(path)
+
+    documents = parse_docx(str(path))
+
+    assert len(documents) == 1
+    assert documents[0].metadata["section"] is None
+    assert documents[0].page_content == ("First paragraph.\nSecond paragraph.")
+
+
+def test_parse_docx_empty_file(tmp_path: Path) -> None:
+    document = WordDocument()
+
+    path = tmp_path / "empty.docx"
+    document.save(path)
+
+    assert parse_docx(str(path)) == []
+
+
+def test_parse_docx_malformed_file(tmp_path: Path) -> None:
+    path = tmp_path / "malformed.docx"
+    path.write_bytes(b"This is not a valid DOCX file.")
+
+    with pytest.raises(ValueError, match="Unable to parse DOCX"):
+        parse_docx(str(path))
+
+
+def test_parse_document_dispatches_docx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = [
+        tasks.LCDocument(
+            page_content="DOCX content",
+            metadata={"section": "Introduction"},
+        )
+    ]
+
+    called_paths: list[str] = []
+
+    def fake_parse_docx(path: str) -> list[tasks.LCDocument]:
+        called_paths.append(path)
+        return expected
+
+    monkeypatch.setattr(tasks, "parse_docx", fake_parse_docx)
+
+    documents = tasks.parse_document(
+        "document.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+    assert documents == expected
+    assert called_paths == ["document.docx"]
+
+
+@pytest.mark.parametrize("strategy", ["baseline", "advanced"])
+def test_docx_section_metadata_survives_chunking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    strategy: str,
+) -> None:
+    document = WordDocument()
+    document.add_heading("Alpha", level=1)
+    document.add_paragraph("alpha content " * 30)
+    document.add_heading("Beta", level=1)
+    document.add_paragraph("beta content " * 30)
+
+    path = tmp_path / "document.docx"
+    document.save(path)
+
+    docs = tasks.parse_docx(str(path))
+
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: SimpleNamespace(chunk_size=40, chunk_overlap=10),
+    )
+    monkeypatch.setattr(
+        tasks,
+        "_get_splitter",
+        lambda: RecursiveCharacterTextSplitter(
+            chunk_size=40,
+            chunk_overlap=10,
+        ),
+    )
+
+    chunks = tasks.CHUNKERS[strategy](docs)
+
+    assert len(chunks) > 2
+    assert {chunk.metadata["section"] for chunk in chunks} == {
+        "Alpha",
+        "Beta",
+    }
+
+    for chunk in chunks:
+        if chunk.metadata["section"] == "Alpha":
+            assert "beta content" not in chunk.page_content
+        else:
+            assert "alpha content" not in chunk.page_content
+
+
+@pytest.mark.parametrize("strategy", ["baseline", "advanced"])
+def test_process_file_preserves_docx_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    strategy: str,
+) -> None:
+    document = WordDocument()
+
+    document.add_heading("Alpha", level=1)
+    document.add_paragraph("alpha content " * 30)
+
+    document.add_heading("Beta", level=1)
+    document.add_paragraph("beta content " * 30)
+
+    path = tmp_path / "document.docx"
+    document.save(path)
+
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            chunk_strategy=strategy,
+            chunk_size=40,
+            chunk_overlap=10,
+        ),
+    )
+
+    monkeypatch.setattr(
+        tasks,
+        "_get_splitter",
+        lambda: RecursiveCharacterTextSplitter(
+            chunk_size=40,
+            chunk_overlap=10,
+        ),
+    )
+
+    monkeypatch.setattr(
+        tasks,
+        "embed_chunks",
+        lambda texts: [[0.0] * EMBEDDING_DIM for _ in texts],
+    )
+
+    embedded_chunks = tasks.process_file(
+        str(path),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+    assert len(embedded_chunks) > 2
+
+    assert [chunk.ordinal for chunk in embedded_chunks] == list(range(len(embedded_chunks)))
+
+    assert {chunk.section for chunk in embedded_chunks} == {
+        "Alpha",
+        "Beta",
+    }
+
+    for chunk in embedded_chunks:
+        assert chunk.page is None
+        assert chunk.embedding is not None
+        assert len(chunk.embedding) == EMBEDDING_DIM
+
+        if chunk.section == "Alpha":
+            assert "beta content" not in chunk.text
+        else:
+            assert "alpha content" not in chunk.text

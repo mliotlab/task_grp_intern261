@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from zipfile import BadZipFile
 
 import pymupdf
+from docx import Document as DocxDocument
+from docx.opc.exceptions import PackageNotFoundError
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from lxml.etree import XMLSyntaxError
 from markdown_it import MarkdownIt
 from rq import get_current_job
 from sqlalchemy import delete, select, update
@@ -152,6 +157,96 @@ def parse_markdown(path: str) -> list[LCDocument]:
     return documents
 
 
+def parse_docx(path: str) -> list[LCDocument]:
+    """Extract DOCX content into section-level LangChain Documents."""
+
+    try:
+        source = DocxDocument(path)
+    except (
+        BadZipFile,
+        PackageNotFoundError,
+        KeyError,
+        XMLSyntaxError,
+        ValueError,
+    ) as exc:
+        raise ValueError(f"Unable to parse DOCX file: {path}") from exc
+
+    paragraphs = source.paragraphs
+
+    if not any(paragraph.text.strip() for paragraph in paragraphs):
+        return []
+
+    heading_pattern = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
+
+    headings: list[tuple[int, int, str]] = []
+
+    for index, paragraph in enumerate(paragraphs):
+        title = paragraph.text.strip()
+
+        if not title:
+            continue
+
+        style = paragraph.style
+
+        match = heading_pattern.fullmatch(style.style_id or "")
+
+        if match is None:
+            match = heading_pattern.fullmatch(style.name or "")
+
+        if match is not None:
+            level = int(match.group(1))
+            headings.append((index, level, title))
+
+    if not headings:
+        content = "\n".join(paragraph.text for paragraph in paragraphs).strip()
+
+        return [
+            LCDocument(
+                page_content=content,
+                metadata={"section": None},
+            )
+        ]
+
+    documents: list[LCDocument] = []
+
+    preamble = "\n".join(paragraph.text for paragraph in paragraphs[: headings[0][0]]).strip()
+
+    if preamble:
+        documents.append(
+            LCDocument(
+                page_content=preamble,
+                metadata={"section": None},
+            )
+        )
+
+    heading_path: list[tuple[int, str]] = []
+
+    for index, (start, level, title) in enumerate(headings):
+        end = headings[index + 1][0] if index + 1 < len(headings) else len(paragraphs)
+
+        while heading_path and heading_path[-1][0] >= level:
+            heading_path.pop()
+
+        heading_path.append((level, title))
+
+        section = " > ".join(heading_title for _, heading_title in heading_path)
+
+        if len(section) > 500:
+            raise ValueError("DOCX heading path exceeds the 500-character section limit.")
+
+        content = "\n".join(paragraph.text for paragraph in paragraphs[start:end]).strip()
+
+        if content:
+            documents.append(
+                LCDocument(
+                    page_content=content,
+                    metadata={"section": section},
+                )
+            )
+
+    return documents
+
+
 def parse_document(path: str, content_type: str) -> list[LCDocument]:
     """Dispatch document parsing based on its canonical MIME type."""
 
@@ -162,6 +257,9 @@ def parse_document(path: str, content_type: str) -> list[LCDocument]:
 
     if normalized == "text/markdown":
         return parse_markdown(path)
+
+    if normalized == ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"):
+        return parse_docx(path)
 
     raise ValueError(f"Unsupported content type: {content_type}")
 
