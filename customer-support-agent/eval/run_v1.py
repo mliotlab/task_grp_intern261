@@ -45,9 +45,8 @@ def check_turn(response: ChatResponse, expected: TurnExpectation) -> dict[str, b
             for action in response.actions
         )
     if expected.doc_ids:
-        checks["citation_id_snippet"] = bool(
-            set(expected.doc_ids)
-            & {citation.doc_id for citation in response.citations if citation.snippet.strip()}
+        checks["citation_id_snippet"] = set(expected.doc_ids).issubset(
+            {citation.doc_id for citation in response.citations if citation.snippet.strip()}
         )
     if expected.order == "verified":
         checks["verified_order"] = (
