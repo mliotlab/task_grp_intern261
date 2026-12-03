@@ -1,4 +1,4 @@
-"""Ingestion worker: parse → chunk → embed → index (FR-02, NFR-03, NFR-04)."""
+"""Integration tests for PDF, Markdown, and DOCX ingestion through API, Redis/RQ, and PostgreSQL."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import logging
 import re
 import time
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -14,7 +15,7 @@ from zipfile import BadZipFile
 
 import pymupdf
 from docx import Document as DocxDocument
-from docx.opc.exceptions import PackageNotFoundError
+from docx.opc.exceptions import OpcError
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from lxml.etree import XMLSyntaxError
@@ -57,6 +58,8 @@ def parse_pdf(path: str) -> list[LCDocument]:
 
 
 MAX_SECTION_LENGTH = 500
+
+DOCX_HEADING_PATTERN = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
 
 
 def _format_section_path(heading_path: list[tuple[int, str]]) -> str:
@@ -158,93 +161,95 @@ def parse_markdown(path: str) -> list[LCDocument]:
 
 
 def parse_docx(path: str) -> list[LCDocument]:
-    """Extract DOCX content into section-level LangChain Documents."""
+    """Extract DOCX paragraphs into section-level Documents.
 
+    Table-cell content is currently not extracted.
+    """
     try:
         source = DocxDocument(path)
-    except (
-        BadZipFile,
-        PackageNotFoundError,
-        KeyError,
-        XMLSyntaxError,
-        ValueError,
-    ) as exc:
-        raise ValueError(f"Unable to parse DOCX file: {path}") from exc
+        paragraphs = source.paragraphs
 
-    paragraphs = source.paragraphs
+        if not any(paragraph.text.strip() for paragraph in paragraphs):
+            return []
 
-    if not any(paragraph.text.strip() for paragraph in paragraphs):
-        return []
+        headings: list[tuple[int, int, str]] = []
 
-    heading_pattern = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
+        for index, paragraph in enumerate(paragraphs):
+            title = paragraph.text.strip()
 
-    headings: list[tuple[int, int, str]] = []
+            if not title:
+                continue
 
-    for index, paragraph in enumerate(paragraphs):
-        title = paragraph.text.strip()
+            style = paragraph.style
 
-        if not title:
-            continue
+            # Keep the paragraph content, but do not interpret it as a heading.
+            if style is None:
+                continue
 
-        style = paragraph.style
+            match = DOCX_HEADING_PATTERN.fullmatch(style.style_id or "")
 
-        match = heading_pattern.fullmatch(style.style_id or "")
+            if match is None:
+                match = DOCX_HEADING_PATTERN.fullmatch(style.name or "")
 
-        if match is None:
-            match = heading_pattern.fullmatch(style.name or "")
+            if match is not None:
+                level = int(match.group(1))
+                headings.append((index, level, title))
 
-        if match is not None:
-            level = int(match.group(1))
-            headings.append((index, level, title))
+        if not headings:
+            content = "\n".join(paragraph.text for paragraph in paragraphs).strip()
 
-    if not headings:
-        content = "\n".join(paragraph.text for paragraph in paragraphs).strip()
-
-        return [
-            LCDocument(
-                page_content=content,
-                metadata={"section": None},
-            )
-        ]
-
-    documents: list[LCDocument] = []
-
-    preamble = "\n".join(paragraph.text for paragraph in paragraphs[: headings[0][0]]).strip()
-
-    if preamble:
-        documents.append(
-            LCDocument(
-                page_content=preamble,
-                metadata={"section": None},
-            )
-        )
-
-    heading_path: list[tuple[int, str]] = []
-
-    for index, (start, level, title) in enumerate(headings):
-        end = headings[index + 1][0] if index + 1 < len(headings) else len(paragraphs)
-
-        while heading_path and heading_path[-1][0] >= level:
-            heading_path.pop()
-
-        heading_path.append((level, title))
-
-        section = " > ".join(heading_title for _, heading_title in heading_path)
-
-        if len(section) > 500:
-            raise ValueError("DOCX heading path exceeds the 500-character section limit.")
-
-        content = "\n".join(paragraph.text for paragraph in paragraphs[start:end]).strip()
-
-        if content:
-            documents.append(
+            return [
                 LCDocument(
                     page_content=content,
-                    metadata={"section": section},
+                    metadata={"section": None},
+                )
+            ]
+
+        documents: list[LCDocument] = []
+
+        preamble = "\n".join(paragraph.text for paragraph in paragraphs[: headings[0][0]]).strip()
+
+        if preamble:
+            documents.append(
+                LCDocument(
+                    page_content=preamble,
+                    metadata={"section": None},
                 )
             )
 
-    return documents
+        heading_path: list[tuple[int, str]] = []
+
+        for index, (start, level, title) in enumerate(headings):
+            end = headings[index + 1][0] if index + 1 < len(headings) else len(paragraphs)
+
+            while heading_path and heading_path[-1][0] >= level:
+                heading_path.pop()
+
+            heading_path.append((level, title))
+
+            section = _format_section_path(heading_path)
+
+            content = "\n".join(paragraph.text for paragraph in paragraphs[start:end]).strip()
+
+            if content:
+                documents.append(
+                    LCDocument(
+                        page_content=content,
+                        metadata={"section": section},
+                    )
+                )
+
+        return documents
+
+    except (
+        BadZipFile,
+        OpcError,
+        KeyError,
+        XMLSyntaxError,
+        ValueError,
+        zlib.error,
+    ) as exc:
+        raise ValueError("Unable to parse DOCX file.") from exc
 
 
 def parse_document(path: str, content_type: str) -> list[LCDocument]:

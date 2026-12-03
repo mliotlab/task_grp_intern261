@@ -1,8 +1,11 @@
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from docx import Document as WordDocument
+from docx.text.paragraph import Paragraph
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.models.document import EMBEDDING_DIM
@@ -420,3 +423,120 @@ def test_process_file_preserves_docx_metadata(
             assert "beta content" not in chunk.text
         else:
             assert "alpha content" not in chunk.text
+
+
+def test_parse_docx_preserves_preamble(tmp_path: Path) -> None:
+    document = WordDocument()
+    document.add_paragraph("Content before the first heading.")
+    document.add_heading("Introduction", level=1)
+    document.add_paragraph("Introduction content.")
+
+    path = tmp_path / "preamble.docx"
+    document.save(path)
+
+    documents = parse_docx(str(path))
+
+    assert len(documents) == 2
+    assert documents[0].page_content == "Content before the first heading."
+    assert documents[0].metadata["section"] is None
+    assert documents[1].metadata["section"] == "Introduction"
+
+
+def test_parse_docx_truncates_long_heading_path(tmp_path: Path) -> None:
+    root = "R" * 250
+    middle = "M" * 200
+    leaf = "L" * 100
+
+    document = WordDocument()
+    document.add_heading(root, level=1)
+    document.add_heading(middle, level=2)
+    document.add_heading(leaf, level=3)
+    document.add_paragraph("Content.")
+
+    path = tmp_path / "long_heading.docx"
+    document.save(path)
+
+    documents = parse_docx(str(path))
+
+    section = documents[-1].metadata["section"]
+
+    assert section == f"{middle} > {leaf}"
+    assert len(section) <= 500
+    assert "Content." in documents[-1].page_content
+
+
+def test_parse_docx_handles_missing_paragraph_style(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = WordDocument()
+    document.add_paragraph("Paragraph without a usable style.")
+
+    path = tmp_path / "missing_style.docx"
+    document.save(path)
+
+    monkeypatch.setattr(
+        Paragraph,
+        "style",
+        property(lambda self: None),
+    )
+
+    documents = parse_docx(str(path))
+
+    assert len(documents) == 1
+    assert documents[0].page_content == "Paragraph without a usable style."
+    assert documents[0].metadata["section"] is None
+
+
+def test_parse_docx_supports_heading_levels_1_to_9(
+    tmp_path: Path,
+) -> None:
+    document = WordDocument()
+
+    for level in range(1, 10):
+        document.add_heading(f"Heading {level}", level=level)
+        document.add_paragraph(f"Content at level {level}.")
+
+    document.add_paragraph("", style="Heading 2")
+    document.add_heading("After empty heading", level=3)
+    document.add_paragraph("Final content.")
+
+    path = tmp_path / "all_heading_levels.docx"
+    document.save(path)
+
+    documents = parse_docx(str(path))
+
+    expected = " > ".join(f"Heading {level}" for level in range(1, 10))
+    assert documents[8].metadata["section"] == expected
+
+    assert documents[-1].metadata["section"] == ("Heading 1 > Heading 2 > After empty heading")
+
+
+def test_parse_docx_handles_corrupted_styles_xml(tmp_path: Path) -> None:
+    document = WordDocument()
+    document.add_paragraph("Some content.")
+
+    original = BytesIO()
+    document.save(original)
+
+    corrupted = BytesIO()
+
+    with (
+        ZipFile(BytesIO(original.getvalue()), "r") as source,
+        ZipFile(corrupted, "w", ZIP_DEFLATED) as target,
+    ):
+        for item in source.infolist():
+            content = source.read(item.filename)
+
+            if item.filename == "word/styles.xml":
+                content = b"<w:styles"
+
+            target.writestr(item, content)
+
+    path = tmp_path / "corrupted_styles.docx"
+    path.write_bytes(corrupted.getvalue())
+
+    with pytest.raises(ValueError, match="Unable to parse DOCX file.") as exc_info:
+        parse_docx(str(path))
+
+    assert str(path) not in str(exc_info.value)

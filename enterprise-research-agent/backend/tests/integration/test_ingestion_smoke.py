@@ -109,7 +109,7 @@ def ingestion_factory(
 
 @pytest.fixture
 def ingestion_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep uploaded PDFs inside pytest's temporary directory."""
+    """Keep uploaded documents inside pytest's temporary directory."""
     real_settings = get_settings()
     upload_dir = tmp_path / "uploads"
     test_settings = SimpleNamespace(
