@@ -11,15 +11,15 @@ from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
-from app.core.config import get_settings
-from app.core.logging import job_id_var
-from app.db.session import get_sessionmaker
-from app.models.document import Chunk, Document, DocumentStatus
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from rq import get_current_job
 from sqlalchemy import delete, select, update
 
+from app.core.config import get_settings
+from app.core.logging import job_id_var
+from app.db.session import get_sessionmaker
+from app.models.document import Chunk, Document, DocumentStatus
 from workers.embedding import embed_chunks
 
 logger = logging.getLogger(__name__)

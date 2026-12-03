@@ -8,10 +8,11 @@ import time
 from collections import deque
 from functools import lru_cache
 
-from app.core.config import get_settings
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
+
+from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
