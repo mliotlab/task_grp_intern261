@@ -51,6 +51,22 @@ def parse_pdf(path: str) -> list[LCDocument]:
         ]
 
 
+MAX_SECTION_LENGTH = 500
+
+
+def _format_section_path(heading_path: list[tuple[int, str]]) -> str:
+    """Keep the deepest heading levels that fit the database section limit."""
+    section_parts = [title for _, title in heading_path]
+
+    while len(section_parts) > 1 and len(" > ".join(section_parts)) > MAX_SECTION_LENGTH:
+        section_parts.pop(0)
+
+    if len(section_parts[0]) > MAX_SECTION_LENGTH:
+        section_parts[0] = section_parts[0][: MAX_SECTION_LENGTH - 1].rstrip() + "…"
+
+    return " > ".join(section_parts)
+
+
 def parse_markdown(path: str) -> list[LCDocument]:
     """Extract Markdown content into section-level LangChain Documents."""
 
@@ -121,11 +137,7 @@ def parse_markdown(path: str) -> list[LCDocument]:
 
         heading_path.append((level, title))
 
-        section = " > ".join(heading_title for _, heading_title in heading_path)
-
-        # Chunk.section maps to String(500) in the database.
-        if len(section) > 500:
-            raise ValueError("Markdown heading path exceeds the 500-character section limit.")
+        section = _format_section_path(heading_path)
 
         content = "\n".join(lines[start:end]).strip()
 

@@ -167,3 +167,54 @@ def test_process_file_preserves_markdown_metadata(
             assert "beta content" not in chunk.text
         else:
             assert "alpha content" not in chunk.text
+
+
+def test_parse_markdown_truncates_long_heading_path(
+    tmp_path: Path,
+) -> None:
+    root = "Root " + "R" * 280
+    middle = "Middle " + "M" * 250
+    leaf = "Leaf " + "L" * 150
+
+    markdown = f"""# {root}
+
+## {middle}
+
+### {leaf}
+
+Content.
+"""
+
+    path = tmp_path / "long_heading.md"
+    path.write_text(markdown, encoding="utf-8")
+
+    documents = parse_markdown(str(path))
+
+    assert len(documents) == 3
+
+    assert [doc.metadata["section"] for doc in documents] == [
+        root,
+        middle,
+        f"{middle} > {leaf}",
+    ]
+
+    for doc in documents:
+        assert len(doc.metadata["section"]) <= 500
+
+    assert "Content." in documents[2].page_content
+
+
+def test_parse_markdown_truncates_overlong_heading_title(
+    tmp_path: Path,
+) -> None:
+    title = "A" * 501
+
+    path = tmp_path / "long_title.md"
+    path.write_text(f"# {title}\n\nContent.", encoding="utf-8")
+
+    documents = parse_markdown(str(path))
+
+    assert len(documents) == 1
+    assert documents[0].metadata["section"] == f"{title[:499]}…"
+    assert len(documents[0].metadata["section"]) == 500
+    assert "Content." in documents[0].page_content
