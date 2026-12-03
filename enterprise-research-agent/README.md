@@ -154,8 +154,8 @@ make openapi        # regenerate the API contract after changing endpoints, then
 |---|---|---|
 | 1 | Discovery & Design | PRD, Design Doc v0, corpus chosen, 30-question eval set, ADRs (queue, LLM) |
 | 2 | Walking Skeleton | auth + upload + ingestion + one research job end-to-end in Docker, Design Doc v1 |
-| 3 | Feature Complete & Evaluation | full pipeline, UI, history, cancel/retry, E2E, load test, Test Plan, Eval Report |
-| 4 | Hardening & Release | coverage ≥ 70%, perf fixes, `era-v1.0.0`, Runbook, Postmortem |
+| 3 | Feature Complete & Evaluation | full pipeline, UI, history, cancel/retry, E2E, load test, coverage ≥ 70%, Test Plan, Eval Report |
+| 4 | Hardening & Release | maintain coverage ≥ 70%, perf fixes, `era-v1.0.0`, Runbook, Postmortem |
 
 ## Licenses
 
