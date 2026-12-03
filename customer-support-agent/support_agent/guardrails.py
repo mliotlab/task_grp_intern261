@@ -58,6 +58,11 @@ def wants_ticket(message: str) -> bool:
     )
 
 
+def declines_mutation(message: str) -> bool:
+    text = plain_text(message)
+    return bool(NO_ACTION.search(text) or EMPTY_TICKET.search(text))
+
+
 @dataclass(frozen=True)
 class GuardrailResult:
     allowed: bool
