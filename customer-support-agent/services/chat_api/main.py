@@ -18,7 +18,7 @@ from support_agent import __version__
 from support_agent.config import get_settings
 from support_agent.llm import create_llm
 from support_agent.logging_config import configure_logging
-from support_agent.memory import InMemorySessionStore
+from support_agent.memory import SQLiteSessionStore
 from support_agent.orchestrator import AgentOrchestrator
 from support_agent.prompts import load_system_prompt
 from support_agent.retrieval.index import INDEX_FILENAME
@@ -50,7 +50,7 @@ def get_orchestrator() -> AgentOrchestrator:
         llm=llm,
         retriever=retriever,
         tools=default_registry(),
-        sessions=InMemorySessionStore(),
+        sessions=SQLiteSessionStore(settings.sessions_db_path),
         system_prompt=load_system_prompt(settings.prompt_version),
         params=settings.agent_params(),
         prompt_version=settings.prompt_version,
