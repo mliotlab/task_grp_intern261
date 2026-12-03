@@ -6,6 +6,7 @@ import { RequireAuth } from "./auth/RequireAuth";
 import { FolderIcon, LogoMark, LogOutIcon, SearchIcon } from "./components/icons";
 import CollectionsPage from "./pages/CollectionsPage";
 import LoginPage from "./pages/LoginPage";
+import HistoryPage from "./pages/HistoryPage";
 import ResearchPage from "./pages/ResearchPage";
 
 function initials(email: string): string {
@@ -34,6 +35,7 @@ function AppShell() {
               <SearchIcon size={16} />
               Research
             </NavLink>
+            <NavLink to="/history" className="nav-link">History</NavLink>
           </nav>
 
           <div className="site-account">
@@ -70,6 +72,7 @@ export default function App() {
             <Route path="/collections" element={<CollectionsPage />} />
             <Route path="/collections/:collectionId" element={<CollectionsPage />} />
             <Route path="/research" element={<ResearchPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             <Route path="/research/:jobId" element={<ResearchPage />} />
           </Route>
         </Route>
