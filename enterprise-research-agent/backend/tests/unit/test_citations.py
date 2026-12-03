@@ -206,41 +206,67 @@ def test_default_pipeline_runs_retrieval_generation_and_validation(
 ):
     retrieval = Mock(
         return_value=[
-            {
-                "chunk_id": source.chunk_id,
-                "document_id": source.document_id,
-                "filename": source.filename,
-                "text": source.text,
-                "page": source.page,
-                "section": source.section,
-                "rrf_score": 0.1,
-            }
-            for source in sources
+            [
+                {
+                    "chunk_id": source.chunk_id,
+                    "document_id": source.document_id,
+                    "filename": source.filename,
+                    "text": source.text,
+                    "page": source.page,
+                    "section": source.section,
+                    "rank": index,
+                    "rrf_score": 0.1,
+                    "dense_rank": index,
+                    "bm25_rank": index,
+                }
+                for index, source in enumerate(sources, start=1)
+            ]
         ]
     )
+
     generation = Mock(wraps=MockAdapter().generate_answer)
-    monkeypatch.setattr(pipeline, "retrieve_hybrid", retrieval)
+
+    monkeypatch.setattr(pipeline, "retrieve_hybrid_many", retrieval)
     monkeypatch.setattr(
-        pipeline, "get_llm_adapter", lambda: SimpleNamespace(generate_answer=generation)
+        pipeline,
+        "get_llm_adapter",
+        lambda: SimpleNamespace(generate_answer=generation),
     )
+
     state = make_walking_skeleton_state(" Question? ", uuid4(), uuid4())
     events = []
     options = {"steps": None} if explicit_none else {}
-    result = run_pipeline(state, lambda name, status, ms: events.append((name, status)), **options)
-    retrieval.assert_called_once_with(
-        question="Question?", collection_id=state.collection_id, owner_id=state.owner_id
+
+    result = run_pipeline(
+        state,
+        lambda name, status, ms: events.append((name, status)),
+        **options,
     )
+
+    retrieval.assert_called_once_with(
+        questions=["Question?"],
+        collection_id=state.collection_id,
+        owner_id=state.owner_id,
+    )
+
     generation.assert_called_once()
+
     assert [name for name, status in events if status == "done"] == [
         "retrieve",
         "write",
         "verify_citations",
     ]
-    assert result.report_markdown and len(result.citations) == len(sources)
+
+    assert result.report_markdown
+    assert len(result.citations) == len(sources)
 
 
 def test_explicit_empty_steps_does_not_use_default_pipeline(monkeypatch):
-    monkeypatch.setattr(pipeline, "retrieve_hybrid", lambda **kw: pytest.fail("No retrieval"))
+    monkeypatch.setattr(
+        pipeline,
+        "retrieve_hybrid_many",
+        lambda **kw: pytest.fail("No retrieval"),
+    )
     monkeypatch.setattr(pipeline, "get_llm_adapter", lambda: pytest.fail("No generation"))
     state = make_walking_skeleton_state("Question?", uuid4(), uuid4())
     progress = Mock()

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.config import get_settings
 from workers.llm.factory import get_llm_adapter
 from workers.llm.prompts import CANONICAL_NO_EVIDENCE_REPORT, NO_EVIDENCE
 from workers.research.citations import (
@@ -19,12 +20,32 @@ from workers.research.citations import (
     normalize_and_validate_citations,
     to_llm_evidence,
 )
-from workers.research.hybrid_retrieval import retrieve_hybrid
+from workers.research.hybrid_retrieval import retrieve_hybrid_many
+
+
+@dataclass
+class EvidenceMatch:
+    """Record how one sub-question retrieved an evidence chunk."""
+
+    sub_question: str
+    rank: int
+    rrf_score: float
+    dense_rank: int | None = None
+    bm25_rank: int | None = None
 
 
 @dataclass
 class Evidence:
-    """A retrieved chunk associated with the sub-question that retrieved it."""
+    """A unique retrieved chunk with aggregated retrieval provenance.
+
+    A chunk may be retrieved by multiple sub-questions.
+
+    `sub_question` and `rrf_score` are legacy compatibility fields
+    representing only the first query that retrieved this chunk.
+
+    Use `query_matches` for complete per-query provenance.
+    Use `global_rrf_score` and `global_rank` for aggregate ranking.
+    """
 
     sub_question: str
     chunk_id: str
@@ -34,6 +55,10 @@ class Evidence:
     page: int | None = None
     section: str | None = None
     rrf_score: float = 0.0
+    query_matches: list[EvidenceMatch] = field(default_factory=list)
+    # Ranking across all sub-questions.
+    global_rank: int = 0
+    global_rrf_score: float = 0.0
 
 
 @dataclass
@@ -48,6 +73,146 @@ class ResearchState:
     findings: list[dict[str, Any]] = field(default_factory=list)
     report_markdown: str = ""
     citations: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _aggregate_evidence(
+    sub_questions: list[str],
+    results_by_question: list[list[dict[str, Any]]],
+    rrf_k: int,
+) -> list[Evidence]:
+    """Aggregate evidence using multi-query RRF while preserving provenance."""
+
+    if len(sub_questions) != len(results_by_question):
+        raise ValueError("Number of sub-questions must match number of result groups.")
+
+    if isinstance(rrf_k, bool) or not isinstance(rrf_k, int) or rrf_k <= 0:
+        raise ValueError("rrf_k must be a positive integer.")
+
+    evidence_by_chunk: dict[str, Evidence] = {}
+
+    for sub_question, results in zip(
+        sub_questions,
+        results_by_question,
+        strict=True,
+    ):
+        if not isinstance(sub_question, str) or not sub_question.strip():
+            raise ValueError("Sub-questions must not be empty.")
+
+        sub_question = sub_question.strip()
+
+        for result in results:
+            chunk_id = str(result["chunk_id"])
+            document_id = str(result["document_id"])
+            rank = int(result["rank"])
+
+            if rank <= 0:
+                raise ValueError("Retrieval rank must be positive.")
+
+            match = EvidenceMatch(
+                sub_question=sub_question,
+                rank=rank,
+                rrf_score=float(result["rrf_score"]),
+                dense_rank=result.get("dense_rank"),
+                bm25_rank=result.get("bm25_rank"),
+            )
+
+            # Global RRF contribution from this sub-question.
+            contribution = 1.0 / (rrf_k + match.rank)
+
+            existing = evidence_by_chunk.get(chunk_id)
+
+            if existing is None:
+                evidence_by_chunk[chunk_id] = Evidence(
+                    sub_question=sub_question,
+                    chunk_id=chunk_id,
+                    document_id=document_id,
+                    filename=result["filename"],
+                    text=result["text"],
+                    page=result.get("page"),
+                    section=result.get("section"),
+                    rrf_score=match.rrf_score,
+                    query_matches=[match],
+                    global_rrf_score=contribution,
+                )
+                continue
+
+            # Ensure duplicate chunk IDs refer to identical source metadata.
+            if (
+                existing.document_id != document_id
+                or existing.filename != result["filename"]
+                or existing.text != result["text"]
+                or existing.page != result.get("page")
+                or existing.section != result.get("section")
+            ):
+                raise ValueError(f"Inconsistent metadata for chunk {chunk_id}.")
+
+            # Preserve the ranking information of this sub-question.
+            existing.query_matches.append(match)
+            existing.global_rrf_score += contribution
+
+    # Rank all unique chunks by global RRF score.
+    ranked_evidence = sorted(
+        evidence_by_chunk.values(),
+        key=lambda item: (
+            -item.global_rrf_score,
+            item.chunk_id,
+        ),
+    )
+
+    for rank, evidence in enumerate(ranked_evidence, start=1):
+        evidence.global_rank = rank
+
+    # Keep every unique chunk to preserve sub-question coverage.
+    return ranked_evidence
+
+
+def _limit_evidence(
+    evidence: list[Evidence],
+    max_evidence: int,
+) -> list[Evidence]:
+    """Limit evidence while preserving each sub-question's top-ranked chunk."""
+
+    if isinstance(max_evidence, bool) or not isinstance(max_evidence, int) or max_evidence <= 0:
+        raise ValueError("max_evidence must be a positive integer.")
+
+    if not evidence:
+        return []
+
+    # Preserve the top-1 chunk of every sub-question.
+    protected_ids = {
+        item.chunk_id for item in evidence if any(match.rank == 1 for match in item.query_matches)
+    }
+
+    # A shared chunk is counted only once, even if it is top-1
+    # for multiple sub-questions.
+    if len(protected_ids) > max_evidence:
+        raise ValueError(
+            "max_evidence is smaller than the number of "
+            "distinct top-ranked chunks across sub-questions."
+        )
+
+    ranked_evidence = sorted(
+        evidence,
+        key=lambda item: item.global_rank,
+    )
+
+    selected_ids = set(protected_ids)
+
+    selected = [item for item in ranked_evidence if item.chunk_id in protected_ids]
+
+    # Fill remaining slots according to global ranking.
+    for item in ranked_evidence:
+        if len(selected) >= max_evidence:
+            break
+
+        if item.chunk_id not in selected_ids:
+            selected.append(item)
+            selected_ids.add(item.chunk_id)
+
+    return sorted(
+        selected,
+        key=lambda item: item.global_rank,
+    )
 
 
 # ============================================================
@@ -66,7 +231,7 @@ def plan(state: ResearchState) -> ResearchState:
 
 
 def retrieve(state: ResearchState) -> ResearchState:
-    """Retrieve Hybrid Top-K evidence for every sub-question."""
+    """Retrieve and globally rank evidence for all sub-questions."""
 
     # 1. Validate required state.
     if not isinstance(state.collection_id, uuid.UUID):
@@ -78,37 +243,35 @@ def retrieve(state: ResearchState) -> ResearchState:
     if not state.sub_questions:
         raise ValueError("No sub-questions available. Run plan() before retrieve().")
 
-    # 2. Retrieve evidence for each sub-question.
-    retrieved_evidence: list[Evidence] = []
+    normalized_questions: list[str] = []
 
     for sub_question in state.sub_questions:
         if not isinstance(sub_question, str) or not sub_question.strip():
             raise ValueError("Sub-questions must not be empty.")
 
-        results = retrieve_hybrid(
-            question=sub_question.strip(),
-            collection_id=state.collection_id,
-            owner_id=state.owner_id,
-        )
+        normalized_questions.append(sub_question.strip())
 
-        # 3. Convert retrieval results into Evidence objects.
-        for result in results:
-            retrieved_evidence.append(
-                Evidence(
-                    sub_question=sub_question,
-                    chunk_id=result["chunk_id"],
-                    document_id=result["document_id"],
-                    filename=result["filename"],
-                    text=result["text"],
-                    page=result["page"],
-                    section=result.get("section"),
-                    rrf_score=float(result["rrf_score"]),
-                )
-            )
+    # 2. Retrieve for all sub-questions using one shared BM25 index.
+    results_by_question = retrieve_hybrid_many(
+        questions=normalized_questions,
+        collection_id=state.collection_id,
+        owner_id=state.owner_id,
+    )
 
-    # 4. Replace previous evidence to avoid duplicates
-    # when the retrieval step is executed again.
-    state.evidence = retrieved_evidence
+    # 3. Aggregate, deduplicate and calculate global ranking.
+    settings = get_settings()
+
+    aggregated_evidence = _aggregate_evidence(
+        sub_questions=normalized_questions,
+        results_by_question=results_by_question,
+        rrf_k=settings.retrieval_rrf_k,
+    )
+
+    # 4. Limit evidence while preserving sub-question coverage.
+    state.evidence = _limit_evidence(
+        evidence=aggregated_evidence,
+        max_evidence=settings.research_max_evidence,
+    )
 
     return state
 
