@@ -11,15 +11,15 @@ from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
+from app.core.config import get_settings
+from app.core.logging import job_id_var
+from app.db.session import get_sessionmaker
+from app.models.document import Chunk, Document, DocumentStatus
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from rq import get_current_job
 from sqlalchemy import delete, select, update
 
-from app.core.config import get_settings
-from app.core.logging import job_id_var
-from app.db.session import get_sessionmaker
-from app.models.document import Chunk, Document, DocumentStatus
 from workers.embedding import embed_chunks
 
 logger = logging.getLogger(__name__)
@@ -112,22 +112,38 @@ CHUNKERS: dict[str, Callable[[list[LCDocument]], list[LCDocument]]] = {
 # ============================================================
 
 
-def process_file(path: str, content_type: str) -> list[EmbeddedChunk]:
-    """Parse, chunk (per CHUNK_STRATEGY) and embed a local document."""
+def process_file(
+    path: str,
+    content_type: str,
+    timings: dict[str, float] | None = None,
+) -> list[EmbeddedChunk]:
+    """Parse, chunk and embed a local document."""
 
     strategy = get_settings().chunk_strategy
 
     t0 = time.perf_counter()
     docs = parse_document(path, content_type)
     t1 = time.perf_counter()
+
     chunks = CHUNKERS[strategy](docs)
     t2 = time.perf_counter()
 
+    if timings is not None:
+        timings["parse_seconds"] = t1 - t0
+        timings["chunk_seconds"] = t2 - t1
+
     if not chunks:
+        if timings is not None:
+            timings["embed_seconds"] = 0.0
         return []
 
-    embeddings = embed_chunks([c.page_content for c in chunks])
+    texts = [c.page_content for c in chunks]
+
+    embeddings = embed_chunks(texts) if timings is None else embed_chunks(texts, timings)
     t3 = time.perf_counter()
+
+    if timings is not None:
+        timings["embed_seconds"] = t3 - t2
 
     logger.info(
         "timing parse=%.2fs chunk=%.2fs embed=%.2fs chunks=%d (%.1f chunk/s embed)",
@@ -186,17 +202,23 @@ def _record_failure(
 # ============================================================
 
 
-def process_document(document_id: str) -> None:
+def process_document(
+    document_id: str,
+    timings: dict[str, float] | None = None,
+) -> None:
     """Execute the complete ingestion pipeline for one document."""
 
     token = job_id_var.set(document_id)
     try:
-        _process_document(document_id)
+        _process_document(document_id, timings)
     finally:
         job_id_var.reset(token)
 
 
-def _process_document(document_id: str) -> None:
+def _process_document(
+    document_id: str,
+    timings: dict[str, float] | None = None,
+) -> None:
     rq_job = get_current_job()
     rq_has_retries = rq_job is not None and rq_job.should_retry
     started_at = time.perf_counter()
@@ -259,7 +281,11 @@ def _process_document(document_id: str) -> None:
             raise FileNotFoundError(f"Document file not found: {storage_path}")
 
         # Step 3: Parse → Chunk → Embed
-        embedded_chunks = process_file(str(file_path), content_type)
+        embedded_chunks = process_file(
+            str(file_path),
+            content_type,
+            timings=timings,
+        )
 
         if not embedded_chunks:
             raise ValueError("No extractable text found in the document.")
@@ -272,7 +298,7 @@ def _process_document(document_id: str) -> None:
                 "chunk_count": len(embedded_chunks),
             },
         )
-
+        persist_started = time.perf_counter()
         # Step 4: Persist chunks + mark READY (single transaction)
         with get_sessionmaker()() as db:
             document = db.execute(
@@ -309,16 +335,32 @@ def _process_document(document_id: str) -> None:
             document.error = None
 
             db.commit()
+        if timings is not None:
+            timings["persist_seconds"] = time.perf_counter() - persist_started
 
-        elapsed_ms = round((time.perf_counter() - started_at) * 1000, 1)
+        elapsed_seconds = time.perf_counter() - started_at
+
+        if timings is not None:
+            timings["total_seconds"] = elapsed_seconds
+
+        elapsed_ms = round(elapsed_seconds * 1000, 1)
 
         logger.info(
             "Document ingestion succeeded",
             extra={
+                "rate_limit_wait_seconds": (
+                    timings.get("rate_limit_wait_seconds") if timings else None
+                ),
+                "retry_wait_seconds": timings.get("retry_wait_seconds") if timings else None,
                 "step": "done",
                 "strategy": strategy,
                 "chunk_count": len(embedded_chunks),
                 "duration_ms": elapsed_ms,
+                "total_seconds": elapsed_seconds,
+                "parse_seconds": timings.get("parse_seconds") if timings else None,
+                "chunk_seconds": timings.get("chunk_seconds") if timings else None,
+                "embed_seconds": timings.get("embed_seconds") if timings else None,
+                "persist_seconds": timings.get("persist_seconds") if timings else None,
             },
         )
 

@@ -1,0 +1,44 @@
+{
+  "status": "ready",
+  "chunk_count": 366,
+  "error": null,
+  "pipeline_seconds": 34.0896490419982,
+  "timings": {
+    "parse_seconds": 0.3706132080005773,
+    "chunk_seconds": 0.0047266670007957146,
+    "rate_limit_wait_seconds": 0.0,
+    "retry_wait_seconds": 0.0,
+    "embed_seconds": 33.16336866599886,
+    "persist_seconds": 0.5323969160017441,
+    "total_seconds": 34.0874200420003
+  },
+  "embedding_chunks_per_second": 11.036273295578862,
+  "nfr03_target_seconds": 120.0,
+  "nfr03_passed": true,
+  "input": {
+    "path": "/private/tmp/era62/NIST-SP-800-34r1-upd1-100p.pdf",
+    "pages": 100,
+    "size_bytes": 657990,
+    "sha256": "32d9c29d8899b2c26be7cd145153e582db9f1cc11ba62245c573286373d769ec"
+  },
+  "configuration": {
+    "embedding_provider": "local",
+    "embedding_model": "intfloat/multilingual-e5-small",
+    "embedding_dim": 384,
+    "batch_size": 32,
+    "embedding_max_texts_per_minute": 80,
+    "chunk_strategy": "advanced",
+    "chunk_size": 1000,
+    "chunk_overlap": 150
+  },
+  "environment": {
+    "timestamp_utc": "2026-12-03T14:40:45.332071+00:00",
+    "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "processor": "arm",
+    "cpu_count": 8,
+    "ram_bytes": 8589934592,
+    "python": "3.13.9 | packaged by Anaconda, Inc. | (main, Oct 21 2025, 19:11:29) [Clang 20.1.8 ]"
+  },
+  "log_file": "/Users/huyhoang/Enterprise_Research/task_grp_intern261/enterprise-research-agent/eval/benchmarks/ingestion/results/20261203T144011Z-local.log"
+}

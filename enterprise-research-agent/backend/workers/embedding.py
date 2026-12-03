@@ -8,11 +8,10 @@ import time
 from collections import deque
 from functools import lru_cache
 
+from app.core.config import get_settings
 from google import genai
 from google.genai import types
 from google.genai.errors import APIError
-
-from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +32,18 @@ _embedding_lock = threading.Lock()
 # ============================================================
 
 
-def _reserve_embedding_quota(text_count: int) -> None:
+def _reserve_embedding_quota(
+    text_count: int,
+    timings: dict[str, float] | None = None,
+) -> None:
     """Wait until this process has enough embedding quota."""
 
     limit = get_settings().embedding_max_texts_per_minute
 
     if text_count > limit:
         raise ValueError("Requested batch exceeds the local embedding quota.")
+
+    wait_started: float | None = None
 
     while True:
         with _embedding_lock:
@@ -49,10 +53,20 @@ def _reserve_embedding_quota(text_count: int) -> None:
                 _embedding_timestamps.popleft()
 
             if len(_embedding_timestamps) + text_count <= limit:
+                if timings is not None and wait_started is not None:
+                    timings["rate_limit_wait_seconds"] = (
+                        timings.get("rate_limit_wait_seconds", 0.0)
+                        + time.perf_counter()
+                        - wait_started
+                    )
+
                 _embedding_timestamps.extend([now] * text_count)
                 return
 
             wait_seconds = _embedding_timestamps[0] + RATE_WINDOW_SECONDS - now
+
+            if timings is not None and wait_started is None:
+                wait_started = time.perf_counter()
 
         logger.info("Embedding quota reached; waiting %.1f seconds", wait_seconds)
         time.sleep(max(wait_seconds, 0.1))
@@ -81,7 +95,10 @@ def _get_retry_delay(exc: APIError) -> float:
     return 30.0
 
 
-def _gemini_embed(texts: list[str]) -> list[list[float]]:
+def _gemini_embed(
+    texts: list[str],
+    timings: dict[str, float] | None = None,
+) -> list[list[float]]:
     """Embed texts with Gemini: batching, quota window, 429 retry, shape checks."""
 
     settings = get_settings()
@@ -95,7 +112,7 @@ def _gemini_embed(texts: list[str]) -> list[list[float]]:
     for start in range(0, len(texts), BATCH_SIZE):
         batch_texts = texts[start : start + BATCH_SIZE]
 
-        _reserve_embedding_quota(len(batch_texts))
+        _reserve_embedding_quota(len(batch_texts), timings)
 
         contents = [types.Content(parts=[types.Part.from_text(text=t)]) for t in batch_texts]
 
@@ -144,7 +161,14 @@ def _gemini_embed(texts: list[str]) -> list[list[float]]:
 
                 retry_delay = _get_retry_delay(exc) + 1.0
                 logger.warning("Gemini returned 429; retrying in %.1f seconds", retry_delay)
+
+                retry_started = time.perf_counter()
                 time.sleep(retry_delay)
+
+                if timings is not None:
+                    timings["retry_wait_seconds"] = (
+                        timings.get("retry_wait_seconds", 0.0) + time.perf_counter() - retry_started
+                    )
 
     return all_embeddings
 
@@ -180,15 +204,23 @@ def _local_query(text: str) -> list[float]:
 # ============================================================
 
 
-def embed_chunks(texts: list[str]) -> list[list[float]]:
+def embed_chunks(
+    texts: list[str],
+    timings: dict[str, float] | None = None,
+) -> list[list[float]]:
     """Embed document chunks with the configured provider."""
 
     if not texts:
         return []
 
+    if timings is not None:
+        timings.setdefault("rate_limit_wait_seconds", 0.0)
+        timings.setdefault("retry_wait_seconds", 0.0)
+
     if get_settings().embedding_provider == "local":
         return _local_chunks(texts)
-    return _gemini_embed(texts)
+
+    return _gemini_embed(texts, timings)
 
 
 def embed_query(text: str) -> list[float]:
