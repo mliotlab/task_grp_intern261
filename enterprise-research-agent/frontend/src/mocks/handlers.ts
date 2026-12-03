@@ -299,7 +299,15 @@ export const handlers = [
     return HttpResponse.json(toDocument(doc), { status: 202 });
   }),
 
-  // ----- research jobs (FR-03, FR-04, FR-05)
+  // ----- research jobs (FR-03, FR-04, FR-05, FR-08)
+  http.get(url("/v1/research"), ({ request }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toLowerCase();
+    const jobs = db.jobs.filter((job) => job.ownerId === user.id && job.question.toLowerCase().includes(q))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.job_id.localeCompare(a.job_id));
+    return HttpResponse.json(paginate(jobs.map(toJob), request));
+  }),
   http.post(url("/v1/research"), async ({ request }) => {
     const user = currentUser(request);
     if (!user) return apiError(401, "unauthorized", "Not authenticated");
