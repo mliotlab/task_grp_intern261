@@ -13,6 +13,7 @@ import {
   SearchIcon,
 } from "../components/icons";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { ReportExport } from "../components/ReportExport";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { StepProgress } from "../components/StepProgress";
 import { usePolling } from "../hooks/usePolling";
@@ -316,6 +317,7 @@ function ResearchJobView({ jobId }: { jobId: string }) {
                 onSelectCitation={setSelected}
               />
             </Suspense>
+            <ReportExport job={job} />
           </article>
           <SourcesPanel citations={job.citations} selected={selected} onSelect={setSelected} />
         </div>
