@@ -70,12 +70,13 @@ kiểm strict 3–5 câu (mỗi câu tối đa 500 ký tự). Không cắt bớt
 Mock tạo ba câu mẫu xác định từ tối đa 400 ký tự đầu, chỉ để kiểm thử hợp đồng.
 
 Output có nội dung nhưng sai hợp đồng ném `LLMOutputValidationError(retryable=False)`;
-phản hồi rỗng ném `LLMAPIError(retryable=False)`. Không fallback hay gọi thêm LLM để sửa.
+phản hồi rỗng ném `LLMAPIError(retryable=False)`. Adapter không fallback hay gọi thêm LLM để sửa;
+pipeline chỉ bắt `LLMOutputValidationError` để quay về câu hỏi gốc (DESIGN Mục 4.2).
 Đây là chính sách bổ sung cho planning của ERA-63. Timeout/429/quota ngày dùng lại
 chính sách adapter bên dưới: tối đa hai request/lượt, RQ có thể chạy lại cả job.
 Log chỉ ghi `schema_error`/`invalid_count`, không ghi payload gốc.
 
-Planning **chưa bật trong worker/web mặc định**. ERA-63B nối `plan(state)` vào runner;
+Planning **chưa bật trong worker/web mặc định**. Runner hỗ trợ `plan(state)` khi truyền steps;
 ERA-64 tích hợp đủ năm bước, cancellation tại ranh giới bước, chưa có checkpoint.
 
 Test từ `backend/`: `python -m pytest -q tests/unit/test_planning_adapter.py tests/unit/test_llm.py`
@@ -128,5 +129,3 @@ docker run --rm --network none --entrypoint python era-llm-smoke scripts/smoke_l
 ```
 
 Smoke test ép dùng mock và tắt mạng container; không kiểm chứng kết nối Gemini thật.
-
-Tài liệu integration: https://docs.langchain.com/oss/python/integrations/chat/google_generative_ai

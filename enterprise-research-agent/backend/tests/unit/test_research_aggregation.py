@@ -2,7 +2,9 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
+from app.core.config import Settings
 from workers.research import pipeline
 from workers.research.pipeline import (
     ResearchState,
@@ -318,3 +320,9 @@ def test_retrieve_applies_configured_evidence_limit(monkeypatch):
 
     # Retrieval updates and returns the same state.
     assert result is state
+
+
+def test_settings_rejects_research_max_evidence_below_five():
+    # Tối thiểu 5 slot để không xung đột với tối đa 5 câu hỏi con của bước plan.
+    with pytest.raises(ValidationError):
+        Settings(research_max_evidence=4, _env_file=None)
