@@ -44,6 +44,7 @@ class TurnTrace:
     retrieved_doc_ids: list[str] = field(default_factory=list)
     retrieved_chunk_ids: list[str] = field(default_factory=list)
     tool_results: list[str] = field(default_factory=list)
+    grounding_status: str | None = None
     usage_available: bool | None = None
     model: str | None = None
     latency_ms: float = 0.0

@@ -18,6 +18,7 @@ from support_agent.conversation import (
     retrieval_query,
 )
 from support_agent.escalation import create_support_ticket
+from support_agent.grounding import json_payload, original_quote
 from support_agent.guardrails import check_input, check_output, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
@@ -270,13 +271,15 @@ class AgentOrchestrator:
             chunk.chunk_id for chunk in candidates if chunk.chunk_id is not None
         ]
         if not sources:
+            trace.grounding_status = "no_sources"
             return _fallback(text), []
 
         result = self._complete(text, trace, sources, history=history)
         with trace.step("grounding"):
             try:
-                reply = PolicyReply.model_validate_json(result.content)
+                reply = PolicyReply.model_validate_json(json_payload(result.content))
             except ValidationError:
+                trace.grounding_status = "invalid_json"
                 return _fallback(text), []
             answer = reply.answer.strip()
             if (
@@ -286,14 +289,16 @@ class AgentOrchestrator:
                 or ORDER_ID.search(answer)
                 or EMAIL.search(answer)
             ):
+                trace.grounding_status = "empty_or_unsafe_answer"
                 return _fallback(text), []
 
             citations = []
             seen = set()
             for evidence in reply.evidence:
                 chunk = sources.get(evidence.source)
-                quote = evidence.quote.strip()
-                if chunk is None or not quote or quote not in chunk.text:
+                quote = original_quote(chunk.text, evidence.quote) if chunk else None
+                if quote is None:
+                    trace.grounding_status = "invalid_evidence"
                     return _fallback(text), []
                 key = (chunk.doc_id, quote)
                 if key not in seen:
@@ -301,6 +306,7 @@ class AgentOrchestrator:
                         Citation(doc_id=chunk.doc_id, snippet=quote, score=chunk.score)
                     )
                     seen.add(key)
+        trace.grounding_status = "supported_excerpt"
         return answer, citations
 
     def _order(
