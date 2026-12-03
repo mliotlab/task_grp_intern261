@@ -17,7 +17,15 @@ from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from workers.llm.base import LLMEvidence, LLMResponse, PlanOutput, PlanResponse
+from workers.llm.base import (
+    ExtractedFinding,
+    ExtractOutput,
+    ExtractResponse,
+    LLMEvidence,
+    LLMResponse,
+    PlanOutput,
+    PlanResponse,
+)
 from workers.llm.errors import (
     LLMAPIError,
     LLMConfigurationError,
@@ -25,7 +33,12 @@ from workers.llm.errors import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
-from workers.llm.prompts import NO_EVIDENCE, build_messages, build_plan_messages
+from workers.llm.prompts import (
+    NO_EVIDENCE,
+    build_extract_messages,
+    build_messages,
+    build_plan_messages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +100,16 @@ def _rate_limit_delay(exc: APIError, fallback: float) -> float:
                     ) from None
                 return max(seconds, fallback)
     return fallback
+
+
+# LangChain bọc ValidationError trong OutputParserException.__cause__; chỉ đọc mã lỗi an toàn.
+def _structured_error_reason(error: object, count_error_type: str) -> str:
+    cause = error.__cause__ if isinstance(error, OutputParserException) else error
+    if isinstance(cause, ValidationError) and any(
+        item["type"] == count_error_type for item in cause.errors(include_input=False)
+    ):
+        return "invalid_count"
+    return "schema_error"
 
 
 class GeminiAdapter:
@@ -222,24 +245,63 @@ class GeminiAdapter:
                 return PlanResponse(tuple(parsed.sub_questions), "gemini", self.settings.llm_model)
             if isinstance(raw, AIMessage) and not raw.text.strip():
                 raise LLMAPIError("Gemini returned no plan (empty or blocked).") from None
-            # LangChain bọc ValidationError trong OutputParserException.__cause__.
-            cause = error.__cause__ if isinstance(error, OutputParserException) else error
-            if isinstance(cause, ValidationError) and any(
-                item["type"] == "plan_invalid_count" for item in cause.errors(include_input=False)
-            ):
-                reason = "invalid_count"
-            else:
-                reason = "schema_error"
+            reason = _structured_error_reason(error, "plan_invalid_count")
         else:
             reason = "schema_error"
         # Không log raw response/exception vì có thể chứa câu hỏi hoặc dữ liệu nhạy cảm.
         logger.warning("Gemini plan validation failed: reason=%s", reason)
         raise LLMOutputValidationError("Generated research plan failed validation.") from None
 
+    def extract_findings(
+        self,
+        question: str,
+        evidence: Sequence[LLMEvidence],
+        sub_questions: Sequence[str] = (),
+    ) -> ExtractResponse:
+        messages = build_extract_messages(question, evidence, sub_questions)
+        if not evidence:
+            return ExtractResponse((), "gemini", self.settings.llm_model)
+        # Dùng cùng thứ tự evidence cố định khi đánh số 1-based và ánh xạ sang chunk_id.
+        result = self._call_with_retry(
+            lambda model: model.with_structured_output(
+                ExtractOutput, method="json_schema", include_raw=True
+            ).invoke(messages)
+        )
+        if isinstance(result, dict):
+            parsed, error, raw = (
+                result.get("parsed"),
+                result.get("parsing_error"),
+                result.get("raw"),
+            )
+            if error is None and isinstance(parsed, ExtractOutput):
+                # Một source_index vượt biên làm từ chối toàn bộ output, không bỏ thầm dòng sai.
+                if any(item.source_index > len(evidence) for item in parsed.findings):
+                    reason = "invalid_source_index"
+                else:
+                    mapped = tuple(
+                        ExtractedFinding(item.claim, evidence[item.source_index - 1].chunk_id)
+                        for item in parsed.findings
+                    )
+                    return ExtractResponse(mapped, "gemini", self.settings.llm_model)
+            elif isinstance(raw, AIMessage) and not raw.text.strip():
+                raise LLMAPIError("Gemini returned no extraction (empty or blocked).") from None
+            else:
+                reason = _structured_error_reason(error, "extract_invalid_count")
+        else:
+            reason = "schema_error"
+        # Không log raw response/exception vì có thể chứa câu hỏi, evidence hoặc API key.
+        logger.warning("Gemini extraction validation failed: reason=%s", reason)
+        raise LLMOutputValidationError("Generated extraction failed validation.") from None
+
     # Bước sinh câu trả lời Markdown có trích dẫn: chỉ lo chuẩn bị messages và kiểm tra đầu ra,
     # toàn bộ vòng đời client / timeout / retry 429 đã ủy quyền cho _call_with_retry().
-    def generate_answer(self, question: str, evidence: Sequence[LLMEvidence]) -> LLMResponse:
-        messages = build_messages(question, evidence)
+    def generate_answer(
+        self,
+        question: str,
+        evidence: Sequence[LLMEvidence],
+        findings: Sequence[ExtractedFinding] = (),
+    ) -> LLMResponse:
+        messages = build_messages(question, evidence, findings)
         if not evidence:
             return LLMResponse(NO_EVIDENCE, "gemini", self.settings.llm_model)
 

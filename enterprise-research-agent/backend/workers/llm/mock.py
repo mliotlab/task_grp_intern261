@@ -3,8 +3,23 @@
 import re
 from collections.abc import Sequence
 
-from workers.llm.base import LLMEvidence, LLMResponse, PlanOutput, PlanResponse
-from workers.llm.prompts import NO_EVIDENCE, REPORT_HEADINGS, build_plan_prompt, build_prompt
+from workers.llm.base import (
+    ExtractedFinding,
+    ExtractFindingItem,
+    ExtractOutput,
+    ExtractResponse,
+    LLMEvidence,
+    LLMResponse,
+    PlanOutput,
+    PlanResponse,
+)
+from workers.llm.prompts import (
+    NO_EVIDENCE,
+    REPORT_HEADINGS,
+    build_extract_prompt,
+    build_plan_prompt,
+    build_prompt,
+)
 
 
 class MockAdapter:
@@ -21,8 +36,37 @@ class MockAdapter:
         )
         return PlanResponse(tuple(plan.sub_questions), provider="mock", model="mock")
 
-    def generate_answer(self, question: str, evidence: Sequence[LLMEvidence]) -> LLMResponse:
-        build_prompt(question, evidence)  # Validate the same input as Gemini.
+    def extract_findings(
+        self,
+        question: str,
+        evidence: Sequence[LLMEvidence],
+        sub_questions: Sequence[str] = (),
+    ) -> ExtractResponse:
+        build_extract_prompt(question, evidence, sub_questions)
+        if not evidence:
+            return ExtractResponse((), provider="mock", model="mock")
+        # Mock chỉ kiểm thử hợp đồng/luồng; tối đa 12 ý và giới hạn trích đoạn để đạt <= 600 ký tự.
+        items = [
+            ExtractFindingItem(
+                claim=f"Ý chính từ nguồn {index}: {' '.join(item.text.split())[:400]}",
+                source_index=index,
+            )
+            for index, item in enumerate(evidence[:12], start=1)
+        ]
+        validated = ExtractOutput(findings=items)
+        mapped = tuple(
+            ExtractedFinding(item.claim, evidence[item.source_index - 1].chunk_id)
+            for item in validated.findings
+        )
+        return ExtractResponse(mapped, provider="mock", model="mock")
+
+    def generate_answer(
+        self,
+        question: str,
+        evidence: Sequence[LLMEvidence],
+        findings: Sequence[ExtractedFinding] = (),
+    ) -> LLMResponse:
+        build_prompt(question, evidence, findings)  # Validate the same input as Gemini.
         if not evidence:
             return LLMResponse(NO_EVIDENCE, provider="mock", model="mock")
         lines = []

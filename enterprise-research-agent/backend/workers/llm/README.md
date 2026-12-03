@@ -86,6 +86,20 @@ Smoke thật từ thư mục project (cần `GEMINI_API_KEY` trong `.env`, tiêu
 ```bash
 python -c "import sys; sys.path.insert(0, 'backend'); from app.core.config import get_settings; from workers.llm import get_llm_adapter; s=get_settings().model_copy(update={'llm_provider': 'gemini'}); r=get_llm_adapter(s).generate_plan('Theo NIST SP 800-207, PDP và PEP khác nhau và phối hợp ra sao?'); print(r)"
 ```
+
+### Extraction Adapter & Findings-aware Generation (ERA-64A)
+
+`extract_findings(question, evidence, sub_questions=())` trả `ExtractResponse(findings, provider, model)`
+bất biến với từng `ExtractedFinding(claim, chunk_id)`. Gemini dùng LangChain `json_schema` + `include_raw=True`;
+`ExtractOutput` kiểm kiểu nghiêm ngặt (`source_index` nguyên `>= 1`, không nhận `bool`/`float`/`str`),
+chuẩn hóa claim (≤ 600 ký tự), dedupe theo `(claim_key, source_index)` và kiểm tối đa 12 ý (`[]` hợp lệ,
+vượt 12 báo `extract_invalid_count`). Nếu bất kỳ `source_index` nào vượt số nguồn, adapter từ chối toàn bộ
+với `reason=invalid_source_index` (`LLMOutputValidationError(retryable=False)`); `evidence` rỗng trả `()`
+không gọi API. `generate_answer(..., findings=())` ánh xạ `chunk_id` sang marker `[n]` vào prompt viết báo cáo
+và giữ nguyên payload cũ khi `findings` rỗng. Nối `extract(state)` và bật pipeline 5 bước thuộc `ERA-64B`.
+
+Test từ `backend/`: `python -m pytest -q tests/unit/test_extraction_adapter.py tests/unit/test_planning_adapter.py tests/unit/test_llm.py`.
+
 Cấu hình trong `.env` (không commit file này):
 
 ```dotenv
