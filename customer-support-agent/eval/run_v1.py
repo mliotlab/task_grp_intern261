@@ -91,7 +91,9 @@ def run_case_v1(client: Any, case: EvalCaseV1) -> list[dict[str, Any]]:
             "turn": index + 1,
             "category": case.category,
             "question": str(redact_emails(question)),
-            "reference": case.expected_answer,
+            "reference": case.expected_answer
+            if index == len(case.turns) - 1
+            else json.dumps(expected.model_dump(), ensure_ascii=False),
             "expected_doc_ids": expected.doc_ids,
             "checks": {},
             "answer": "",
@@ -149,9 +151,7 @@ def report(rows: list[dict], metadata: dict) -> str:
     measured = sorted(row["latency_ms"] for row in rows if "http_schema" not in row["checks"])
     if measured:
         p95 = measured[math.ceil(0.95 * len(measured)) - 1]
-        lines += [
-            f"| Observed p95 ({len(measured)} returned turns, includes warm-up) | {p95} ms |"
-        ]
+        lines += [f"| Observed p95 ({len(measured)} returned turns, includes warm-up) | {p95} ms |"]
     lines += [
         "",
         "Formal NFR-06 latency, private tool arguments, database persistence "
