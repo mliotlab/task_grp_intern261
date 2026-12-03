@@ -1,4 +1,4 @@
-"""Ticket persistence package (schemas and SQLite repository)."""
+"""3-layer Ticket Service package (schemas, SQLite repository, business service)."""
 
 from support_agent.tickets.repository import TicketRepository, resolve_tickets_db_path
 from support_agent.tickets.schemas import (
@@ -11,6 +11,7 @@ from support_agent.tickets.schemas import (
     TicketStatus,
     TicketStatusUpdate,
 )
+from support_agent.tickets.service import TicketService
 
 __all__ = [
     "InvalidStatusTransitionError",
@@ -20,6 +21,7 @@ __all__ = [
     "TicketPriority",
     "TicketRecord",
     "TicketRepository",
+    "TicketService",
     "TicketStatus",
     "TicketStatusUpdate",
     "resolve_tickets_db_path",
