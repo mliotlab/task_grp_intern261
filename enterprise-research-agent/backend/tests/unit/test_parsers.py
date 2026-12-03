@@ -536,7 +536,7 @@ def test_parse_docx_handles_corrupted_styles_xml(tmp_path: Path) -> None:
     path = tmp_path / "corrupted_styles.docx"
     path.write_bytes(corrupted.getvalue())
 
-    with pytest.raises(ValueError, match="Unable to parse DOCX file.") as exc_info:
+    with pytest.raises(ValueError, match=r"Unable to parse DOCX file\.") as exc_info:
         parse_docx(str(path))
 
     assert str(path) not in str(exc_info.value)
