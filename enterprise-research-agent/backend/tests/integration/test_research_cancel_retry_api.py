@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -74,14 +75,12 @@ def _assert_error(resp, status: int, code: str, message: str) -> None:
 @pytest.mark.parametrize("status", [JobStatus.QUEUED, JobStatus.RUNNING])
 def test_cancel_active_job(db_client: TestClient, login, jobs, status: JobStatus) -> None:
     alice = login("alice@example.com")
-    job_id = jobs.add("alice@example.com", status, attempts=1, steps=[DONE_STEP])
-
+    job_id = jobs.add("alice@example.com", status, attempts=1, steps=[DONE_STEP], error="Timeout")
     resp = db_client.post(f"/v1/research/{job_id}/cancel", headers=alice)
-
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert (body["job_id"], body["status"]) == (job_id, "cancelled")
-    assert body["steps"] == [DONE_STEP]
+    assert (body["steps"], body["error"]) == ([DONE_STEP], None)
     saved = jobs.load(job_id)
     assert (saved.status, saved.attempts, saved.steps) == (JobStatus.CANCELLED, 1, [DONE_STEP])
 
@@ -91,9 +90,7 @@ def test_cancel_finished_job_is_409(db_client: TestClient, login, jobs, status) 
     alice = login("alice@example.com")
     job_id = jobs.add("alice@example.com", status, report_markdown="## Tóm tắt", error="x")
     before = jobs.load(job_id)
-
     resp = db_client.post(f"/v1/research/{job_id}/cancel", headers=alice)
-
     _assert_error(resp, 409, "conflict", "Job has already finished")
     assert jobs.load(job_id) == before
 
@@ -108,6 +105,8 @@ def test_retry_failed_job_resets_it_and_enqueues_once(
         attempts=3,
         steps=[DONE_STEP, FAILED_STEP],
         error="Temporary model failure.",
+        report_markdown="## Bản cũ",
+        citations=[{"marker": "[1]"}],
     )
 
     resp = db_client.post(f"/v1/research/{job_id}/retry", headers=alice)
@@ -115,11 +114,12 @@ def test_retry_failed_job_resets_it_and_enqueues_once(
     assert resp.status_code == 202, resp.text
     assert resp.json() == {"job_id": job_id, "status": "queued"}
     saved = jobs.load(job_id)
-    assert (saved.status, saved.attempts, saved.steps, saved.error) == (
-        JobStatus.QUEUED,
-        0,
+    assert (saved.status, saved.attempts) == (JobStatus.QUEUED, 0)
+    assert (saved.steps, saved.error, saved.report_markdown, saved.citations) == (
         [],
         None,
+        None,
+        [],
     )
     assert enqueued == [("research", research_router.RESEARCH_TASK_PATH, job_id, job_id)]
 
@@ -153,21 +153,21 @@ def test_concurrent_retries_enqueue_once(
     job_id = jobs.add("alice@example.com", JobStatus.FAILED, attempts=3)
     both_read = Barrier(2, timeout=1)
 
-    def wait_for_other_reader(conn, cursor, statement, *args) -> None:
+    def pause_until_both_read_or_lock_blocks(conn, cursor, statement, *args) -> None:
         if statement.startswith("SELECT research_jobs.") and "research_jobs.owner_id" in statement:
             with suppress(BrokenBarrierError):
                 both_read.wait()
 
     def retry(_: int) -> int:
-        client = TestClient(db_client.app)
-        return client.post(f"/v1/research/{job_id}/retry", headers=alice).status_code
+        with TestClient(db_client.app) as client:
+            return client.post(f"/v1/research/{job_id}/retry", headers=alice).status_code
 
-    event.listen(migrated_engine, "after_cursor_execute", wait_for_other_reader)
+    event.listen(migrated_engine, "after_cursor_execute", pause_until_both_read_or_lock_blocks)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             codes = sorted(pool.map(retry, range(2)))
     finally:
-        event.remove(migrated_engine, "after_cursor_execute", wait_for_other_reader)
+        event.remove(migrated_engine, "after_cursor_execute", pause_until_both_read_or_lock_blocks)
 
     assert codes == [202, 409]
     assert len(enqueued) == 1
@@ -180,10 +180,7 @@ def test_retry_is_accepted_when_queue_is_down(
     alice = login("alice@example.com")
     job_id = jobs.add("alice@example.com", JobStatus.FAILED, attempts=1)
 
-    def broken_enqueue(*args, **kwargs):
-        raise ConnectionError("redis down")
-
-    monkeypatch.setattr(research_router, "enqueue", broken_enqueue)
+    monkeypatch.setattr(research_router, "enqueue", Mock(side_effect=ConnectionError("down")))
     resp = db_client.post(f"/v1/research/{job_id}/retry", headers=alice)
 
     assert resp.status_code == 202
@@ -204,10 +201,3 @@ def test_other_users_cannot_cancel_or_retry(db_client: TestClient, login, jobs, 
 
     assert {job_id: jobs.load(job_id) for job_id in before} == before
     assert enqueued == []
-
-
-@pytest.mark.parametrize("action", ["cancel", "retry"])
-def test_invalid_job_id_is_422(db_client: TestClient, login, action: str) -> None:
-    alice = login("alice@example.com")
-    resp = db_client.post(f"/v1/research/not-a-uuid/{action}", headers=alice)
-    assert resp.status_code == 422

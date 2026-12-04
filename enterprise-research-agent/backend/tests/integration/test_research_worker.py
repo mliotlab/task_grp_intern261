@@ -11,7 +11,7 @@ import httpx
 import pytest
 from redis import Redis
 from rq import Queue, SimpleWorker
-from rq.registry import ScheduledJobRegistry
+from rq.registry import FinishedJobRegistry, ScheduledJobRegistry
 from rq.timeouts import JobTimeoutException, TimerDeathPenalty
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.exc import OperationalError
@@ -627,6 +627,8 @@ def test_api_retry_reruns_exhausted_job_through_rq(data, db_client, rq_queue, mo
     monkeypatch.setattr(data.adapter, "generate_answer", generate)
     resp = db_client.post(f"/v1/research/{data.job_id}/retry", headers=owner_headers(data))
     assert resp.status_code == 202 and queue.job_ids == [str(data.job_id)]
+    assert queue.connection.ttl(f"rq:job:{data.job_id}") == -1
+    assert str(data.job_id) not in FinishedJobRegistry(queue=queue).get_job_ids()
     work(queue)
 
     saved = load(data)

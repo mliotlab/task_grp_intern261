@@ -214,7 +214,7 @@ def cancel_research(
     job = _lock_owned_job(db, job_id, user)
     if job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
         raise HTTPException(status.HTTP_409_CONFLICT, "Job has already finished")
-    job.status = JobStatus.CANCELLED
+    job.status, job.error = JobStatus.CANCELLED, None
     db.commit()
     return _out(db, job)
 
