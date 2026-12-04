@@ -8,8 +8,8 @@ install: ## Install backend (editable) + frontend deps
 	cd backend && $(PY) -m pip install -e ".[dev,ingest,llm,embeddings]"
 	cd frontend && npm ci
 
-lint: ## Lint backend + frontend
-	cd backend && ruff check . && ruff format --check .
+lint: ## Lint backend + eval + frontend
+	cd backend && ruff check . ../eval && ruff format --check . ../eval
 	cd frontend && npm run lint && npm run typecheck
 
 test: ## Backend unit tests with coverage (+ frontend unit tests)
@@ -43,7 +43,10 @@ up: ## Start the full stack
 down: ## Stop the full stack
 	docker compose down
 
-eval: ## Run the evaluation harness against the running stack
-	$(PY) eval/run_eval.py --dataset eval/datasets/v0 --api-url http://localhost:8000
+eval: ## Offline mock evaluation, not quality scoring; configure with EVAL_ARGS
+	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock $(EVAL_ARGS)
 
-.PHONY: help install lint test test-integration infra api worker web migration openapi up down eval
+eval-live: ## Live evaluation; EVAL_ARGS supplies collection/email, EVAL_PASSWORD in environment
+	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live $(EVAL_ARGS)
+
+.PHONY: help install lint test test-integration infra api worker web migration openapi up down eval eval-live
