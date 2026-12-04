@@ -25,11 +25,18 @@ from shelfmon import __version__
 from shelfmon.config import Settings, get_settings
 from shelfmon.inference.detector import Detector, load_detector
 from shelfmon.persistence.database import create_schema, get_db_session, get_engine
-from shelfmon.persistence.image_storage import ArtifactAlreadyExistsError, ImageStorage
+from shelfmon.persistence.image_storage import (
+    MEDIA_TYPES_BY_EXTENSION,
+    ArtifactAlreadyExistsError,
+    ImageStorage,
+)
 from shelfmon.persistence.repository import (
+    DEFAULT_ANALYSIS_LIMIT,
     DEFAULT_UNRESOLVED_ALERT_LIMIT,
+    MAX_ANALYSIS_LIMIT,
     MAX_UNRESOLVED_ALERT_LIMIT,
     PersistenceRepository,
+    normalize_utc,
 )
 from shelfmon.pipeline import analyze_image
 from shelfmon.postprocess.visualize import draw_annotations
@@ -57,8 +64,8 @@ def get_repository(session: Annotated[Session, Depends(get_db_session)]) -> Pers
     return PersistenceRepository(session)
 
 
-def get_image_storage() -> ImageStorage:
-    return ImageStorage(get_settings().image_dir)
+def get_image_storage(settings: Annotated[Settings, Depends(get_settings)]) -> ImageStorage:
+    return ImageStorage(settings.image_dir)
 
 
 @lru_cache(maxsize=1)
@@ -264,14 +271,49 @@ def resolve_alert(
 
 @app.get("/v1/analyses", response_model=list[AnalysisResult], tags=["analysis"])
 def list_analyses(
-    store_id: str | None = Query(default=None),
-    since: datetime | None = Query(default=None),
-    until: datetime | None = Query(default=None),
-    limit: int = Query(default=50, le=500, ge=1),
+    repository: Annotated[PersistenceRepository, Depends(get_repository)],
+    store_id: Annotated[str | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
+    until: Annotated[datetime | None, Query()] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=MAX_ANALYSIS_LIMIT),
+    ] = DEFAULT_ANALYSIS_LIMIT,
 ) -> list[AnalysisResult]:
-    raise APIError(501, "NOT_IMPLEMENTED", "Analysis history endpoint is outside issue #40 scope.")
+    if store_id is not None and not STORE_ID_PATTERN.fullmatch(store_id):
+        raise APIError(
+            422,
+            "VALIDATION_ERROR",
+            "store_id must contain only letters, digits, '_' or '-'.",
+        )
+    since_utc = normalize_utc(since)
+    until_utc = normalize_utc(until)
+    if since_utc is not None and until_utc is not None and since_utc > until_utc:
+        raise APIError(
+            422,
+            "VALIDATION_ERROR",
+            "since must be less than or equal to until.",
+        )
+    records = repository.list_analyses(
+        store_id=store_id,
+        since=since_utc,
+        until=until_utc,
+        limit=limit,
+    )
+    return [AnalysisResult.model_validate(record.result_json) for record in records]
 
 
 @app.get("/v1/analyses/{analysis_id}/image", response_class=FileResponse, tags=["analysis"])
-def get_annotated_image(analysis_id: str) -> FileResponse:
-    raise APIError(501, "NOT_IMPLEMENTED", "Image retrieval endpoint is outside issue #40 scope.")
+def get_annotated_image(
+    analysis_id: str,
+    repository: Annotated[PersistenceRepository, Depends(get_repository)],
+    image_storage: Annotated[ImageStorage, Depends(get_image_storage)],
+) -> FileResponse:
+    record = repository.get_analysis(analysis_id)
+    if record is None:
+        raise APIError(404, "NOT_FOUND", "Analysis not found.")
+    resolved_path = image_storage.resolve_path(record.annotated_image_path)
+    if resolved_path is None:
+        raise APIError(404, "NOT_FOUND", "Annotated image not found.")
+    media_type = MEDIA_TYPES_BY_EXTENSION[resolved_path.suffix.lower()]
+    return FileResponse(path=resolved_path, media_type=media_type)

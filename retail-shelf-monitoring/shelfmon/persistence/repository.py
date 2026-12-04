@@ -14,6 +14,16 @@ from shelfmon.schemas import AnalysisResult
 
 DEFAULT_UNRESOLVED_ALERT_LIMIT = 100
 MAX_UNRESOLVED_ALERT_LIMIT = 500
+DEFAULT_ANALYSIS_LIMIT = 100
+MAX_ANALYSIS_LIMIT = 500
+
+
+def normalize_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 class PersistenceRepository:
@@ -67,16 +77,25 @@ class PersistenceRepository:
         store_id: str | None = None,
         since: datetime | None = None,
         until: datetime | None = None,
-        limit: int = 50,
+        limit: int = DEFAULT_ANALYSIS_LIMIT,
     ) -> list[AnalysisRecord]:
+        if not 1 <= limit <= MAX_ANALYSIS_LIMIT:
+            raise ValueError(f"limit must be between 1 and {MAX_ANALYSIS_LIMIT}")
+        since_utc = normalize_utc(since)
+        until_utc = normalize_utc(until)
+        if since_utc is not None and until_utc is not None and since_utc > until_utc:
+            raise ValueError("since must be less than or equal to until")
+
         statement = select(AnalysisRecord)
         if store_id is not None:
             statement = statement.where(AnalysisRecord.store_id == store_id)
-        if since is not None:
-            statement = statement.where(AnalysisRecord.created_at >= since)
-        if until is not None:
-            statement = statement.where(AnalysisRecord.created_at <= until)
-        statement = statement.order_by(AnalysisRecord.created_at.desc()).limit(limit)
+        if since_utc is not None:
+            statement = statement.where(AnalysisRecord.created_at >= since_utc)
+        if until_utc is not None:
+            statement = statement.where(AnalysisRecord.created_at <= until_utc)
+        statement = statement.order_by(
+            AnalysisRecord.created_at.desc(), AnalysisRecord.analysis_id.desc()
+        ).limit(limit)
         return list(self.session.scalars(statement))
 
     def list_unresolved_alerts(
