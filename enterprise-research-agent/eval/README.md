@@ -3,6 +3,8 @@
 Harness gọi Research API để chạy bộ câu hỏi đánh giá và lưu kết quả/checkpoint.
 **Judge, tính coverage và xuất `citations.csv` thuộc ERA-66B.** Không dùng chế độ mock để công bố chất lượng.
 
+Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
+
 ## Chạy offline (mock)
 
 Từ `enterprise-research-agent/`:
@@ -36,9 +38,10 @@ python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
 
 - Validate toàn bộ JSONL trước khi gọi mạng; preflight kiểm tra đủ tài liệu `ready` và không trùng filename.
 - Không ghi đè `--out` nếu thiếu `--resume`; resume đối chiếu fingerprint (dataset, collection, inventory, cấu hình).
+- Dùng collection riêng cho eval. Giữ nguyên danh sách tài liệu và trạng thái xử lý trong suốt lượt chạy, kể cả khi tạm dừng. Nếu thêm, xóa tài liệu hoặc đổi trạng thái xử lý, `--resume` có thể từ chối vì inventory đã thay đổi.
 - Có `job_id` thì chỉ poll tiếp (không gửi lại); timeout/5xx khi POST đánh dấu `submission_unknown` và dừng.
 - Tự dừng gửi câu mới khi gặp `"Gemini daily quota exhausted."` hoặc chạm `--max-jobs`. Lưu ý `--max-jobs` giới hạn **số job** mỗi lượt chạy, không bảo đảm chính xác số request Gemini vì backend worker có thể tự retry.
-- Tách riêng `client_e2e_ms` (để `null` khi poll sau resume) và `server_e2e_ms` / `queue_wait_ms` / `processing_ms` (khi API có đủ timestamps hợp lệ).
+- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Ba chỉ số `server_e2e_ms`, `queue_wait_ms` và `processing_ms` hiện sẽ là `null` khi chạy qua API trên `main`. Harness chỉ tính chúng sau khi ERA-81 (migration `0003`) bổ sung `started_at` và `finished_at` vào API, và mỗi job có đủ ba mốc hợp lệ theo thứ tự `created_at ≤ started_at ≤ finished_at`.
 
 ## Kiểm thử (từ `backend/`)
 
