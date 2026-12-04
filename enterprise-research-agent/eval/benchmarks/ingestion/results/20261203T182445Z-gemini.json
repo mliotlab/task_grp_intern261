@@ -2,21 +2,21 @@
   "status": "ready",
   "chunk_count": 366,
   "error": null,
-  "pipeline_seconds": 304.59049524999864,
+  "pipeline_seconds": 304.3491822080032,
   "timings": {
-    "parse_seconds": 0.44182712499969057,
-    "chunk_seconds": 0.006401417002052767,
-    "rate_limit_wait_seconds": 280.10663049899813,
+    "parse_seconds": 0.37829545800195774,
+    "chunk_seconds": 0.004433082998730242,
+    "rate_limit_wait_seconds": 280.3900988750029,
     "retry_wait_seconds": 0.0,
-    "embed_seconds": 303.8478393749974,
-    "persist_seconds": 0.27543004199833376,
-    "total_seconds": 304.5880512500007
+    "embed_seconds": 303.6615464589995,
+    "persist_seconds": 0.281767291999131,
+    "total_seconds": 304.34530837499915
   },
-  "embedding_chunks_per_second": 1.2045502800113603,
+  "embedding_chunks_per_second": 1.2052892579515906,
   "nfr03_target_seconds": 120.0,
   "nfr03_passed": false,
   "input": {
-    "path": "/private/tmp/era62/NIST-SP-800-34r1-upd1-100p.pdf",
+    "path": "NIST-SP-800-34r1-upd1-100p.pdf",
     "pages": 100,
     "size_bytes": 657990,
     "sha256": "32d9c29d8899b2c26be7cd145153e582db9f1cc11ba62245c573286373d769ec"
@@ -32,13 +32,14 @@
     "chunk_overlap": 150
   },
   "environment": {
-    "timestamp_utc": "2026-12-03T14:48:49.386717+00:00",
+    "timestamp_utc": "2026-12-03T18:29:49.676641+00:00",
     "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
     "architecture": "arm64",
     "processor": "arm",
     "cpu_count": 8,
     "ram_bytes": 8589934592,
-    "python": "3.13.9 | packaged by Anaconda, Inc. | (main, Oct 21 2025, 19:11:29) [Clang 20.1.8 ]"
+    "python": "3.13.9 | packaged by Anaconda, Inc. | (main, Oct 21 2025, 19:11:29) [Clang 20.1.8 ]",
+    "git_commit": "b8a075270bfe83f6368dd72e60c47da771f424d2"
   },
-  "log_file": "/Users/huyhoang/Enterprise_Research/task_grp_intern261/enterprise-research-agent/eval/benchmarks/ingestion/results/20261203T144344Z-gemini.log"
+  "log_file": "eval/benchmarks/ingestion/results/20261203T182445Z-gemini.log"
 }

@@ -5,3 +5,5 @@ backend/ingest_timing_*.csv
 eval/results/
 eval/reports/retrieval_*.json
 .env
+
+eval/benchmarks/ingestion/results/*.log

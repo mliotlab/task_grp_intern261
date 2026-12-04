@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import platform
+import shutil
+import subprocess
 import sys
 import time
 import uuid
@@ -35,6 +37,24 @@ def _ram_bytes() -> int | None:
     try:
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (AttributeError, OSError, ValueError):
+        return None
+
+
+def _git_commit() -> str | None:
+    git_executable = shutil.which("git")
+    if git_executable is None:
+        return None
+
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed executable and arguments; shell is disabled.
+            [git_executable, "rev-parse", "HEAD"],
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
         return None
 
 
@@ -82,6 +102,10 @@ def main() -> int:
     timings: dict[str, float] = {}
     result: dict = {"status": "not_started", "chunk_count": 0}
     file_bytes = pdf_path.read_bytes()
+    file_sha256 = hashlib.sha256(file_bytes).hexdigest()
+    git_commit = _git_commit()
+
+
 
     try:
         with factory() as db:
@@ -100,7 +124,7 @@ def main() -> int:
                 filename=pdf_path.name,
                 content_type="application/pdf",
                 size_bytes=len(file_bytes),
-                sha256=hashlib.sha256(file_bytes).hexdigest(),
+                sha256=file_sha256,
                 storage_path=str(pdf_path),
                 status=DocumentStatus.QUEUED,
                 attempts=0,
@@ -109,7 +133,7 @@ def main() -> int:
             db.flush()
             user_id, collection_id, document_id = user.id, collection.id, document.id
             db.commit()
-
+        git_commit = _git_commit()
         started = time.perf_counter()
         process_document(str(document_id), timings=timings)
         pipeline_seconds = time.perf_counter() - started
@@ -137,10 +161,10 @@ def main() -> int:
                 result["status"] == "ready" and total is not None and total <= TARGET_SECONDS
             ),
             input={
-                "path": str(pdf_path),
+                "path": pdf_path.name,
                 "pages": page_count,
                 "size_bytes": len(file_bytes),
-                "sha256": hashlib.sha256(file_bytes).hexdigest(),
+                "sha256": file_sha256,
             },
             configuration={
                 "embedding_provider": provider,
@@ -160,8 +184,9 @@ def main() -> int:
                 "cpu_count": os.cpu_count(),
                 "ram_bytes": _ram_bytes(),
                 "python": sys.version,
+                "git_commit": git_commit,
             },
-            log_file=str(log_file),
+            log_file=str(log_file.relative_to(REPO_ROOT)),
         )
         try:
             _cleanup(factory, user_id, collection_id, document_id)
