@@ -6,3 +6,5 @@ eval/results/
 eval/reports/retrieval_*.json
 .env
 eval/datasets/v1/corpus/
+
+eval/benchmarks/ingestion/results/*.log

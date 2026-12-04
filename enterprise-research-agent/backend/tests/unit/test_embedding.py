@@ -41,7 +41,11 @@ def configure_embedding(monkeypatch, *, dimension=3, api_key="test-key", provide
         embedding_max_texts_per_minute=80,
     )
     monkeypatch.setattr(embedding_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(embedding_module, "_reserve_embedding_quota", lambda count: None)
+    monkeypatch.setattr(
+        embedding_module,
+        "_reserve_embedding_quota",
+        lambda count, timings=None: None,
+    )
     return settings
 
 
