@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 19/11/2026  
-**Updated:** 03/12/2026  
+**Updated:** 04/12/2026\
 **Deciders:** Nhóm SE-AI-02, mentor Trần Phan Đăng Khôi  
 **Owner:** R3 – Nguyễn Hoàng Nhân  
 **Related Documents:**
@@ -132,32 +132,31 @@ Ghi chú: Trên Google AI Studio thời điểm 01/12/2026, dòng Flash đầy �
 ### 3.2. LLM Calls per Job
 
 - **Sprint 2 Walking Skeleton (`retrieve → write → verify_citations`):** **1 lần gọi** `gemini-3.5-flash-lite` cho mỗi lượt thực thi thành công ngay lần đầu. Các lần gọi đánh giá (Judge) và retry được thống kê riêng.
-- **ERA-63B có planning (`plan → retrieve → write → verify_citations`, chưa bật mặc định):** **2 lần gọi** trước retry khi có evidence, chỉ **1 lần** nếu retrieval rỗng và bỏ qua write. Plan sai hợp đồng không gọi thêm LLM để sửa: pipeline fallback về câu hỏi gốc theo DESIGN Mục 4.2. Với cấu hình hiện tại, tối đa 2 request/stage do retry 429, tức tối đa 4 request/lượt và 12 request qua 3 lượt RQ cho luồng hai stage; không có checkpoint giữa các lượt.
-- **Sprint 3 Full Pipeline (`plan → retrieve → extract → write → verify_citations`):** Giả định mỗi research job tách 3–5 câu hỏi con; bảng dưới tính các lần gọi `gemini-3.5-flash-lite`:
+- **Sprint 3 Full Pipeline (`plan → retrieve → extract → write → verify_citations`, bật mặc định từ `ERA-64B`):** Bước `extract` rút trích toàn bộ evidence đã khử trùng trong **1 lần gọi batch** (`ERA-64A`), và `verify_citations` kiểm chứng tất định bằng parser Markdown (0 lần gọi LLM). Do đó mỗi lượt thực thi gọi **3 lần** trước retry khi có evidence (`plan` + `extract` + `write`), và chỉ **1 lần** (`plan`) khi retrieval rỗng. Lỗi sai hợp đồng ở `plan` hoặc `extract` fallback nội bộ mà không gọi thêm LLM để sửa. Với tối đa 1 retry adapter mỗi bước (`LLM_MAX_RETRIES=1`) và 2 retry RQ cho cả job (`JOB_MAX_RETRIES=2`), cận trên là **6 requests/attempt** và **18 requests/job** qua 3 lượt RQ (không có checkpoint giữa các lượt):
 
-| Stage | Calls/job (Sprint 2) | Calls/job (Sprint 3) |
-|---|---:|---:|
-| Plan | 0 | 1 |
-| Retrieve | 0 | 0 |
-| Extract | 0 | 3–5 |
-| Write | 1 | 1 |
-| Verify citations | 0 | 0–1 |
-| **Tổng** | **1** | **5–8** |
+| Stage | Calls/job (Sprint 2) | Calls/job (Sprint 3, có evidence) | Calls/job (Sprint 3, retrieval rỗng) |
+|---|---:|---:|---:|
+| Plan | 0 | 1 | 1 |
+| Retrieve | 0 | 0 | 0 |
+| Extract | 0 | 1 | 0 |
+| Write | 1 | 1 | 0 |
+| Verify citations | 0 | 0 | 0 |
+| **Tổng** | **1** | **3** | **1** |
 
 ### 3.3. Daily Usage Estimation
 
 Tính theo kịch bản chặt nhất khi toàn bộ lưu lượng chạy chung trên **1 project đại diện (`500 RPD` cho `gemini-3.5-flash-lite`, reset lúc ~15:00 giờ Việt Nam)**:
 
-| Hoạt động | Jobs/ngày | Sprint 2 (1 call/job) | ERA-63B có plan (2 calls/job) | Sprint 3 đầy đủ (tối đa 8 calls/job) |
-|---|---:|---:|---:|---:|
-| Development | 20 | 20 | 40 | 160 |
-| Evaluation (sinh báo cáo) | 15 | 15 | 30 | 120 |
-| Demo/Testing | 5 | 5 | 10 | 40 |
-| **Tổng (`gemini-3.5-flash-lite`)** | **40** | **40 (8% của 500 RPD)** | **80 (16% của 500 RPD)** | **320 (64% của 500 RPD)** |
+| Hoạt động | Jobs/ngày | Sprint 2 (1 call/job) | Sprint 3 đầy đủ (3 calls/job) |
+|---|---:|---:|---:|
+| Development | 20 | 20 | 60 |
+| Evaluation (sinh báo cáo) | 15 | 15 | 45 |
+| Demo/Testing | 5 | 5 | 15 |
+| **Tổng (`gemini-3.5-flash-lite`)** | **40** | **40 (8% của 500 RPD)** | **120 (24% của 500 RPD)** |
 
-Các cột tính trước retry, không phải trần request thực tế. Luồng ERA-63B có plan dùng 80 requests/ngày theo giả định trên, còn 420 trong hạn mức được ghi nhận; nếu toàn bộ 40 job chạm trần 12 requests/job thì thành 480 requests. Hạn mức dùng chung project còn chịu ảnh hưởng bởi các lần thử/evaluation khác, cần theo dõi dashboard; fallback không bảo đảm tăng chất lượng retrieval so với plan hợp lệ.
+Các cột tính trước retry, không phải trần request thực tế. Luồng Sprint 3 đầy đủ dùng 120 requests/ngày theo giả định trên, còn dư 380 requests trong hạn mức 500 RPD; nếu một số job chạm trần 6 requests/attempt (hoặc 18 requests/job qua đủ 3 lượt RQ) thì cần theo dõi dashboard để giới hạn số job chạy đồng thời trong ngày. Fallback ở `plan`/`extract` giữ nguyên số lần gọi nhưng không bảo đảm chất lượng tương đương output hợp lệ.
 
-- **Khả năng chịu tải trên 1 project đại diện:** Ở Sprint 2, 40 jobs/ngày mới dùng **8% RPD** (còn dư 460 requests cho retry). Ở Sprint 3 đầy đủ 5 bước, 320 requests/ngày dùng **64% RPD** (còn dư 180 requests cho retry). Trong giai đoạn phát triển khi mỗi thành viên dùng project riêng, hạn mức phát triển không lấn vào project demo đại diện.
+- **Khả năng chịu tải trên 1 project đại diện:** Ở Sprint 2, 40 jobs/ngày dùng **8% RPD** (dư 460 requests). Ở Sprint 3 đầy đủ 5 bước, 120 requests/ngày dùng **24% RPD** (dư 380 requests cho retry và thử nghiệm). Trong giai đoạn phát triển khi mỗi thành viên dùng project riêng, hạn mức phát triển không lấn vào project demo đại diện.
 - **Kế hoạch hạn mức cho `LLM-as-Judge` (`Gemini 3.8 Flash` / `Gemini 3.6 Flash`, trần `5 RPM` và `20 RPD`/project):** Bộ đánh giá chính thức 30 câu hỏi (`NFR-02`) cần **30 requests Judge**, vượt mức `20 RPD` của một project trong 1 ngày. Do đó script đánh giá giới hạn tốc độ gọi `≤ 4 RPM` (~15 giây/request) và chạy làm **2 đợt (15 + 15 câu)** qua mốc reset RPD (~15:00 giờ Việt Nam), tách hoàn toàn khỏi RPD của `gemini-3.5-flash-lite` và không tách thêm project để né hạn mức.
 
 ---
