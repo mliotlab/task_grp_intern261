@@ -1,6 +1,6 @@
 {
   "benchmark": "ERA-61 PostgreSQL authorized chunk loading",
-  "generated_at": "2026-12-02T17:43:04.924313+00:00",
+  "generated_at": "2026-12-04T10:57:44.949076+00:00",
   "loader": "_load_authorized_chunks(collection_id, owner_id)",
   "methodology": {
     "warmup": "One complete loader call, excluded from measurements.",
@@ -11,17 +11,32 @@
   },
   "result": {
     "chunk_count": 30000,
-    "repeats": 5,
+    "repeats": 20,
     "warmup_runs": 1,
-    "median_loading_time_ms": 2503.418,
-    "min_loading_time_ms": 1530.153,
-    "max_loading_time_ms": 4639.413,
+    "median_loading_time_ms": 367.712,
+    "min_loading_time_ms": 322.518,
+    "max_loading_time_ms": 421.487,
     "individual_timings_ms": [
-      1530.153,
-      2984.075,
-      2503.418,
-      4639.413,
-      2496.398
+      367.093,
+      380.533,
+      352.38,
+      367.77,
+      332.01,
+      395.637,
+      332.795,
+      322.518,
+      373.152,
+      340.906,
+      367.655,
+      336.919,
+      360.927,
+      327.524,
+      390.692,
+      379.508,
+      394.753,
+      421.487,
+      388.092,
+      421.369
     ]
   }
 }

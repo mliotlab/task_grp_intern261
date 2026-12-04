@@ -1,4 +1,35 @@
-"""Create an isolated PostgreSQL fixture for ERA-61 DB loading benchmark."""
+"""Create an isolated PostgreSQL fixture for ERA-61 DB loading benchmark.
+
+WARNING:
+    This script inserts synthetic data into the database configured by
+    DATABASE_URL. Run it only against the local PostgreSQL database started
+    by this repository's Docker Compose configuration. Never run it against
+    production or a shared database.
+
+Cleanup after benchmarking:
+    The script prints the Collection ID and Owner ID. Keep these values.
+    After all measurements are complete, remove the fixture using those exact
+    IDs, deleting dependent rows in this order:
+
+        DELETE FROM chunks
+        WHERE document_id IN (
+            SELECT id FROM documents
+            WHERE collection_id = '<COLLECTION_ID>'::uuid
+              AND owner_id = '<OWNER_ID>'::uuid
+        );
+
+        DELETE FROM documents
+        WHERE collection_id = '<COLLECTION_ID>'::uuid
+          AND owner_id = '<OWNER_ID>'::uuid;
+
+        DELETE FROM collections
+        WHERE id = '<COLLECTION_ID>'::uuid
+          AND owner_id = '<OWNER_ID>'::uuid;
+
+    Execute the statements in one transaction against the same local
+    Docker Compose database. Replace both placeholders with the IDs printed
+    by this script. Do not delete fixtures by collection name alone.
+"""
 
 from __future__ import annotations
 

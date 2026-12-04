@@ -66,7 +66,7 @@ def main() -> None:
     parser.add_argument("--collection-id", required=True, type=uuid.UUID)
     parser.add_argument("--owner-id", required=True, type=uuid.UUID)
     parser.add_argument("--expected-chunks", type=int, default=30000)
-    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--repeats", type=int, default=20)
     parser.add_argument(
         "--report-path",
         type=Path,
