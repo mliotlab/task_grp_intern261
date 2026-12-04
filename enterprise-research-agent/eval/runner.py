@@ -11,6 +11,7 @@ from typing import Any
 
 from eval.api_client import ResearchClient, SubmissionUnknownError
 from eval.judge import Judge
+from eval.latency import latency_summary
 from eval.schemas import HarnessError, Options, Question, Result, Snapshot
 from eval.scoring import coverage_summary, pin_judge_config, score_results
 from eval.storage import RunStore, read_json, write_json
@@ -175,6 +176,7 @@ def summarize(
         "stopped_reason": stopped,
         "judge_stopped_reason": judge_stopped,
         "research_complete": all(r.research_status in TERMINAL for r in all_results),
+        "latency_ms": latency_summary(all_results),
         **coverage_summary(store, all_results),
         "updated_at": utc_now(),
     }

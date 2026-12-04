@@ -1,7 +1,7 @@
 # Evaluation Harness
 
 Harness gọi Research API, lưu checkpoint và chấm độ bao phủ ý chính. ERA-66B1 bổ sung lượt chấm
-và resume riêng cho Judge. Tổng hợp p95 và xuất `citations.csv` thuộc ERA-66B2.
+và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. Xuất `citations.csv` thuộc ERA-66B2b.
 
 Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
 
@@ -67,6 +67,23 @@ chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi
 - `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động.
   `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng với mẫu chấm tay. Khi chạy chính
   thức, xác nhận provider và commit thực tế của research worker, dataset và corpus được dùng.
+
+## Đọc latency p95
+
+`summary.json` có khối `latency_ms`. Mỗi metric gồm `count` (số mẫu hợp lệ) và `p95` (mili giây),
+tính theo nearest-rank. Chỉ lấy job `succeeded` và số đo hữu hạn, không âm. Khi thiếu dữ liệu
+cho một metric, `count` là `0` và `p95` là `null`. Job lỗi và job bị hủy vẫn hiện trong `research_counts`.
+
+| Metric | Khoảng thời gian |
+|---|---|
+| `client_e2e_ms` | Từ lúc harness gửi job đến lúc poll được kết quả. Một job được poll tiếp sau resume không có mẫu client. |
+| `server_e2e_ms` | Từ khi API tạo job đến khi hoàn tất, gồm cả thời gian chờ hàng đợi. Đối chiếu với mục tiêu research p95 ≤ 180.000 ms trên lượt chạy live. |
+| `queue_wait_ms` | Từ khi tạo job đến khi bắt đầu xử lý. |
+| `server_run_ms` | Từ khi bắt đầu xử lý đến khi hoàn tất. |
+| `processing_ms` | Chỉ số phía server do API trả trực tiếp. |
+
+Các metric phía server chỉ có mẫu khi API cung cấp đủ dữ liệu tương ứng. Số liệu mock dùng để
+kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harness có phạm vi riêng với load test API.
 
 ## Quy tắc an toàn chính
 
