@@ -1,7 +1,7 @@
 # Evaluation Harness
 
 Harness gọi Research API, lưu checkpoint và chấm độ bao phủ ý chính. ERA-66B1 bổ sung lượt chấm
-và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. Xuất `citations.csv` thuộc ERA-66B2b.
+và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. ERA-66B2b xuất `citations.csv` để audit.
 
 Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
 
@@ -85,6 +85,21 @@ cho một metric, `count` là `0` và `p95` là `null`. Job lỗi và job bị h
 Các metric phía server chỉ có mẫu khi API cung cấp đủ dữ liệu tương ứng. Số liệu mock dùng để
 kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harness có phạm vi riêng với load test API.
 
+## Xuất citation để chấm tay
+
+```bash
+python -m eval.export --out eval/results/pilot
+```
+
+Mỗi lần marker xuất hiện trong report tạo một dòng `citations.csv` kèm `claim_context` và đoạn
+nguồn. Lệnh đọc report đã lưu. Với lượt live, đặt `EVAL_PASSWORD` cho tài khoản eval đã lưu và
+truyền `--api-url` nếu dùng URL khác localhost mặc định. Mỗi chunk chỉ được fetch một lần.
+Mock xuất đoạn nguồn giả lập offline. Lỗi lấy đoạn nguồn nằm ở cột `source_fetch_error`.
+Nếu `occurrence_warning` có giá trị `escaped_reference_candidate`, xác nhận marker đó khi chấm.
+
+CSV dùng UTF-8 BOM. Ghi kết quả chấm tay vào `supported_manual` và `reviewer_notes`.
+Dùng `--csv-out` để xuất ra file mới nếu `citations.csv` đã tồn tại.
+
 ## Quy tắc an toàn chính
 
 - Validate toàn bộ JSONL trước khi gọi mạng; preflight kiểm tra đủ tài liệu `ready` và không trùng filename.
@@ -98,6 +113,7 @@ kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harn
 
 ```bash
 pytest -q tests/unit/test_eval_client.py tests/unit/test_eval_runner.py tests/unit/test_eval_judge.py
+pytest -q tests/unit/test_eval_citation_export.py
 pytest -q tests/integration/test_eval_harness_api.py
 ruff check . ../eval && ruff format --check . ../eval
 ```
