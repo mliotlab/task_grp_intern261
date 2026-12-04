@@ -1,0 +1,5 @@
+# Apply with docker-compose.yml. Keep the API's CORS origin aligned with the browser URL.
+services:
+  api:
+    environment:
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:5173"]}'
