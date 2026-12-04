@@ -26,24 +26,28 @@ def is_daily_quota_error(error: str | None) -> bool:
 
 
 def server_timings(snapshot: Snapshot) -> dict[str, float]:
+    timings: dict[str, float] = {}
+    if snapshot.processing_ms is not None:
+        timings["processing_ms"] = snapshot.processing_ms
     raw = (snapshot.created_at, snapshot.started_at, snapshot.finished_at)
     if not all(raw):
-        return {}
+        return timings
     try:
         created, started, finished = (
             datetime.fromisoformat(v.replace("Z", "+00:00")) for v in raw if v
         )
     except ValueError:
-        return {}
+        return timings
     if any(ts.tzinfo is None for ts in (created, started, finished)):
-        return {}
+        return timings
     if not created <= started <= finished:
-        return {}
-    return {
-        "server_e2e_ms": (finished - created).total_seconds() * 1000,
-        "queue_wait_ms": (started - created).total_seconds() * 1000,
-        "processing_ms": (finished - started).total_seconds() * 1000,
-    }
+        return timings
+    timings.update(
+        server_e2e_ms=(finished - created).total_seconds() * 1000,
+        queue_wait_ms=(started - created).total_seconds() * 1000,
+        server_run_ms=(finished - started).total_seconds() * 1000,
+    )
+    return timings
 
 
 def _poll_until_terminal(

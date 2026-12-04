@@ -127,13 +127,15 @@ def test_server_timestamps():
         created_at="2026-12-04T00:00:00Z",
         started_at="2026-12-04T00:00:01+00:00",
         finished_at="2026-12-04T00:00:03Z",
+        processing_ms=1500.0,
     )
     assert server_timings(valid) == {
         "server_e2e_ms": 3000.0,
         "queue_wait_ms": 1000.0,
-        "processing_ms": 2000.0,
+        "server_run_ms": 2000.0,
+        "processing_ms": 1500.0,
     }
-    invalid = valid.model_copy(update={"started_at": "2026-12-04T00:00:05Z"})
+    invalid = valid.model_copy(update={"started_at": "2026-12-04T00:00:05Z", "processing_ms": None})
     assert server_timings(invalid) == {}
 
 

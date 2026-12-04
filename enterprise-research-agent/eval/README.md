@@ -41,7 +41,7 @@ python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
 - Dùng collection riêng cho eval. Giữ nguyên danh sách tài liệu và trạng thái xử lý trong suốt lượt chạy, kể cả khi tạm dừng. Nếu thêm, xóa tài liệu hoặc đổi trạng thái xử lý, `--resume` có thể từ chối vì inventory đã thay đổi.
 - Có `job_id` thì chỉ poll tiếp (không gửi lại); timeout/5xx khi POST đánh dấu `submission_unknown` và dừng.
 - Tự dừng gửi câu mới khi gặp `"Gemini daily quota exhausted."` hoặc chạm `--max-jobs`. Lưu ý `--max-jobs` giới hạn **số job** mỗi lượt chạy, không bảo đảm chính xác số request Gemini vì backend worker có thể tự retry.
-- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Ba chỉ số `server_e2e_ms`, `queue_wait_ms` và `processing_ms` hiện sẽ là `null` khi chạy qua API trên `main`. Harness chỉ tính chúng sau khi ERA-81 (migration `0003`) bổ sung `started_at` và `finished_at` vào API, và mỗi job có đủ ba mốc hợp lệ theo thứ tự `created_at ≤ started_at ≤ finished_at`.
+- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Các chỉ số phía server (`server_e2e_ms`, `queue_wait_ms`, `server_run_ms` = `finished_at − started_at` và `processing_ms` đọc trực tiếp từ API) hiện sẽ là `null` trên `main` cho tới khi ERA-81 (migration `0003`) bổ sung `started_at`, `finished_at` và `processing_ms` (với `created_at ≤ started_at ≤ finished_at`).
 
 ## Kiểm thử (từ `backend/`)
 
