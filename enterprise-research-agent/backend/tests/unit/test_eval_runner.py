@@ -168,6 +168,28 @@ def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
         assert main(["--dataset", str(dataset), *bad]) == 2
 
 
+def test_judge_only_resumes_checkpoint_without_dataset_or_preflight(tmp_path, monkeypatch):
+    dataset = tmp_path / "questions.jsonl"
+    dataset.write_text("\n".join(q.model_dump_json() for q in qs()), encoding="utf-8")
+    out = tmp_path / "run"
+    assert main(["--dataset", str(dataset), "--out", str(out), "--skip-judge"]) == 0
+    assert "judge_config" not in read_json(out / "manifest.json")
+    dataset.unlink()
+    monkeypatch.setattr(
+        FakeResearchAPI, "preflight", Mock(side_effect=AssertionError("No research API in phase 2"))
+    )
+    args = ["--judge-only", "--resume", "--out", str(out), "--dataset", str(dataset)]
+    assert main([*args, "--max-judges", "1"]) == 2
+    summary = read_json(out / "summary.json")
+    assert summary["judge_counts"] == {"completed": 1, "deferred_quota": 1}
+    assert summary["end_to_end_coverage"] is None and summary["unknown_count"] == 1
+    first = read_json(out / "results/q0.json")
+    assert main(args) == 0
+    assert read_json(out / "results/q0.json") == first
+    assert read_json(out / "summary.json")["evaluation_complete"]
+    assert read_json(out / "summary.json")["nfr02_passed"] is None
+
+
 def test_judge_scores_available_reports_after_research_hits_its_cap(tmp_path):
     summary = run_research(
         qs(),

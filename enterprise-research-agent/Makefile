@@ -46,7 +46,7 @@ down: ## Stop the full stack
 eval: ## Offline mock evaluation, not quality scoring; configure with EVAL_ARGS
 	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock $(EVAL_ARGS)
 
-eval-live: ## Live evaluation; EVAL_ARGS supplies collection/email, EVAL_PASSWORD in environment
+eval-live: ## Live evaluation with Gemini Judge. See eval/README.md for environment and options.
 	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live $(EVAL_ARGS)
 
 .PHONY: help install lint test test-integration infra api worker web migration openapi up down eval eval-live
