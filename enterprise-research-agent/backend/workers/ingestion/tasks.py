@@ -1,4 +1,4 @@
-"""Integration tests for PDF, Markdown, and DOCX ingestion through API, Redis/RQ, and PostgreSQL."""
+"""Background tasks for document ingestion: parsing, chunking, embedding, and persistence."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from zipfile import BadZipFile
+from zipfile import BadZipFile, LargeZipFile, ZipFile
 
 import pymupdf
 from docx import Document as DocxDocument
@@ -58,6 +58,7 @@ def parse_pdf(path: str) -> list[LCDocument]:
 
 
 MAX_SECTION_LENGTH = 500
+MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 
 DOCX_HEADING_PATTERN = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
 
@@ -165,6 +166,15 @@ def parse_docx(path: str) -> list[LCDocument]:
 
     Table-cell content is currently not extracted.
     """
+    try:
+        with ZipFile(path) as archive:
+            uncompressed_size = sum(info.file_size for info in archive.infolist())
+    except (BadZipFile, LargeZipFile) as exc:
+        raise ValueError("Unable to parse DOCX file.") from exc
+
+    if uncompressed_size > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise ValueError("DOCX uncompressed content exceeds the 20 MiB limit.")
+
     try:
         source = DocxDocument(path)
         paragraphs = source.paragraphs

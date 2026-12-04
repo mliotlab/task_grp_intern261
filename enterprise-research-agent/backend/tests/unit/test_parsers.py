@@ -540,3 +540,57 @@ def test_parse_docx_handles_corrupted_styles_xml(tmp_path: Path) -> None:
         parse_docx(str(path))
 
     assert str(path) not in str(exc_info.value)
+
+
+def test_parse_docx_rejects_oversized_uncompressed_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = WordDocument()
+    document.add_paragraph("Small DOCX payload.")
+
+    buffer = BytesIO()
+    document.save(buffer)
+
+    payload = bytearray(buffer.getvalue())
+
+    # Modify the central directory entry for word/document.xml.
+    # The actual compressed content remains small.
+    signature = b"PK\x01\x02"
+    offset = payload.find(signature)
+    found_document_xml = False
+
+    while offset >= 0:
+        filename_length = int.from_bytes(
+            payload[offset + 28 : offset + 30],
+            "little",
+        )
+        filename_start = offset + 46
+        filename = bytes(payload[filename_start : filename_start + filename_length])
+
+        if filename == b"word/document.xml":
+            declared_size = tasks.MAX_DOCX_UNCOMPRESSED_BYTES + 1
+
+            # Central directory: uncompressed_size starts at offset 24.
+            payload[offset + 24 : offset + 28] = declared_size.to_bytes(
+                4,
+                "little",
+            )
+
+            found_document_xml = True
+            break
+
+        offset = payload.find(signature, offset + 4)
+
+    assert found_document_xml
+
+    path = tmp_path / "oversized.docx"
+    path.write_bytes(payload)
+
+    def should_not_open_docx(*args: object, **kwargs: object) -> None:
+        pytest.fail("python-docx must not open an oversized archive.")
+
+    monkeypatch.setattr(tasks, "DocxDocument", should_not_open_docx)
+
+    with pytest.raises(ValueError):
+        parse_docx(str(path))
