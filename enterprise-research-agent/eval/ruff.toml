@@ -1,0 +1,4 @@
+extend = "../../ruff.toml"
+
+# Notebook spike là thí nghiệm riêng, không chỉnh nội dung khi lint/format harness Python.
+extend-exclude = ["rag_spike.ipynb"]
