@@ -114,6 +114,25 @@ class Snapshot(BaseModel):
     processing_ms: float | None = Field(default=None, ge=0)
 
 
+class JudgeAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key_point_index: int = Field(ge=1)
+    covered: bool
+    report_excerpt: str
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+
+    @model_validator(mode="after")
+    def require_excerpt_for_covered_point(self) -> JudgeAssessment:
+        if self.covered and not self.report_excerpt.strip():
+            raise ValueError("A covered key point requires a report excerpt.")
+        return self
+
+
+class JudgeOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    assessments: list[JudgeAssessment] = Field(min_length=1)
+
+
 class Result(BaseModel):
     question: Question
     research_status: ResearchStatus = "pending"
