@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import sys
+import types
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import cv2
 import numpy as np
@@ -269,3 +274,120 @@ def test_history_filtering_and_annotated_image_retrieval(
     repository.session.commit()
     traversal = client.get(f"/v1/analyses/{r1.analysis_id}/image")
     assert traversal.status_code == 404 and traversal.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_yolo_adapter_preserves_original_coordinates_after_resize(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    class TensorLike:
+        def __init__(self, data: Any) -> None:
+            self._arr = np.asarray(data, dtype=float)
+
+        def detach(self) -> TensorLike:
+            return self
+
+        def cpu(self) -> TensorLike:
+            return self
+
+        def numpy(self) -> np.ndarray:
+            return self._arr
+
+    received_shapes: list[tuple[int, ...]] = []
+
+    class FakeYolo:
+        def __init__(self, _weights: str) -> None:
+            self.names = {0: "product", 1: "person"}
+
+        def predict(self, image: np.ndarray, **_kwargs: Any) -> list[SimpleNamespace]:
+            received_shapes.append(image.shape)
+            boxes = SimpleNamespace(
+                xyxy=TensorLike([[10.0, 6.0, 30.0, 26.0], [5.0, 5.0, 15.0, 15.0]]),
+                conf=TensorLike([0.92, 0.88]),
+                cls=TensorLike([0.0, 1.0]),
+            )
+            return [SimpleNamespace(boxes=boxes, names=self.names)]
+
+    fake_ultralytics = types.ModuleType("ultralytics")
+    fake_ultralytics.YOLO = FakeYolo  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ultralytics", fake_ultralytics)
+
+    model_dir = tmp_path / "models"
+    version = "yolo26s-sku110k-stage2-ep20"
+    version_dir = model_dir / version
+    version_dir.mkdir(parents=True)
+    payload = b"dummy-yolo26s"
+    (version_dir / "weights.pt").write_bytes(payload)
+    (version_dir / "SHA256SUMS").write_text(
+        f"{hashlib.sha256(payload).hexdigest()}  weights.pt\n", encoding="utf-8"
+    )
+
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session = Session(engine, expire_on_commit=False)
+    repository = PersistenceRepository(session)
+    image_dir = tmp_path / "images"
+    storage = ImageStorage(image_dir)
+    settings = Settings(
+        database_url="sqlite+pysqlite:///:memory:",
+        image_dir=image_dir,
+        model_dir=model_dir,
+        model_version=version,
+        device="cpu",
+        imgsz=1920,
+        yolo_end2end=False,
+        yolo_iou=0.6,
+        yolo_max_det=1000,
+        max_image_side=80,
+        conf_threshold=0.3802,
+    )
+
+    original = np.full((80, 160, 3), 245, dtype=np.uint8)
+    success, encoded = cv2.imencode(".png", original)
+    assert success
+
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_repository] = lambda: repository
+    app.dependency_overrides[get_image_storage] = lambda: storage
+    app.dependency_overrides[get_settings] = lambda: settings
+    api_main._load_detector.cache_clear()
+    try:
+        response = post_analysis(TestClient(app), "S001", encoded.tobytes())
+        assert response.status_code == 200
+        result = AnalysisResult.model_validate(response.json())
+        assert received_shapes == [(40, 80, 3)]
+        assert result.model_version == version
+        assert result.product_count == 1
+        assert result.boxes[0].model_dump(exclude={"confidence", "label"}) == {
+            "x1": 20.0,
+            "y1": 12.0,
+            "x2": 60.0,
+            "y2": 52.0,
+        }
+
+        analysis = repository.get_analysis(result.analysis_id)
+        assert analysis is not None
+        assert analysis.config_snapshot == {
+            "model_version": version,
+            "device": "cpu",
+            "imgsz": 1920,
+            "yolo_end2end": False,
+            "yolo_iou": 0.6,
+            "yolo_max_det": 1000,
+            "conf_threshold": 0.3802,
+            "gap_width_multiplier": settings.gap_width_multiplier,
+            "fill_rate_alert_threshold": settings.fill_rate_alert_threshold,
+            "max_image_side": 80,
+        }
+        annotated = cv2.imread(str(image_dir / analysis.annotated_image_path), cv2.IMREAD_COLOR)
+        assert annotated is not None
+        assert annotated.shape == original.shape
+    finally:
+        api_main._load_detector.cache_clear()
+        app.dependency_overrides.clear()
+        session.close()
+        engine.dispose()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import ValidationError
 
 import services.api.main as api_main
 from services.api.main import (
@@ -22,6 +24,7 @@ from services.api.main import (
     get_repository,
 )
 from shelfmon.config import Settings, get_settings
+from shelfmon.inference.detector import FakeDetector
 from shelfmon.persistence.image_storage import ImageStorage
 from shelfmon.persistence.repository import normalize_utc
 from shelfmon.schemas import AlertResponse, AnalysisResult, BoundingBox, ShelfRow
@@ -633,3 +636,141 @@ def test_get_annotated_image_missing_or_traversal_returns_404(
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "NOT_FOUND"
         assert str(tmp_path) not in response.text and "outside" not in response.text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"yolo_max_det": 0},
+        {"yolo_max_det": -5},
+        {"yolo_iou": 0.0},
+        {"yolo_iou": -0.1},
+        {"yolo_iou": 1.1},
+    ],
+)
+def test_settings_rejects_invalid_yolo_profile(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Settings(**kwargs)
+
+
+def test_get_analysis_runner_forwards_profile_and_distinct_cache_keys(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def fake_load(model_dir: Path, **kwargs: Any) -> FakeDetector:
+        calls.append(((model_dir,), kwargs))
+        return FakeDetector(version=f"{kwargs['version']}-{len(calls)}")
+
+    monkeypatch.setattr(api_main, "load_detector", fake_load)
+    api_main._load_detector.cache_clear()
+    try:
+        base = Settings(
+            model_dir=tmp_path,
+            model_version="yolo26s-sku110k-stage2-ep20",
+            device="cpu",
+            imgsz=1920,
+            yolo_end2end=False,
+            yolo_iou=0.6,
+            yolo_max_det=1000,
+        )
+        api_main.get_analysis_runner(base)
+        api_main.get_analysis_runner(base)
+        assert len(calls) == 1
+        assert calls[0] == (
+            (tmp_path,),
+            {
+                "version": "yolo26s-sku110k-stage2-ep20",
+                "device": "cpu",
+                "imgsz": 1920,
+                "end2end": False,
+                "iou": 0.6,
+                "max_det": 1000,
+            },
+        )
+
+        for field_update in (
+            {"yolo_end2end": True},
+            {"yolo_iou": 0.5},
+            {"yolo_max_det": 500},
+        ):
+            api_main.get_analysis_runner(base.model_copy(update=field_update))
+        assert len(calls) == 4
+    finally:
+        api_main._load_detector.cache_clear()
+
+
+def test_concurrent_first_detector_load_initializes_once(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    calls = 0
+
+    def slow_load(model_dir: Path, **kwargs: Any) -> FakeDetector:
+        nonlocal calls
+        calls += 1
+        threading.Event().wait(0.05)
+        return FakeDetector(version=f"{kwargs['version']}-{model_dir.name}")
+
+    monkeypatch.setattr(api_main, "load_detector", slow_load)
+    api_main._load_detector.cache_clear()
+    barrier = threading.Barrier(2)
+    results: list[Any] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            barrier.wait(timeout=2.0)
+            results.append(
+                api_main._load_detector(
+                    tmp_path, "yolo26s-sku110k-stage2-ep20", "cpu", 1920, False, 0.6, 1000
+                )
+            )
+        except BaseException as exc:  # pragma: no cover - surfaced by assert below
+            errors.append(exc)
+
+    try:
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        t2.start()
+        t1.join(timeout=2.0)
+        t2.join(timeout=2.0)
+        assert not errors
+        assert calls == 1
+        assert len(results) == 2
+        assert results[0] is results[1]
+    finally:
+        api_main._load_detector.cache_clear()
+
+
+def test_missing_weights_returns_503_without_side_effects(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    tmp_path: Path,
+) -> None:
+    repository, image_storage = fake_api_dependencies
+    app.dependency_overrides.pop(get_analysis_runner)
+    app.dependency_overrides[get_image_storage] = lambda: ImageStorage(tmp_path / "images")
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        database_url="sqlite+pysqlite:///:memory:",
+        image_dir=tmp_path / "images",
+        model_dir=tmp_path / "missing-models",
+        model_version="yolo26s-sku110k-stage2-ep20",
+    )
+    api_main._load_detector.cache_clear()
+    try:
+        response = api_client.post(
+            "/v1/analyze",
+            files={"image": ("shelf.png", encode_png(), "image/png")},
+            data={"store_id": "S001"},
+        )
+    finally:
+        api_main._load_detector.cache_clear()
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "ANALYSIS_NOT_READY"
+    assert repository.saved == []
+    assert image_storage.saved == []
+    assert not (tmp_path / "images").exists()
