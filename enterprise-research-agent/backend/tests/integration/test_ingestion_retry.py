@@ -61,7 +61,11 @@ def _rq(monkeypatch: pytest.MonkeyPatch, retries_left: int | None) -> None:
 
 
 def _fail_with(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
-    def boom(path: str, content_type: str) -> list[EmbeddedChunk]:
+    def boom(
+        path: str,
+        content_type: str,
+        timings: dict[str, float] | None = None,
+    ) -> list[EmbeddedChunk]:
         raise error
 
     monkeypatch.setattr(tasks, "process_file", boom)
@@ -131,7 +135,11 @@ def test_retry_after_requeue_succeeds_and_clears_error(factory, make_document, m
         process_document(doc_id)
 
     chunk = EmbeddedChunk(0, "AC-2 account management", 1, None, [0.0] * EMBEDDING_DIM)
-    monkeypatch.setattr(tasks, "process_file", lambda path, content_type: [chunk])
+    monkeypatch.setattr(
+        tasks,
+        "process_file",
+        lambda path, content_type, timings=None: [chunk],
+    )
     process_document(doc_id)
     assert _row(factory, doc_id) == (DocumentStatus.READY, 2, None)
     with factory() as db:
@@ -168,7 +176,11 @@ def test_superseded_claim_does_not_overwrite_newer_attempt(
     doc_id = make_document()
     _rq(monkeypatch, retries_left=2)
 
-    def reclaimed_meanwhile(path: str, content_type: str) -> list[EmbeddedChunk]:
+    def reclaimed_meanwhile(
+        path: str,
+        content_type: str,
+        timings: dict[str, float] | None = None,
+    ) -> list[EmbeddedChunk]:
         with factory() as db:
             db.execute(update(Document).where(Document.id == uuid.UUID(doc_id)).values(attempts=2))
             db.commit()
