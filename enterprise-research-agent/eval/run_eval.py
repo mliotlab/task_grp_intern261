@@ -1,6 +1,6 @@
 """Report-quality evaluation (NFR-01, NFR-02, NFR-03).
 
-    python eval/run_eval.py --dataset eval/datasets/v0 --api-url http://localhost:8000
+    python eval/run_eval.py --dataset eval/datasets/v1 --api-url http://localhost:8000
 
 `<dataset>/questions.jsonl`, one object per line:
     {"id": "q01", "question": "...", "key_points": ["...", "..."], "source_documents": ["file.pdf"]}
@@ -27,7 +27,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("--dataset", type=Path, default=Path("eval/datasets/v0"))
+    parser.add_argument("--dataset", type=Path, default=Path("eval/datasets/v1"))
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--email", default="eval@example.com")
     parser.add_argument("--out", type=Path, default=Path("eval/reports"))

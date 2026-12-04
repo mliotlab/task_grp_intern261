@@ -5,3 +5,4 @@ backend/ingest_timing_*.csv
 eval/results/
 eval/reports/retrieval_*.json
 .env
+eval/datasets/v1/corpus/

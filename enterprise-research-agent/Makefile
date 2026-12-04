@@ -44,6 +44,6 @@ down: ## Stop the full stack
 	docker compose down
 
 eval: ## Run the evaluation harness against the running stack
-	$(PY) eval/run_eval.py --dataset eval/datasets/v0 --api-url http://localhost:8000
+	$(PY) eval/run_eval.py --dataset eval/datasets/v1 --api-url http://localhost:8000
 
 .PHONY: help install lint test test-integration infra api worker web migration openapi up down eval
