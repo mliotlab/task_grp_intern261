@@ -31,6 +31,19 @@ def redact_emails(value: Any) -> Any:
     return value
 
 
+def estimate_cost_usd(
+    tokens_in: int,
+    tokens_out: int,
+    input_cost_per_1k: float = 0.0,
+    output_cost_per_1k: float = 0.0,
+) -> float:
+    """Estimate turn cost in USD from per-1K token rates."""
+    return round(
+        (tokens_in / 1000.0) * input_cost_per_1k + (tokens_out / 1000.0) * output_cost_per_1k,
+        8,
+    )
+
+
 @dataclass
 class TurnTrace:
     session_id: str
@@ -77,6 +90,23 @@ class TurnTrace:
         else:
             self.cost_usd = None
 
+    def add_usage_per_1k(
+        self,
+        tokens_in: int,
+        tokens_out: int,
+        cost_in_per_1k: float,
+        cost_out_per_1k: float,
+        *,
+        available: bool = True,
+    ) -> None:
+        self.add_usage(
+            tokens_in,
+            tokens_out,
+            cost_in_per_1k * 1000.0,
+            cost_out_per_1k * 1000.0,
+            available=available,
+        )
+
     def _cost_status(self) -> str:
         if self.model == "mock":
             return "mock_provider"
@@ -86,11 +116,19 @@ class TurnTrace:
             return "pricing_unconfigured"
         return "estimated"
 
+    def _estimated_cost_usd(self) -> float | None:
+        if self.cost_usd is not None:
+            return round(self.cost_usd, 8)
+        if self.tokens_in == 0 and self.tokens_out == 0 and self.usage_available is not False:
+            return 0.0
+        return None
+
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload.pop("_started_at", None)
         payload["latency_ms"] = round((time.perf_counter() - self._started_at) * 1000, 2)
         payload["cost_status"] = self._cost_status()
+        payload["estimated_cost_usd"] = self._estimated_cost_usd()
         return redact_emails(payload)
 
     def emit(self) -> None:
