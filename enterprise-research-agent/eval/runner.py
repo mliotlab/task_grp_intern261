@@ -153,7 +153,7 @@ def execute(
     return summarize(store, questions, stopped)
 
 
-def _load_results(store: RunStore, questions: list[Question]) -> list[Result]:
+def load_saved_results(store: RunStore, questions: list[Question]) -> list[Result]:
     results = [store.load(q.id) or Result(question=q) for q in questions]
     if any(
         result.question != question for result, question in zip(results, questions, strict=True)
@@ -168,7 +168,7 @@ def summarize(
     stopped: str | None,
     judge_stopped: str | None = None,
 ) -> dict[str, Any]:
-    all_results = _load_results(store, questions)
+    all_results = load_saved_results(store, questions)
     summary = {
         "mode": store.manifest["identity"]["mode"],
         "question_count": len(questions),
@@ -203,7 +203,7 @@ def judge_saved_run(
 ) -> dict[str, Any]:
     summary_path = store.root / "summary.json"
     stopped = read_json(summary_path).get("stopped_reason") if summary_path.exists() else None
-    results = _load_results(store, questions)
+    results = load_saved_results(store, questions)
     pin_judge_config(store, judge)
     judge_stop = score_results(store, results, judge, max_judges)
     return summarize(store, questions, stopped, judge_stop)
