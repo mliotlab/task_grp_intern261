@@ -29,9 +29,9 @@ from shelfmon.postprocess import StoreROI
 from shelfmon.schemas import AnalysisResult, BoundingBox
 
 
-def encode_image() -> tuple[bytes, np.ndarray]:
+def encode_image(suffix: str = ".png") -> tuple[bytes, np.ndarray]:
     image = np.full((40, 80, 3), 245, dtype=np.uint8)
-    success, encoded = cv2.imencode(".png", image)
+    success, encoded = cv2.imencode(suffix, image)
     assert success
     return encoded.tobytes(), image
 
@@ -88,10 +88,17 @@ def integrated_api(tmp_path: Path):
     engine.dispose()
 
 
-def post_analysis(client: TestClient, store_id: str, image_bytes: bytes):
+def post_analysis(
+    client: TestClient,
+    store_id: str,
+    image_bytes: bytes,
+    *,
+    filename: str = "shelf.png",
+    content_type: str = "image/png",
+):
     return client.post(
         "/v1/analyze",
-        files={"image": ("shelf.png", image_bytes, "image/png")},
+        files={"image": (filename, image_bytes, content_type)},
         data={"store_id": store_id},
     )
 
@@ -196,3 +203,69 @@ def test_persistence_failure_cleans_only_current_request_artifacts(integrated_ap
         path.relative_to(image_dir).as_posix() for path in image_dir.rglob("*") if path.is_file()
     }
     assert remaining_files == set(sentinel_paths)
+
+
+def test_history_filtering_and_annotated_image_retrieval(
+    integrated_api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, repository, _, image_dir, _, _ = integrated_api
+    timestamps = iter([datetime(2026, 11, 26, h, 0, tzinfo=UTC) for h in (10, 11, 12)])
+    fixed_dt = type(
+        "FixedDatetime", (datetime,), {"now": classmethod(lambda _c, _tz=None: next(timestamps))}
+    )
+    monkeypatch.setattr("shelfmon.pipeline.datetime", fixed_dt)
+
+    png_bytes, _ = encode_image(".png")
+    jpg_bytes, _ = encode_image(".jpg")
+    r1 = AnalysisResult.model_validate(post_analysis(client, "S001", png_bytes).json())
+    r2 = AnalysisResult.model_validate(
+        post_analysis(client, "S002", jpg_bytes, filename="s.jpg", content_type="image/jpeg").json()
+    )
+    r3 = AnalysisResult.model_validate(post_analysis(client, "S001", png_bytes).json())
+
+    all_resp = client.get("/v1/analyses")
+    assert all_resp.status_code == 200
+    assert [AnalysisResult.model_validate(x) for x in all_resp.json()] == [r3, r2, r1]
+    filtered = client.get(
+        "/v1/analyses",
+        params={
+            "store_id": "S001",
+            "since": "2026-11-26T10:30:00Z",
+            "until": "2026-11-26T12:00:00Z",
+            "limit": 1,
+        },
+    )
+    assert filtered.status_code == 200 and [x["analysis_id"] for x in filtered.json()] == [
+        r3.analysis_id
+    ]
+    for bad in (
+        {"store_id": "../bad"},
+        {"since": "2026-11-26T13:00:00Z", "until": "2026-11-26T12:00:00Z"},
+        {"limit": 0},
+    ):
+        err = client.get("/v1/analyses", params=bad)
+        assert err.status_code == 422 and err.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    for res, mime in ((r1, "image/png"), (r2, "image/jpeg")):
+        rec = repository.get_analysis(res.analysis_id)
+        assert rec is not None
+        img = client.get(f"/v1/analyses/{res.analysis_id}/image")
+        assert img.status_code == 200 and img.headers["content-type"].startswith(mime)
+        assert img.content == (image_dir / rec.annotated_image_path).read_bytes()
+        assert (
+            cv2.imdecode(np.frombuffer(img.content, dtype=np.uint8), cv2.IMREAD_COLOR) is not None
+        )
+
+    assert client.get("/v1/analyses/unknown-id/image").status_code == 404
+    r3_rec = repository.get_analysis(r3.analysis_id)
+    assert r3_rec is not None
+    (image_dir / r3_rec.annotated_image_path).unlink()
+    assert client.get(f"/v1/analyses/{r3.analysis_id}/image").status_code == 404
+
+    (image_dir.parent / "outside.png").write_bytes(png_bytes)
+    r1_rec = repository.get_analysis(r1.analysis_id)
+    assert r1_rec is not None
+    r1_rec.annotated_image_path = "../outside.png"
+    repository.session.commit()
+    traversal = client.get(f"/v1/analyses/{r1.analysis_id}/image")
+    assert traversal.status_code == 404 and traversal.json()["error"]["code"] == "NOT_FOUND"
