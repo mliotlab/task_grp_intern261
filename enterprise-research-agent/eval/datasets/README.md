@@ -80,6 +80,6 @@ The corpus directories are local evaluation data and are not committed to Git.
 
 [Team Drive – Corpus](https://drive.google.com/drive/folders/1W-kBFmMSytkPP-dhzDCH3N6dfCZoLVKP)
 
-Create a `Corpus v1` folder in the Team Drive and upload the 27 PDFs there so other team members can access the same source files.
+Corpus v1, consisting of 27 PDF files, is available in the `Corpus v1` folder in the [Team Drive – Corpus](https://drive.google.com/drive/folders/1W-kBFmMSytkPP-dhzDCH3N6dfCZoLVKP). All team members should use this shared corpus when running evaluations on Dataset v1.
 
-**Approval status:** Corpus v1 is documented for mentor review. Do not mark it as mentor-approved until approval has actually been given.
+**Approval status:** Corpus v1 was approved by the mentor on December 5, 2026.

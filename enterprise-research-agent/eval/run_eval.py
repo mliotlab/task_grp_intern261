@@ -1,17 +1,5 @@
-"""Report-quality evaluation (NFR-01, NFR-02, NFR-03).
-
-    python eval/run_eval.py --dataset eval/datasets/v1 --api-url http://localhost:8000
-
-`<dataset>/questions.jsonl`, one object per line:
-    {"id": "q01", "question": "...", "key_points": ["...", "..."], "source_documents": ["file.pdf"]}
-
-For each question the harness submits a research job, polls until it finishes, then scores:
-  - coverage  : share of key_points covered by the report (LLM-as-judge)   → target ≥ 70 %
-  - latency   : end-to-end job duration                                    → p95 ≤ 3 min
-and samples citations into a CSV for the manual citation-accuracy check (NFR-01, ≥ 50 citations).
-
-ERA-66A CLI: python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock.
-"""
+"""Run the evaluation harness, or score reports from a saved run.
+ERA-66A CLI: python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock."""
 
 from __future__ import annotations
 
