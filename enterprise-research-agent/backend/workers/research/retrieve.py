@@ -287,7 +287,7 @@ def main() -> None:
     parser.add_argument(
         "--dataset",
         type=Path,
-        default=Path("/app/eval/datasets/v0/questions.jsonl"),
+        default=Path("/app/eval/datasets/v1/questions.jsonl"),
     )
 
     parser.add_argument(
