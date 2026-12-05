@@ -1,7 +1,9 @@
 """Aggregate saved research latency without mixing timing sources."""
 
+from collections import Counter
 from collections.abc import Sequence
 from math import ceil, isfinite
+from typing import Any
 
 from eval.schemas import Result
 
@@ -21,10 +23,12 @@ def nearest_rank_p95(samples: Sequence[float]) -> float | None:
     return sorted(samples)[ceil(0.95 * len(samples)) - 1]
 
 
-def latency_summary(results: Sequence[Result]) -> dict[str, dict[str, int | float | None]]:
+def latency_summary(results: Sequence[Result]) -> dict[str, Any]:
     samples: dict[str, list[float]] = {metric: [] for metric in METRICS}
+    excluded: Counter[str] = Counter()
     for result in results:
         if result.research_status != "succeeded":
+            excluded[result.research_status] += 1
             continue
         for metric, values in samples.items():
             value = getattr(result, metric)
@@ -32,6 +36,9 @@ def latency_summary(results: Sequence[Result]) -> dict[str, dict[str, int | floa
             if value is not None and isfinite(value) and value >= 0:
                 values.append(value)
     return {
-        metric: {"count": len(values), "p95": nearest_rank_p95(values)}
-        for metric, values in samples.items()
+        **{
+            metric: {"count": len(values), "p95": nearest_rank_p95(values)}
+            for metric, values in samples.items()
+        },
+        "excluded_by_status": dict(excluded),
     }
