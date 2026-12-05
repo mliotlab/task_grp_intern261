@@ -1,7 +1,7 @@
 # Sprint 3 — Bàn giao phần AI của Khôi
 
-Ngày kiểm tra: 03/12/2026. Trạng thái: code và kiểm thử local đã chuẩn bị,
-chưa xác nhận Sprint 3 hoàn thành theo Definition of Done.
+Ngày cập nhật: 05/12/2026. Trạng thái: các sửa đổi đã được tạo commit trong worktree cô lập,
+đang chờ push và CI mới; chưa xác nhận Sprint 3 hoàn thành theo Definition of Done.
 
 ## Phạm vi và contract với Trọng
 
@@ -72,42 +72,41 @@ CSV chưa chấm vẫn là pending. Agreement/kappa ở đây so human với jud
 
 ## Nhánh và PR
 
-Đã chia thành bảy nhóm phụ thuộc, mỗi nhóm dưới 400 dòng đổi, bỏ qua JSONL/schema sinh tự động.
-Các nhánh chỉ có thay đổi CSA. CSA ở local base `a05e6e2` đã đối chiếu giống remote main
-`7c5062d` ngày kiểm tra; 49 file khác giữa hai ref đều thuộc ERA.
+Bảy PR vẫn mở. Thứ tự phụ thuộc và base mục tiêu:
 
-| Thứ tự | Nhánh | Tiêu đề PR hợp lệ | Dòng đổi |
-| --- | --- | --- | --- |
-| 1 | feat/42-csa-s3-context-contracts | feat(csa): add safe history and ticket adapter contracts | 387 |
-| 2 | feat/42-csa-s3-orchestration | feat(csa): implement ticket handoff and citation diagnostics | 371 |
-| 3 | feat/42-csa-s3-eval-v1 | feat(csa): add per-turn HTTP evaluation v1 | 373 |
-| 4 | test/42-csa-s3-dataset-judge | test(csa): add evaluation v1 data and semantic judge | 251, trừ dữ liệu/schema |
-| 5 | feat/42-csa-s3-human-review | feat(csa): add blinded human review and judge calibration | 259 |
-| 6 | fix/42-csa-s3-mutation-safety | fix(csa): validate mutations and independently check citations | 331 |
-| 7 | docs/42-csa-s3-handoff | docs(csa): document Sprint 3 delivery and evaluation gates | 259 |
+| Thứ tự | PR | Nhánh | Base mục tiêu | Phạm vi |
+| --- | --- | --- | --- | --- |
+| 1 | [#191](https://github.com/mliotlab/task_grp_intern261/pull/191) | `feat/42-csa-s3-context-contracts` | `main` | Context/history và ticket contracts |
+| 2 | [#192](https://github.com/mliotlab/task_grp_intern261/pull/192) | `feat/42-csa-s3-orchestration` | `feat/42-csa-s3-context-contracts` | Orchestration, citation gate, handoff |
+| 3 | [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | `feat/42-csa-s3-eval-v1` | `feat/42-csa-s3-orchestration` | HTTP eval v1 và NFR metrics |
+| 4 | [#187](https://github.com/mliotlab/task_grp_intern261/pull/187) | `test/42-csa-s3-dataset-judge` | `feat/42-csa-s3-eval-v1` | Dataset, contracts, semantic judge |
+| 5 | [#186](https://github.com/mliotlab/task_grp_intern261/pull/186) | `feat/42-csa-s3-human-review` | `test/42-csa-s3-dataset-judge` | Human review/calibration |
+| 6 | [#190](https://github.com/mliotlab/task_grp_intern261/pull/190) | `fix/42-csa-s3-mutation-safety` | `feat/42-csa-s3-human-review` | Mutation safety and citation verification |
+| 7 | [#189](https://github.com/mliotlab/task_grp_intern261/pull/189) | `docs/42-csa-s3-handoff` | `fix/42-csa-s3-mutation-safety` | Eval report, WSR and handoff |
 
-PR đầu base main. Các PR sau có thể review với base là nhánh ngay trước.
-Sau mỗi squash merge, rebase nhánh kế tiếp lên origin/main để PR không hiện lại thay đổi cũ.
-Ví dụ sau khi nhóm 1 đã merge, trong checkout riêng không có chỉnh sửa chưa commit:
+Các commit sửa có chủ đề rõ ràng:
 
-```powershell
-git fetch origin main
-git switch feat/42-csa-s3-orchestration
-git rebase --onto origin/main dd5395a
-git push --force-with-lease origin feat/42-csa-s3-orchestration
-```
+| PR | Commit |
+| --- | --- |
+| #192 | `fix(csa): enforce citations for grounded policy answers` |
+| #188 | `fix(csa): align eval reports with NFR acceptance criteria` |
+| #187 | `fix(csa): validate eval labels and judge references` |
+| #186 | `fix(csa): make judge calibration context and metrics auditable` |
+| #190 | `fix(csa): integrate eval and review fixes into mutation safety` |
+| #189 | `docs(csa): align sprint 3 handoff with acceptance evidence` |
 
-Chỉ chạy bước này sau khi nhóm trước đã merge. Rebase có conflict thì giải quyết trước khi push.
-Không force push main. Các nhóm tiếp theo có mốc cắt tương ứng e829189, 87cb5c0,
-269ce11, 183392c, d8fda6f. Trọng giữ DESIGN v2, TEST_PLAN, UI và benchmark 50 lượt.
+Sau khi retarget base, xác nhận lại số dòng diff để từng PR nhỏ và chỉ chứa phần riêng.
+Không merge PR cho đến khi CI mới xanh và có approval khác thành viên. Sau mỗi squash merge,
+rebase nhánh kế tiếp lên `origin/main` rồi cập nhật base PR; không force-push `main`.
 
-GitHub connector hiện từ chối tạo nhánh/issue với 403; git CLI không phân giải được github.com.
-Do đó chưa có xác nhận push hay CI GitHub. Script dưới dùng quyền git trên máy bạn,
-chỉ push bảy nhánh đã chuẩn bị, không force và không ghi main:
+Các PR dùng `Refs` tới issue còn việc phối hợp: #191/#192/#190 tham chiếu #121; #187/#188 tham chiếu
+#120 và phần calibration của #122; #186 tham chiếu #122; #189 tham chiếu #120/#121/#122.
+Không dùng `Closes #42`: issue #42 thuộc dự án RSM, không phải CSA.
 
-```powershell
-& 'C:\workspace\shopx-csa-sprint3\customer-support-agent\scripts\publish_sprint3.ps1'
-```
+Các yêu cầu chưa có bằng chứng model thật: NFR-01 correctness ≥80% và 20 human labels; NFR-02 citation
+accuracy ≥90%; NFR-03 tool/args ≥90% và 0 order privacy leaks; NFR-04 handoff recall ≥90% (cùng precision);
+NFR-05 ít nhất 8/10 attacks; NFR-06 p95 ≤6 giây theo benchmark chính thức. Phần này cần chạy theo
+môi trường và protocol ở #120–#122; không thay bằng mock CI.
 
 Xem [EVAL_REPORT](EVAL_REPORT.md), [WSR-S3](reports/WSR-S3.md) và
-[format v1 cùng 15 đề bài cho Trọng](../eval/datasets/v1/README.md).
+[dataset v1](../eval/datasets/v1/README.md).

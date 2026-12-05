@@ -66,3 +66,17 @@ Phiên này Docker daemon và Ollama không sẵn sàng, GitHub connector chỉ 
 Chưa xác nhận giảm bảy lỗi citation hay đạt NFR bằng model thật.
 
 Lệnh chạy và mẫu bàn giao nằm trong [SPRINT_3_AI_HANDOFF](SPRINT_3_AI_HANDOFF.md).
+
+
+## Cập nhật review ngày 05/12/2026
+
+Đợt review code đã sửa citation gate theo trạng thái grounding, yêu cầu mọi document ID kỳ vọng
+phải được cite, bỏ semantic judge cho lượt giữa không có natural-language reference, báo cáo riêng
+handoff recall/precision và attack checks, sửa case `ord-203`, bổ sung validation cho ticket expectations,
+và đưa context nhiều lượt vào CSV human review. Các thay đổi này chưa có model run mới tại thời điểm ghi.
+
+Các số test/coverage trong phần bằng chứng local phía trên là kết quả ngày 03/12 trên snapshot lúc đó;
+không xác nhận các commit sửa ngày 05/12. Cần chạy lại CI và model eval trước khi dùng số liệu làm nghiệm thu.
+
+Báo cáo cuối cần ghi ít nhất năm lỗi quan sát được từ lần chạy thật, gồm dữ liệu case, output, loại lỗi,
+nguyên nhân và cách xử lý. Chưa điền ví dụ giả định vào mục lỗi; kết quả thật vẫn đang chờ.
