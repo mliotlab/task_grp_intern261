@@ -7,6 +7,7 @@ import httpx
 import pytest
 from eval.api_client import FakeResearchAPI, SubmissionUnknownError
 from eval.judge import JudgeQuotaError, MockJudge
+from eval.latency import latency_summary, nearest_rank_p95
 from eval.prompts import CANONICAL_NO_EVIDENCE_REPORT
 from eval.run_eval import main
 from eval.runner import (
@@ -15,6 +16,7 @@ from eval.runner import (
     open_saved_run,
     run_research,
     server_timings,
+    summarize,
 )
 from eval.schemas import (
     HarnessError,
@@ -25,7 +27,7 @@ from eval.schemas import (
     Result,
     Snapshot,
 )
-from eval.storage import read_json
+from eval.storage import RunStore, read_json
 
 
 def qs(n=2):
@@ -155,6 +157,50 @@ def test_server_timestamps():
     assert server_timings(invalid) == {}
 
 
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [([], None), ([120.0], 120.0), (list(range(20, 0, -1)), 19.0)],
+)
+def test_latency_p95_uses_nearest_rank(samples, expected):
+    assert nearest_rank_p95(samples) == expected
+
+
+def test_latency_summary_keeps_separate_counts_and_excludes_failed_jobs(tmp_path):
+    questions = qs(5)
+    store = RunStore(tmp_path, {"mode": "live"}, {}, resume=False)
+    timings = [
+        {"client_e2e_ms": 800, "server_e2e_ms": 600, "server_run_ms": 500, "processing_ms": 450},
+        {"resumed_poll": True, "server_e2e_ms": 900, "server_run_ms": 900, "queue_wait_ms": 0},
+        {"client_e2e_ms": 0, "processing_ms": -1},
+        {"research_status": "failed", "client_e2e_ms": 99_000, "server_e2e_ms": 99_000},
+        {"research_status": "cancelled", "processing_ms": 99_000},
+    ]
+    for question, timing in zip(questions, timings, strict=True):
+        result = Result.model_validate(
+            {"question": question, "job_id": uuid4(), "research_status": "succeeded"} | timing
+        )
+        store.save(result)
+
+    summary = summarize(store, questions, stopped=None)
+    assert summary["research_counts"] == {"succeeded": 3, "failed": 1, "cancelled": 1}
+    assert summary["latency_ms"] == {
+        "client_e2e_ms": {"count": 2, "p95": 800.0},
+        "server_e2e_ms": {"count": 2, "p95": 900.0},
+        "queue_wait_ms": {"count": 1, "p95": 0.0},
+        "server_run_ms": {"count": 2, "p95": 900.0},
+        "processing_ms": {"count": 1, "p95": 450.0},
+    }
+    assert read_json(tmp_path / "summary.json")["latency_ms"] == summary["latency_ms"]
+
+
+def test_latency_summary_ignores_nonfinite_samples():
+    result = Result(question=qs(1)[0], job_id=uuid4(), research_status="succeeded")
+    sample = result.model_copy(
+        update={"client_e2e_ms": float("nan"), "server_e2e_ms": float("inf"), "queue_wait_ms": -1}
+    )
+    assert all(metric == {"count": 0, "p95": None} for metric in latency_summary([sample]).values())
+
+
 def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
     dataset = tmp_path / "questions.jsonl"
     dataset.write_text("\n".join(q.model_dump_json() for q in qs()), encoding="utf-8")
@@ -164,6 +210,9 @@ def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
     assert main(base) == 0 and main([*base, "--resume"]) == 0
     assert "MOCK MODE" in capsys.readouterr().out
     assert read_json(out / "manifest.json")["metadata"]["model_version"] == "m1"
+    latency = read_json(out / "summary.json")["latency_ms"]
+    assert latency["client_e2e_ms"]["count"] == 2
+    assert latency["server_e2e_ms"] == {"count": 0, "p95": None}
     for bad in [["--limit", "0"], ["--resume"], ["--mode", "live"]]:
         assert main(["--dataset", str(dataset), *bad]) == 2
 
