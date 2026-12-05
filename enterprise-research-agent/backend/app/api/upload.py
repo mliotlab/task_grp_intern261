@@ -16,6 +16,8 @@ import pymupdf
 from fastapi import HTTPException, UploadFile, status
 from lxml import etree
 
+from app.core.limits import MAX_DOCX_UNCOMPRESSED_BYTES
+
 STREAM_CHUNK_BYTES = 64 * 1024  # 64 KB bounded memory buffer
 MAX_FILENAME_LENGTH = 255
 PDF_MAGIC = b"%PDF-"
@@ -35,7 +37,6 @@ UPLOAD_TYPES: dict[str, tuple[str, frozenset[str]]] = {
         frozenset({MARKDOWN_MIME, "text/x-markdown", "text/plain", OCTET_STREAM}),
     ),
 }
-MAX_DOCX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 

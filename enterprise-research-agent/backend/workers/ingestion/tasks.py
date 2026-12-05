@@ -24,6 +24,7 @@ from rq import get_current_job
 from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
+from app.core.limits import MAX_DOCX_UNCOMPRESSED_BYTES
 from app.core.logging import job_id_var
 from app.db.session import get_sessionmaker
 from app.models.document import Chunk, Document, DocumentStatus
@@ -58,7 +59,6 @@ def parse_pdf(path: str) -> list[LCDocument]:
 
 
 MAX_SECTION_LENGTH = 500
-MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 
 DOCX_HEADING_PATTERN = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
 
