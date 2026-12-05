@@ -9,8 +9,9 @@ For each question the harness submits a research job, polls until it finishes, t
   - coverage  : share of key_points covered by the report (LLM-as-judge)   → target ≥ 70 %
   - latency   : end-to-end job duration                                    → p95 ≤ 3 min
 and samples citations into a CSV for the manual citation-accuracy check (NFR-01, ≥ 50 citations).
+
+ERA-66A CLI: python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock.
 """
-"""ERA-66A CLI: python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock."""
 
 from __future__ import annotations
 
@@ -53,7 +54,7 @@ def git_commit_sha() -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=EVAL_DIR / "datasets/v0/questions.jsonl")
+    parser.add_argument("--dataset", type=Path, default=EVAL_DIR / "datasets/v1/questions.jsonl")
     parser.add_argument("--mode", choices=["mock", "live"], default="mock")
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--email", default="eval@example.com")
