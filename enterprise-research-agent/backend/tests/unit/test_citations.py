@@ -21,6 +21,7 @@ from workers.research.citations import (
 from workers.research.pipeline import (
     WALKING_SKELETON_STEPS,
     Evidence,
+    make_research_state,
     make_walking_skeleton_state,
     run_pipeline,
     verify_citations,
@@ -160,7 +161,7 @@ def test_empty_evidence_never_constructs_llm(monkeypatch):
 def test_llm_exact_refusal_is_wrapped_and_sent_sources_keep_metadata(monkeypatch, sources):
     received = []
 
-    def generate(question, evidence):
+    def generate(question, evidence, findings=()):
         received.extend(evidence)
         return SimpleNamespace(report_markdown=NO_EVIDENCE)
 
@@ -201,39 +202,43 @@ def test_cancelled_pipeline_return_is_partial_and_not_success(monkeypatch):
 
 
 @pytest.mark.parametrize("explicit_none", [False, True])
-def test_default_pipeline_runs_retrieval_generation_and_validation(
-    monkeypatch, sources, explicit_none
-):
-    retrieval = Mock(
-        return_value=[
-            [
-                {
-                    "chunk_id": source.chunk_id,
-                    "document_id": source.document_id,
-                    "filename": source.filename,
-                    "text": source.text,
-                    "page": source.page,
-                    "section": source.section,
-                    "rank": index,
-                    "rrf_score": 0.1,
-                    "dense_rank": index,
-                    "bm25_rank": index,
-                }
-                for index, source in enumerate(sources, start=1)
-            ]
+def test_default_pipeline_runs_all_five_steps(monkeypatch, sources, explicit_none):
+    mock_llm = MockAdapter()
+    plan_spy = Mock(wraps=mock_llm.generate_plan)
+    extract_spy = Mock(wraps=mock_llm.extract_findings)
+    generate_spy = Mock(wraps=mock_llm.generate_answer)
+
+    def fake_retrieve_many(*, questions, collection_id, owner_id):
+        group = [
+            {
+                "chunk_id": source.chunk_id,
+                "document_id": source.document_id,
+                "filename": source.filename,
+                "text": source.text,
+                "page": source.page,
+                "section": source.section,
+                "rank": index,
+                "rrf_score": 0.1,
+                "dense_rank": index,
+                "bm25_rank": index,
+            }
+            for index, source in enumerate(sources, start=1)
         ]
-    )
+        return [group for _ in questions]
 
-    generation = Mock(wraps=MockAdapter().generate_answer)
-
+    retrieval = Mock(side_effect=fake_retrieve_many)
     monkeypatch.setattr(pipeline, "retrieve_hybrid_many", retrieval)
     monkeypatch.setattr(
         pipeline,
         "get_llm_adapter",
-        lambda: SimpleNamespace(generate_answer=generation),
+        lambda: SimpleNamespace(
+            generate_plan=plan_spy,
+            extract_findings=extract_spy,
+            generate_answer=generate_spy,
+        ),
     )
 
-    state = make_walking_skeleton_state(" Question? ", uuid4(), uuid4())
+    state = make_research_state(" Question? ", uuid4(), uuid4())
     events = []
     options = {"steps": None} if explicit_none else {}
 
@@ -243,20 +248,22 @@ def test_default_pipeline_runs_retrieval_generation_and_validation(
         **options,
     )
 
+    plan_spy.assert_called_once_with("Question?")
     retrieval.assert_called_once_with(
-        questions=["Question?"],
+        questions=state.sub_questions,
         collection_id=state.collection_id,
         owner_id=state.owner_id,
     )
-
-    generation.assert_called_once()
-
+    extract_spy.assert_called_once()
+    generate_spy.assert_called_once()
+    assert len(generate_spy.call_args.kwargs["findings"]) == len(sources)
     assert [name for name, status in events if status == "done"] == [
+        "plan",
         "retrieve",
+        "extract",
         "write",
         "verify_citations",
     ]
-
     assert result.report_markdown
     assert len(result.citations) == len(sources)
 
