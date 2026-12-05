@@ -49,7 +49,7 @@ EVAL_ARGS ?=
 eval: ## Offline mock evaluation on dataset v0 (not quality scoring)
 	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock $(EVAL_ARGS)
 
-eval-live: ## Live evaluation on dataset v0
+eval-live: ## Live evaluation with Gemini Judge. See eval/README.md for environment and options.
 	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live $(EVAL_ARGS)
 
 eval-v1: ## Offline mock evaluation on dataset v1 (not quality scoring)

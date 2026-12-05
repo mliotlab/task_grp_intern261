@@ -6,10 +6,28 @@ from uuid import uuid4
 import httpx
 import pytest
 from eval.api_client import FakeResearchAPI, SubmissionUnknownError
+from eval.judge import JudgeQuotaError, MockJudge
+from eval.latency import latency_summary, nearest_rank_p95
+from eval.prompts import CANONICAL_NO_EVIDENCE_REPORT
 from eval.run_eval import main
-from eval.runner import is_daily_quota_error, run_research, server_timings
-from eval.schemas import HarnessError, Options, Question, Result, Snapshot
-from eval.storage import read_json
+from eval.runner import (
+    is_daily_quota_error,
+    judge_saved_run,
+    open_saved_run,
+    run_research,
+    server_timings,
+    summarize,
+)
+from eval.schemas import (
+    HarnessError,
+    JudgeAssessment,
+    JudgeOutput,
+    Options,
+    Question,
+    Result,
+    Snapshot,
+)
+from eval.storage import RunStore, read_json
 
 
 def qs(n=2):
@@ -139,6 +157,50 @@ def test_server_timestamps():
     assert server_timings(invalid) == {}
 
 
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [([], None), ([120.0], 120.0), (list(range(20, 0, -1)), 19.0)],
+)
+def test_latency_p95_uses_nearest_rank(samples, expected):
+    assert nearest_rank_p95(samples) == expected
+
+
+def test_latency_summary_keeps_separate_counts_and_excludes_failed_jobs(tmp_path):
+    questions = qs(5)
+    store = RunStore(tmp_path, {"mode": "live"}, {}, resume=False)
+    timings = [
+        {"client_e2e_ms": 800, "server_e2e_ms": 600, "server_run_ms": 500, "processing_ms": 450},
+        {"resumed_poll": True, "server_e2e_ms": 900, "server_run_ms": 900, "queue_wait_ms": 0},
+        {"client_e2e_ms": 0, "processing_ms": -1},
+        {"research_status": "failed", "client_e2e_ms": 99_000, "server_e2e_ms": 99_000},
+        {"research_status": "cancelled", "processing_ms": 99_000},
+    ]
+    for question, timing in zip(questions, timings, strict=True):
+        result = Result.model_validate(
+            {"question": question, "job_id": uuid4(), "research_status": "succeeded"} | timing
+        )
+        store.save(result)
+
+    summary = summarize(store, questions, stopped=None)
+    assert summary["research_counts"] == {"succeeded": 3, "failed": 1, "cancelled": 1}
+    assert summary["latency_ms"] == {
+        "client_e2e_ms": {"count": 2, "p95": 800.0},
+        "server_e2e_ms": {"count": 2, "p95": 900.0},
+        "queue_wait_ms": {"count": 1, "p95": 0.0},
+        "server_run_ms": {"count": 2, "p95": 900.0},
+        "processing_ms": {"count": 1, "p95": 450.0},
+    }
+    assert read_json(tmp_path / "summary.json")["latency_ms"] == summary["latency_ms"]
+
+
+def test_latency_summary_ignores_nonfinite_samples():
+    result = Result(question=qs(1)[0], job_id=uuid4(), research_status="succeeded")
+    sample = result.model_copy(
+        update={"client_e2e_ms": float("nan"), "server_e2e_ms": float("inf"), "queue_wait_ms": -1}
+    )
+    assert all(metric == {"count": 0, "p95": None} for metric in latency_summary([sample]).values())
+
+
 def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
     dataset = tmp_path / "questions.jsonl"
     dataset.write_text("\n".join(q.model_dump_json() for q in qs()), encoding="utf-8")
@@ -148,5 +210,111 @@ def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
     assert main(base) == 0 and main([*base, "--resume"]) == 0
     assert "MOCK MODE" in capsys.readouterr().out
     assert read_json(out / "manifest.json")["metadata"]["model_version"] == "m1"
+    latency = read_json(out / "summary.json")["latency_ms"]
+    assert latency["client_e2e_ms"]["count"] == 2
+    assert latency["server_e2e_ms"] == {"count": 0, "p95": None}
     for bad in [["--limit", "0"], ["--resume"], ["--mode", "live"]]:
         assert main(["--dataset", str(dataset), *bad]) == 2
+
+
+def test_judge_only_resumes_checkpoint_without_dataset_or_preflight(tmp_path, monkeypatch):
+    dataset = tmp_path / "questions.jsonl"
+    dataset.write_text("\n".join(q.model_dump_json() for q in qs()), encoding="utf-8")
+    out = tmp_path / "run"
+    assert main(["--dataset", str(dataset), "--out", str(out), "--skip-judge"]) == 0
+    assert "judge_config" not in read_json(out / "manifest.json")
+    dataset.unlink()
+    monkeypatch.setattr(
+        FakeResearchAPI, "preflight", Mock(side_effect=AssertionError("No research API in phase 2"))
+    )
+    args = ["--judge-only", "--resume", "--out", str(out), "--dataset", str(dataset)]
+    assert main([*args, "--max-judges", "1"]) == 2
+    summary = read_json(out / "summary.json")
+    assert summary["judge_counts"] == {"completed": 1, "deferred_quota": 1}
+    assert summary["end_to_end_coverage"] is None and summary["unknown_count"] == 1
+    first = read_json(out / "results/q0.json")
+    assert main(args) == 0
+    assert read_json(out / "results/q0.json") == first
+    assert read_json(out / "summary.json")["evaluation_complete"]
+    assert read_json(out / "summary.json")["nfr02_passed"] is None
+
+
+def test_judge_scores_available_reports_after_research_hits_its_cap(tmp_path):
+    summary = run_research(
+        qs(),
+        Scenario(report="## Tóm tắt\n\nP [1]."),
+        "col",
+        tmp_path,
+        {"mode": "mock"},
+        {},
+        Options(max_jobs=1),
+        judge=MockJudge(),
+    )
+    assert summary["stopped_reason"] == "max_jobs_reached"
+    assert summary["scored_count"] == 1 and summary["report_coverage"] == 1.0
+    assert summary["unknown_count"] == 1 and summary["end_to_end_coverage"] is None
+
+
+def test_judge_daily_quota_checkpoints_and_rejects_changed_model(tmp_path):
+    run_case(tmp_path, Scenario())
+    store, questions = open_saved_run(tmp_path)
+    judge = MockJudge()
+    judge.score = Mock(side_effect=JudgeQuotaError("judge_daily_quota"))
+    summary = judge_saved_run(store, questions, judge, max_judges=10)
+    judge.score.assert_called_once()
+    assert summary["judge_stopped_reason"] == "judge_daily_quota"
+    assert summary["judge_counts"] == {"deferred_quota": 2}
+    judge.model = "different-model"
+    with pytest.raises(HarnessError, match="configuration changed"):
+        judge_saved_run(store, questions, judge, max_judges=10)
+
+
+def test_coverage_distinguishes_abstention_terminal_failure_and_unverified_excerpt(tmp_path):
+    run_case(tmp_path, Scenario(), selected=qs(3))
+    store, questions = open_saved_run(tmp_path)
+    abstention = store.load("q1")
+    abstention.snapshot.report_markdown = CANONICAL_NO_EVIDENCE_REPORT.replace("\n", "\r\n")
+    abstention.snapshot.citations = []
+    store.save(abstention)
+    failure = store.load("q2")
+    failure.research_status, failure.error = "failed", "Research failed."
+    store.save(failure)
+    judge = MockJudge()
+    judge.score = Mock(
+        return_value=JudgeOutput(
+            assessments=[
+                JudgeAssessment(
+                    key_point_index=1,
+                    covered=True,
+                    report_excerpt="Not in the report",
+                    reason="Mock evidence check",
+                )
+            ]
+        )
+    )
+    summary = judge_saved_run(store, questions, judge, max_judges=2)
+    judge.score.assert_called_once()
+    assert store.load("q1").judge_status == "rule_scored"
+    assert store.load("q2").error == "Research failed."
+    assert summary["report_coverage"] == 0.5
+    assert summary["end_to_end_coverage"] == pytest.approx(1 / 3)
+    assert summary["unverified_excerpt_count"] == 1
+    assert summary["automated_coverage_passed"] is None
+
+
+def test_missing_key_point_is_unknown_and_keeps_research_error_separate(tmp_path):
+    run_case(tmp_path, Scenario())
+    store, questions = open_saved_run(tmp_path)
+    judge = MockJudge()
+    judge.score = Mock(
+        return_value=JudgeOutput(
+            assessments=[
+                JudgeAssessment(key_point_index=2, covered=False, report_excerpt="", reason="No")
+            ]
+        )
+    )
+    summary = judge_saved_run(store, questions, judge, max_judges=None)
+    assert summary["unknown_count"] == 2 and summary["report_coverage"] is None
+    saved = store.load("q0")
+    assert saved.judge_status == "failed" and "exactly once" in saved.judge_error
+    assert saved.error is None

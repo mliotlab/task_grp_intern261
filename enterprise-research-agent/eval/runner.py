@@ -10,8 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from eval.api_client import ResearchClient, SubmissionUnknownError
+from eval.judge import Judge
+from eval.latency import latency_summary
 from eval.schemas import HarnessError, Options, Question, Result, Snapshot
-from eval.storage import RunStore, write_json
+from eval.scoring import coverage_summary, pin_judge_config, score_results
+from eval.storage import RunStore, read_json, write_json
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
 DAILY_QUOTA_ERROR = "Gemini daily quota exhausted."
@@ -150,21 +153,60 @@ def execute(
     return summarize(store, questions, stopped)
 
 
-def summarize(store: RunStore, questions: list[Question], stopped: str | None) -> dict[str, Any]:
-    all_results = [store.load(q.id) or Result(question=q) for q in questions]
+def _load_results(store: RunStore, questions: list[Question]) -> list[Result]:
+    results = [store.load(q.id) or Result(question=q) for q in questions]
+    if any(
+        result.question != question for result, question in zip(results, questions, strict=True)
+    ):
+        raise HarnessError("Question checkpoint does not match dataset.")
+    return results
+
+
+def summarize(
+    store: RunStore,
+    questions: list[Question],
+    stopped: str | None,
+    judge_stopped: str | None = None,
+) -> dict[str, Any]:
+    all_results = _load_results(store, questions)
     summary = {
         "mode": store.manifest["identity"]["mode"],
         "question_count": len(questions),
         "research_counts": dict(Counter(r.research_status for r in all_results)),
         "stopped_reason": stopped,
+        "judge_stopped_reason": judge_stopped,
         "research_complete": all(r.research_status in TERMINAL for r in all_results),
-        "evaluation_complete": False,
-        "judge_implemented": False,
-        "coverage": None,
+        "latency_ms": latency_summary(all_results),
+        **coverage_summary(store, all_results),
         "updated_at": utc_now(),
     }
     write_json(store.root / "summary.json", summary)
     return summary
+
+
+def open_saved_run(out: Path) -> tuple[RunStore, list[Question]]:
+    """Load the original run selection without reconnecting to Research API."""
+    identity = read_json(out / "manifest.json").get("identity")
+    if not isinstance(identity, dict) or identity.get("mode") not in ("mock", "live"):
+        raise HarnessError("Checkpoint has no valid run identity.")
+    records = identity.get("questions")
+    if not isinstance(records, list) or not records:
+        raise HarnessError("Checkpoint has no saved question list.")
+    questions = [Question.model_validate(record) for record in records]
+    if len({question.id.casefold() for question in questions}) != len(questions):
+        raise HarnessError("Checkpoint contains duplicate question IDs.")
+    return RunStore(out, identity, {}, resume=True), questions
+
+
+def judge_saved_run(
+    store: RunStore, questions: list[Question], judge: Judge, max_judges: int | None
+) -> dict[str, Any]:
+    summary_path = store.root / "summary.json"
+    stopped = read_json(summary_path).get("stopped_reason") if summary_path.exists() else None
+    results = _load_results(store, questions)
+    pin_judge_config(store, judge)
+    judge_stop = score_results(store, results, judge, max_judges)
+    return summarize(store, questions, stopped, judge_stop)
 
 
 def run_research(
@@ -176,6 +218,9 @@ def run_research(
     metadata: dict[str, Any],
     options: Options,
     resume: bool = False,
+    *,
+    judge: Judge | None = None,
+    max_judges: int | None = None,
     **timing: Any,
 ) -> dict[str, Any]:
     inventory = api.preflight(collection_id, questions)
@@ -186,8 +231,14 @@ def run_research(
         "inventory": inventory,
     }
     store = RunStore(out, full_identity, metadata, resume)
+    if judge is not None:
+        pin_judge_config(store, judge)
     try:
-        return execute(questions, api, collection_id, store, options, **timing)
+        summary = execute(questions, api, collection_id, store, options, **timing)
     except HarnessError:
         summarize(store, questions, "execution_error")
         raise
+    if judge is not None:
+        # Có thể chấm các report sẵn có dù pha research dừng vì quota hoặc max_jobs.
+        return judge_saved_run(store, questions, judge, max_judges)
+    return summary

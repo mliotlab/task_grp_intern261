@@ -152,17 +152,21 @@ def run_smoke(base_url: str, req_timeout: float, job_timeout: float, poll_s: flo
     positions = [report.find(f"## {h}") for h in REPORT_HEADINGS]
     _expect(all(p >= 0 for p in positions) and positions == sorted(positions), "Bad headings")
     steps = [(s.get("name"), s.get("status")) for s in (job.get("steps") or [])]
-    _expect(
-        steps == [("retrieve", "done"), ("write", "done"), ("verify_citations", "done")],
-        f"Unexpected steps: {steps!r}",
-    )
+    expected_steps = [
+        ("plan", "done"),
+        ("retrieve", "done"),
+        ("extract", "done"),
+        ("write", "done"),
+        ("verify_citations", "done"),
+    ]
+    _expect(steps == expected_steps, f"Unexpected steps: {steps!r}")
     citations = job.get("citations") or []
     _expect(len(citations) >= 1, "Expected at least one citation")
     for c in citations:
         _expect(c.get("document_id") == document_id and c.get("filename") == filename, "Bad doc")
         _expect(c.get("page") in (1, 2) and c.get("marker") in report, f"Bad citation: {c!r}")
     _verify_chunks_in_db(document_id, citations)
-    print(f"SMOKE PASS: doc={document_id} job={job_id} citations={len(citations)} steps=3")
+    print(f"SMOKE PASS: doc={document_id} job={job_id} citations={len(citations)} steps=5")
 
 
 def main() -> int:

@@ -27,9 +27,8 @@ from app.schemas.research import CitationOut, StepOut
 from workers.llm.errors import LLMError
 from workers.research.citations import ReportContractError
 from workers.research.pipeline import (
-    WALKING_SKELETON_STEPS,
     ResearchState,
-    make_walking_skeleton_state,
+    make_research_state,
     run_pipeline,
 )
 
@@ -337,11 +336,10 @@ def run_research(job_id: str) -> None:
                 raise _StoppedExecutionError
 
         try:
-            state = make_walking_skeleton_state(claim.question, claim.collection_id, claim.owner_id)
+            state = make_research_state(claim.question, claim.collection_id, claim.owner_id)
             run_pipeline(
                 state,
                 progress,
-                steps=WALKING_SKELETON_STEPS,
                 is_cancelled=lambda: not _owns(_read_job(claim.id), claim),
             )
         except _StoppedExecutionError:
