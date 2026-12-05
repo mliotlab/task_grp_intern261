@@ -111,6 +111,7 @@ class Snapshot(BaseModel):
     updated_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    processing_ms: float | None = Field(default=None, ge=0)
 
 
 class Result(BaseModel):
@@ -124,6 +125,7 @@ class Result(BaseModel):
     client_e2e_ms: float | None = None
     server_e2e_ms: float | None = None
     queue_wait_ms: float | None = None
+    server_run_ms: float | None = None
     processing_ms: float | None = None
     resumed_poll: bool = False
     # ERA-66B performs LLM-as-a-Judge scoring; never default unscored items to 0.

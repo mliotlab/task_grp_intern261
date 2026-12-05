@@ -105,8 +105,6 @@ def main() -> int:
     file_sha256 = hashlib.sha256(file_bytes).hexdigest()
     git_commit = _git_commit()
 
-
-
     try:
         with factory() as db:
             user = User(
