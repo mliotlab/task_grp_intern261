@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
@@ -49,4 +51,43 @@ def test_downgrade_removes_everything_and_upgrade_again(make_database, run_alemb
 
     run_alembic(engine, "upgrade", "head")
     assert set(inspect(engine).get_table_names()) >= TABLES
+    engine.dispose()
+
+
+def test_0003_timing_columns_keep_existing_research_jobs(make_database, run_alembic) -> None:  # type: ignore[no-untyped-def]
+    engine = make_database()
+    run_alembic(engine, "upgrade", "0002")
+    ids = {name: uuid.uuid4() for name in ("user", "collection", "job")}
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO users (id, email, password_hash) VALUES (:user, 'a@x.io', 'h')"),
+            ids,
+        )
+        conn.execute(
+            text("INSERT INTO collections (id, owner_id, name) VALUES (:collection, :user, 'C')"),
+            ids,
+        )
+        conn.execute(
+            text(
+                "INSERT INTO research_jobs (id, owner_id, collection_id, question, status, "
+                "attempts, steps, citations, report_markdown) VALUES (:job, :user, :collection, "
+                "'PEP?', 'succeeded', 1, '[]', '[]', '## Tóm tắt')"
+            ),
+            ids,
+        )
+    select_job = text("SELECT question, status, attempts, report_markdown FROM research_jobs")
+    with engine.connect() as conn:
+        before = conn.execute(select_job).one()
+
+    run_alembic(engine, "upgrade", "head")
+    with engine.connect() as conn:
+        assert conn.execute(select_job).one() == before
+        timing = text("SELECT started_at, finished_at, processing_ms FROM research_jobs")
+        assert conn.execute(timing).one() == (None, None, 0)
+
+    run_alembic(engine, "downgrade", "0002")
+    columns = {column["name"] for column in inspect(engine).get_columns("research_jobs")}
+    assert not columns & {"started_at", "finished_at", "processing_ms"}
+    with engine.connect() as conn:
+        assert conn.execute(select_job).one() == before
     engine.dispose()

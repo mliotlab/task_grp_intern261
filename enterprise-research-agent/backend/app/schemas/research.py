@@ -65,6 +65,15 @@ class ResearchOut(BaseModel):
     error: str | None = None
     created_at: datetime
     updated_at: datetime
+    started_at: datetime | None = Field(
+        default=None, description="When a worker first claimed the job (NFR-03)."
+    )
+    finished_at: datetime | None = Field(
+        default=None, description="When the job reached succeeded, failed or cancelled."
+    )
+    processing_ms: int = Field(
+        default=0, description="Worker execution time summed over finished attempts."
+    )
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -90,7 +99,10 @@ class ResearchOut(BaseModel):
                     ],
                     "error": None,
                     "created_at": "2026-11-20T09:15:00Z",
-                    "updated_at": "2026-11-20T09:15:00Z",
+                    "updated_at": "2026-11-20T09:16:42Z",
+                    "started_at": "2026-11-20T09:15:03Z",
+                    "finished_at": "2026-11-20T09:16:42Z",
+                    "processing_ms": 98400,
                 }
             ]
         }

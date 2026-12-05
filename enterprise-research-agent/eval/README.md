@@ -92,7 +92,7 @@ kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harn
 - Dùng collection riêng cho eval. Giữ nguyên danh sách tài liệu và trạng thái xử lý trong suốt lượt chạy, kể cả khi tạm dừng. Nếu thêm, xóa tài liệu hoặc đổi trạng thái xử lý, `--resume` có thể từ chối vì inventory đã thay đổi.
 - Có `job_id` thì chỉ poll tiếp (không gửi lại); timeout/5xx khi POST đánh dấu `submission_unknown` và dừng.
 - Tự dừng gửi câu mới khi gặp `"Gemini daily quota exhausted."` hoặc chạm `--max-jobs`. Lưu ý `--max-jobs` giới hạn **số job** mỗi lượt chạy, không bảo đảm chính xác số request Gemini vì backend worker có thể tự retry.
-- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Các chỉ số phía server (`server_e2e_ms`, `queue_wait_ms`, `server_run_ms` = `finished_at − started_at` và `processing_ms` đọc trực tiếp từ API) hiện sẽ là `null` trên `main` cho tới khi ERA-81 (migration `0003`) bổ sung `started_at`, `finished_at` và `processing_ms` (với `created_at ≤ started_at ≤ finished_at`).
+- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Các chỉ số phía server lấy từ `started_at`, `finished_at` và `processing_ms` của API (ERA-81, migration `0003`): `server_e2e_ms` = `finished_at − created_at`, `queue_wait_ms` = `started_at − created_at`, `server_run_ms` = `finished_at − started_at` (gồm cả thời gian chờ RQ retry 10/30 s), `processing_ms` = thời gian worker thực sự chạy cộng qua các attempt (đọc trực tiếp từ API). Các chỉ số này là `null` khi job chưa kết thúc, bị hủy trước khi worker nhận, hoặc được tạo trước migration `0003`.
 
 ## Kiểm thử (từ `backend/`)
 

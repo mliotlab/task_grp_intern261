@@ -1426,6 +1426,25 @@ components:
           type: string
           format: date-time
           title: Updated At
+        started_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Started At
+          description: When a worker first claimed the job (NFR-03).
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Finished At
+          description: When the job reached succeeded, failed or cancelled.
+        processing_ms:
+          type: integer
+          title: Processing Ms
+          description: Worker execution time summed over finished attempts.
+          default: 0
       type: object
       required:
       - job_id
@@ -1443,9 +1462,12 @@ components:
           page: 18
           section: AC-2 Account Management
         created_at: '2026-11-20T09:15:00Z'
+        finished_at: '2026-11-20T09:16:42Z'
         job_id: a4b5c6d7-e8f9-4a0b-9c1d-2e3f4a5b6c7d
+        processing_ms: 98400
         question: NIST SP 800-53 yêu cầu gì về quản lý tài khoản người dùng?
         report_markdown: Tổ chức phải xác định các loại tài khoản được phép [1]...
+        started_at: '2026-11-20T09:15:03Z'
         status: succeeded
         steps:
         - duration_ms: 812.4
@@ -1454,7 +1476,7 @@ components:
         - duration_ms: 95.1
           name: retrieve
           status: done
-        updated_at: '2026-11-20T09:15:00Z'
+        updated_at: '2026-11-20T09:16:42Z'
     StepOut:
       properties:
         name:

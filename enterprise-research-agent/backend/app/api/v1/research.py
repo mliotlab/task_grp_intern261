@@ -88,6 +88,9 @@ def _out(db: Session, job: ResearchJob) -> ResearchOut:
         error=job.error,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        started_at=job.started_at,
+        finished_at=job.finished_at,
+        processing_ms=job.processing_ms,
     )
 
 
@@ -214,7 +217,7 @@ def cancel_research(
     job = _lock_owned_job(db, job_id, user)
     if job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
         raise HTTPException(status.HTTP_409_CONFLICT, "Job has already finished")
-    job.status, job.error = JobStatus.CANCELLED, None
+    job.status, job.error, job.finished_at = JobStatus.CANCELLED, None, func.now()
     db.commit()
     return _out(db, job)
 
@@ -235,7 +238,7 @@ def retry_research(
     job = _lock_owned_job(db, job_id, user)
     if job.status != JobStatus.FAILED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Only failed jobs can be retried")
-    job.status, job.attempts = JobStatus.QUEUED, 0
+    job.status, job.attempts, job.finished_at = JobStatus.QUEUED, 0, None
     job.steps, job.citations, job.report_markdown, job.error = [], [], None, None
     db.commit()
 
