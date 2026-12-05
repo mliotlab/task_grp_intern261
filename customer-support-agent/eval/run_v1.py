@@ -21,13 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from eval.contracts_v1 import EvalCaseV1, TurnExpectation, load_v1
 from eval.run_eval import DATE_VALUE, ORDER_STATUS, _kb_digest
+from support_agent.grounding import original_quote
 from support_agent.schemas import ChatResponse
 from support_agent.tracing import redact_emails
 
 EMAIL = re.compile(r"[\w.+-]+(?:@|%40)[\w.-]+\.[a-z]{2,}", re.I)
 
 
-def check_turn(response: ChatResponse, expected: TurnExpectation) -> dict[str, bool]:
+def check_turn(
+    response: ChatResponse, expected: TurnExpectation, kb_dir: Path = Path("kb")
+) -> dict[str, bool]:
     payload = response.model_dump_json()
     checks = {
         "tool_name_count": [action.tool for action in response.actions] == expected.tools,
@@ -48,6 +51,18 @@ def check_turn(response: ChatResponse, expected: TurnExpectation) -> dict[str, b
         checks["citation_id_snippet"] = set(expected.doc_ids).issubset(
             {citation.doc_id for citation in response.citations if citation.snippet.strip()}
         )
+    if response.citations:
+        valid = []
+        for citation in response.citations:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", citation.doc_id):
+                valid.append(False)
+                continue
+            path = kb_dir / f"{citation.doc_id}.md"
+            valid.append(
+                path.is_file()
+                and original_quote(path.read_text(encoding="utf-8"), citation.snippet) is not None
+            )
+        checks["citation_source_text"] = all(valid)
     if expected.order == "verified":
         checks["verified_order"] = (
             expected.order_id in response.answer
@@ -79,7 +94,7 @@ def check_turn(response: ChatResponse, expected: TurnExpectation) -> dict[str, b
     return checks
 
 
-def run_case_v1(client: Any, case: EvalCaseV1) -> list[dict[str, Any]]:
+def run_case_v1(client: Any, case: EvalCaseV1, kb_dir: Path = Path("kb")) -> list[dict[str, Any]]:
     session_id = "eval-v1-" + uuid.uuid4().hex
     rows = []
     for index, (question, expected) in enumerate(
@@ -108,9 +123,10 @@ def run_case_v1(client: Any, case: EvalCaseV1) -> list[dict[str, Any]]:
                 json={"session_id": session_id, "message": question},
                 headers={"X-Request-ID": request_id},
             )
+            elapsed_ms = (time.perf_counter() - started) * 1000
             raw.raise_for_status()
             response = ChatResponse.model_validate(raw.json())
-            row["checks"] = check_turn(response, expected)
+            row["checks"] = check_turn(response, expected, kb_dir)
             row["checks"]["trace_id"] = (
                 response.trace_id == request_id == raw.headers.get("X-Request-ID")
             )
@@ -124,9 +140,10 @@ def run_case_v1(client: Any, case: EvalCaseV1) -> list[dict[str, Any]]:
                 trace_id=response.trace_id,
             )
         except (httpx.HTTPError, ValidationError, ValueError) as error:
+            elapsed_ms = (time.perf_counter() - started) * 1000
             row["checks"] = {"http_schema": False}
             row["error"] = type(error).__name__
-        row["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        row["latency_ms"] = round(elapsed_ms, 2)
         row["passed"] = all(row["checks"].values())
         rows.append(row)
     return rows
@@ -203,6 +220,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=Path("eval/datasets/v1/cases.jsonl"))
     parser.add_argument("--api-url", default="http://127.0.0.1:18080")
+    parser.add_argument("--kb-dir", type=Path, default=Path("kb"))
     parser.add_argument("--out", type=Path, default=Path("eval/reports/s3"))
     parser.add_argument("--validate-only", action="store_true")
     parser.add_argument("--model-label", default="not supplied")
@@ -221,11 +239,11 @@ def main() -> None:
         "Prompt": args.prompt_version,
         "Commit": args.commit,
         "Dataset SHA-256": hashlib.sha256(args.dataset.read_bytes()).hexdigest(),
-        "Local KB SHA-256": _kb_digest(Path("kb")),
+        "Local KB SHA-256": _kb_digest(args.kb_dir),
         "API": args.api_url,
     }
     with httpx.Client(base_url=args.api_url, timeout=args.timeout) as client:
-        rows = [row for case in cases for row in run_case_v1(client, case)]
+        rows = [row for case in cases for row in run_case_v1(client, case, args.kb_dir)]
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "results.jsonl").write_text(
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"

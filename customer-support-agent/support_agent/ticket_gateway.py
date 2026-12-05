@@ -49,11 +49,18 @@ class BackendTicketGateway:
             record = service.create_handoff_ticket(
                 session_id=session_id, idempotency_key=key, **args.model_dump()
             )
+            expected_reason = (
+                args.reason if len(args.reason) >= 10 else f"Human handoff requested: {args.reason}"
+            )
+            if record.summary != expected_reason:
+                raise ToolError("Request ID reused with a different handoff reason")
         else:
             args = CreateTicketArgs.model_validate(clean)
             record = service.create_ticket(
                 TicketCreate(session_id=session_id, idempotency_key=key, **args.model_dump())
             )
+            if record.summary != args.summary or record.category != args.category:
+                raise ToolError("Request ID reused with a different ticket payload")
         receipt = TicketReceipt.model_validate(record.model_dump())
         if receipt.session_id != session_id or receipt.is_handoff != (name == "handoff_to_human"):
             raise ToolError("Ticket receipt does not match the request")
