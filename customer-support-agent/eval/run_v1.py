@@ -150,9 +150,7 @@ def report(rows: list[dict], metadata: dict) -> str:
     measured = sorted(row["latency_ms"] for row in rows if "http_schema" not in row["checks"])
     if measured:
         p95 = measured[math.ceil(0.95 * len(measured)) - 1]
-        lines += [
-            f"| Observed p95 ({len(measured)} returned turns, includes warm-up) | {p95} ms |"
-        ]
+        lines += [f"| Observed p95 ({len(measured)} returned turns, includes warm-up) | {p95} ms |"]
     lines += [
         "",
         "Formal NFR-06 latency, private tool arguments, database persistence "
