@@ -13,6 +13,7 @@ from pathlib import Path
 import pymupdf
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from markdown_it import MarkdownIt
 from rq import get_current_job
 from sqlalchemy import delete, select, update
 
@@ -39,11 +40,8 @@ class EmbeddedChunk:
 # ============================================================
 
 
-def parse_document(path: str, content_type: str) -> list[LCDocument]:
+def parse_pdf(path: str) -> list[LCDocument]:
     """Extract text from a PDF, one LangChain Document per page."""
-
-    if content_type.lower() not in {"application/pdf", "pdf"}:
-        raise ValueError(f"Unsupported content type: {content_type}")
 
     with pymupdf.open(path) as pdf:
         return [
@@ -51,6 +49,121 @@ def parse_document(path: str, content_type: str) -> list[LCDocument]:
             for n, page in enumerate(pdf, start=1)
             if (text := page.get_text("text").strip())
         ]
+
+
+MAX_SECTION_LENGTH = 500
+
+
+def _format_section_path(heading_path: list[tuple[int, str]]) -> str:
+    """Keep the deepest heading levels that fit the database section limit."""
+    section_parts = [title for _, title in heading_path]
+
+    while len(section_parts) > 1 and len(" > ".join(section_parts)) > MAX_SECTION_LENGTH:
+        section_parts.pop(0)
+
+    if len(section_parts[0]) > MAX_SECTION_LENGTH:
+        section_parts[0] = section_parts[0][: MAX_SECTION_LENGTH - 1].rstrip() + "…"
+
+    return " > ".join(section_parts)
+
+
+def parse_markdown(path: str) -> list[LCDocument]:
+    """Extract Markdown content into section-level LangChain Documents."""
+
+    source = Path(path).read_text(encoding="utf-8-sig")
+
+    if not source.strip():
+        return []
+
+    lines = source.splitlines()
+    tokens = MarkdownIt().parse(source)
+
+    # Collect structural headings: (line_start, level, title).
+    headings: list[tuple[int, int, str]] = []
+
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.map is None:
+            continue
+
+        if index + 1 >= len(tokens):
+            continue
+
+        inline_token = tokens[index + 1]
+        if inline_token.type != "inline":
+            continue
+
+        title = "".join(
+            child.content
+            for child in inline_token.children or []
+            if child.type in {"text", "code_inline", "image"}
+        ).strip()
+
+        if not title:
+            continue
+
+        level = int(token.tag[1:])
+        headings.append((token.map[0], level, title))
+
+    # A Markdown document without headings is one document.
+    if not headings:
+        return [
+            LCDocument(
+                page_content=source.strip(),
+                metadata={"section": None},
+            )
+        ]
+
+    documents: list[LCDocument] = []
+
+    # Preserve content before the first heading.
+    preamble = "\n".join(lines[: headings[0][0]]).strip()
+    if preamble:
+        documents.append(
+            LCDocument(
+                page_content=preamble,
+                metadata={"section": None},
+            )
+        )
+
+    # Track the current heading hierarchy.
+    heading_path: list[tuple[int, str]] = []
+
+    for index, (start, level, title) in enumerate(headings):
+        end = headings[index + 1][0] if index + 1 < len(headings) else len(lines)
+
+        # Remove headings at the same or deeper level.
+        while heading_path and heading_path[-1][0] >= level:
+            heading_path.pop()
+
+        heading_path.append((level, title))
+
+        section = _format_section_path(heading_path)
+
+        content = "\n".join(lines[start:end]).strip()
+
+        if content:
+            documents.append(
+                LCDocument(
+                    page_content=content,
+                    metadata={"section": section},
+                )
+            )
+
+    return documents
+
+
+def parse_document(path: str, content_type: str) -> list[LCDocument]:
+    """Dispatch document parsing based on its canonical MIME type."""
+
+    normalized = content_type.split(";", maxsplit=1)[0].strip().lower()
+
+    if normalized in {"application/pdf", "pdf"}:
+        return parse_pdf(path)
+
+    if normalized == "text/markdown":
+        return parse_markdown(path)
+
+    raise ValueError(f"Unsupported content type: {content_type}")
 
 
 # ============================================================
