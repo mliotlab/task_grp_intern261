@@ -200,9 +200,10 @@ class AgentOrchestrator:
                         reason="insufficient_evidence_after_two_attempts",
                         tool_budget=self.params.get("agent", {}).get("max_tool_steps", 5),
                     )
-            if not check_output(
-                response.answer, response.citations, bool(response.citations)
-            ).allowed:
+            # Use the grounding decision, not citation presence, to select the policy gate.
+            # Otherwise an empty citation list could accidentally disable citation validation.
+            used_policy_knowledge = trace.grounding_status == "supported_excerpt"
+            if not check_output(response.answer, response.citations, used_policy_knowledge).allowed:
                 response.answer, response.citations = _unavailable(text), []
         except LLMError:
             response.answer = _unavailable(text)

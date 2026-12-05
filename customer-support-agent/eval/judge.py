@@ -54,6 +54,7 @@ def fingerprint(row: dict) -> str:
             "citations",
             "actions",
             "checks",
+            "semantic_judge_eligible",
         )
     }
     return hashlib.sha256(
@@ -70,6 +71,11 @@ def judge_record(llm: LLMClient, row: dict, kb_dir: Path) -> dict:
         "status": "error",
         "passed": None,
     }
+    if not row.get("semantic_judge_eligible", True):
+        return result | {
+            "status": "skipped",
+            "reason": "intermediate_turn_has_no_natural_language_reference",
+        }
     if not row.get("answer") or row.get("error"):
         return result | {"error": "missing_http_answer"}
     docs = set(row.get("expected_doc_ids", [])) | {c["doc_id"] for c in row.get("citations", [])}
