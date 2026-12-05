@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -43,6 +44,38 @@ PROTECTED_ROUTES = [
     ("POST", "/v1/research/{job_id}/cancel"),
     ("POST", "/v1/research/{job_id}/retry"),
 ]
+
+OWN = "test_ownership.py::test_user_cannot_reach_another_users_data"
+CROSS_USER_EVIDENCE = {
+    (
+        "GET",
+        "/v1/auth/me",
+    ): "test_auth_api.py::test_protected_endpoint_accepts_token_and_rejects_bad_ones",
+    ("GET", "/v1/collections"): OWN,
+    ("POST", "/v1/collections"): OWN,
+    ("DELETE", "/v1/collections/{collection_id}"): (
+        "test_collection_delete_api.py::test_other_user_gets_same_404_and_nothing_is_deleted"
+    ),
+    ("POST", "/v1/collections/{collection_id}/documents"): OWN,
+    ("GET", "/v1/collections/{collection_id}/documents"): OWN,
+    ("GET", "/v1/documents/{document_id}"): OWN,
+    (
+        "GET",
+        "/v1/chunks/{chunk_id}",
+    ): "test_chunks_api.py::test_other_user_gets_same_404_as_missing_chunk",
+    ("POST", "/v1/research"): OWN,
+    (
+        "GET",
+        "/v1/research",
+    ): "test_research_history_api.py::test_history_only_returns_the_callers_jobs",
+    ("GET", "/v1/research/{job_id}"): OWN,
+    ("POST", "/v1/research/{job_id}/cancel"): (
+        "test_research_cancel_retry_api.py::test_other_users_cannot_cancel_or_retry"
+    ),
+    ("POST", "/v1/research/{job_id}/retry"): (
+        "test_research_cancel_retry_api.py::test_other_users_cannot_cancel_or_retry"
+    ),
+}
 
 
 def _pdf(text: str) -> bytes:
@@ -120,6 +153,14 @@ def test_protected_route_list_matches_openapi() -> None:
             (secured if operation.get("security") else public).add((method.upper(), path))
     assert secured == set(PROTECTED_ROUTES)
     assert public == PUBLIC_ROUTES
+
+
+def test_every_protected_route_has_a_cross_user_test() -> None:
+    assert set(CROSS_USER_EVIDENCE) == set(PROTECTED_ROUTES)
+    for node in set(CROSS_USER_EVIDENCE.values()):
+        module, name = node.split("::")
+        tree = ast.parse((Path(__file__).parent / module).read_text(encoding="utf-8"))
+        assert name in {f.name for f in tree.body if isinstance(f, ast.FunctionDef)}, node
 
 
 @pytest.mark.parametrize(("method", "path"), PROTECTED_ROUTES)

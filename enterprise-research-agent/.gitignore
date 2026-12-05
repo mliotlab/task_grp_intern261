@@ -4,6 +4,7 @@ backend/ingest.log
 backend/ingest_timing_*.csv
 eval/results/
 eval/reports/retrieval_*.json
+eval/reports/*-junit.xml
 .env
 
 eval/benchmarks/ingestion/results/*.log

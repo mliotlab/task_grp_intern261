@@ -21,6 +21,7 @@ from app.models import Chunk, Collection, Document, DocumentStatus, JobStatus, R
 from app.models.document import EMBEDDING_DIM
 from workers import queue as queue_module
 from workers import reconciler
+from workers.ingestion import tasks as ingestion_tasks
 from workers.llm.mock import MockAdapter
 from workers.queue import get_redis
 from workers.reconciler import ReconcilingWorker, reconcile, rq_execution_alive
@@ -428,3 +429,40 @@ def test_abandoned_research_job_is_recovered_and_completed_by_the_worker(
         assert (job.status, job.attempts, job.error) == (JobStatus.SUCCEEDED, 2, None)
         assert [c["document_id"] for c in job.citations] == [str(research_world)]
         assert job.report_markdown
+
+
+def test_abandoned_ingestion_is_recovered_and_completed_by_the_worker(
+    factory, redis, owner, monkeypatch, tmp_path
+) -> None:
+    connection, used = redis
+    queue = Queue(f"s313-test-{uuid.uuid4().hex}", connection=connection)
+    monkeypatch.setattr(queue_module, "Queue", lambda *args, **kwargs: queue)
+    monkeypatch.setattr(ingestion_tasks, "get_sessionmaker", lambda: factory)
+    chunk = ingestion_tasks.EmbeddedChunk(0, "AC-2", 1, None, [0.0] * EMBEDDING_DIM)
+    monkeypatch.setattr(ingestion_tasks, "process_file", lambda *args, **kwargs: [chunk])
+    doc_id = _document(factory, owner, DocumentStatus.PROCESSING, age=800, attempts=1)
+    (tmp_path / "a.pdf").write_bytes(b"%PDF-1.4")
+    with factory() as db:
+        db.get(Document, uuid.UUID(doc_id)).storage_path = str(tmp_path / "a.pdf")
+        db.commit()
+    _age(factory, Document, uuid.UUID(doc_id), 800)
+    used.append(doc_id)
+    abandoned = queue.enqueue(INGEST_PATH, doc_id, job_id=doc_id)
+    queue.remove(abandoned)
+    abandoned.set_status(RQJobStatus.STARTED)
+    with connection.pipeline() as pipe:
+        Execution.create(abandoned, ttl=-120, pipeline=pipe, worker_name="dead-worker")
+        pipe.execute()
+
+    try:
+        assert reconcile(["ingestion"], factory, connection)["ingestion"].enqueued == [doc_id]
+        assert _status(factory, Document, doc_id)[:2] == (DocumentStatus.QUEUED, 1)
+        worker = SimpleWorker([queue], connection=connection)
+        worker.death_penalty_class = TimerDeathPenalty
+        worker.work(burst=True, logging_level="WARNING")
+    finally:
+        queue.delete(delete_jobs=True)
+
+    assert _status(factory, Document, doc_id) == (DocumentStatus.READY, 2, None)
+    with factory() as db:
+        assert db.query(Chunk).filter(Chunk.document_id == uuid.UUID(doc_id)).count() == 1
