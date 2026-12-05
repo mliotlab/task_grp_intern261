@@ -6,9 +6,25 @@ from uuid import uuid4
 import httpx
 import pytest
 from eval.api_client import FakeResearchAPI, SubmissionUnknownError
+from eval.judge import JudgeQuotaError, MockJudge
+from eval.prompts import CANONICAL_NO_EVIDENCE_REPORT
 from eval.run_eval import main
-from eval.runner import is_daily_quota_error, run_research, server_timings
-from eval.schemas import HarnessError, Options, Question, Result, Snapshot
+from eval.runner import (
+    is_daily_quota_error,
+    judge_saved_run,
+    open_saved_run,
+    run_research,
+    server_timings,
+)
+from eval.schemas import (
+    HarnessError,
+    JudgeAssessment,
+    JudgeOutput,
+    Options,
+    Question,
+    Result,
+    Snapshot,
+)
 from eval.storage import read_json
 
 
@@ -150,3 +166,84 @@ def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
     assert read_json(out / "manifest.json")["metadata"]["model_version"] == "m1"
     for bad in [["--limit", "0"], ["--resume"], ["--mode", "live"]]:
         assert main(["--dataset", str(dataset), *bad]) == 2
+
+
+def test_judge_scores_available_reports_after_research_hits_its_cap(tmp_path):
+    summary = run_research(
+        qs(),
+        Scenario(report="## Tóm tắt\n\nP [1]."),
+        "col",
+        tmp_path,
+        {"mode": "mock"},
+        {},
+        Options(max_jobs=1),
+        judge=MockJudge(),
+    )
+    assert summary["stopped_reason"] == "max_jobs_reached"
+    assert summary["scored_count"] == 1 and summary["report_coverage"] == 1.0
+    assert summary["unknown_count"] == 1 and summary["end_to_end_coverage"] is None
+
+
+def test_judge_daily_quota_checkpoints_and_rejects_changed_model(tmp_path):
+    run_case(tmp_path, Scenario())
+    store, questions = open_saved_run(tmp_path)
+    judge = MockJudge()
+    judge.score = Mock(side_effect=JudgeQuotaError("judge_daily_quota"))
+    summary = judge_saved_run(store, questions, judge, max_judges=10)
+    judge.score.assert_called_once()
+    assert summary["judge_stopped_reason"] == "judge_daily_quota"
+    assert summary["judge_counts"] == {"deferred_quota": 2}
+    judge.model = "different-model"
+    with pytest.raises(HarnessError, match="configuration changed"):
+        judge_saved_run(store, questions, judge, max_judges=10)
+
+
+def test_coverage_distinguishes_abstention_terminal_failure_and_unverified_excerpt(tmp_path):
+    run_case(tmp_path, Scenario(), selected=qs(3))
+    store, questions = open_saved_run(tmp_path)
+    abstention = store.load("q1")
+    abstention.snapshot.report_markdown = CANONICAL_NO_EVIDENCE_REPORT.replace("\n", "\r\n")
+    abstention.snapshot.citations = []
+    store.save(abstention)
+    failure = store.load("q2")
+    failure.research_status, failure.error = "failed", "Research failed."
+    store.save(failure)
+    judge = MockJudge()
+    judge.score = Mock(
+        return_value=JudgeOutput(
+            assessments=[
+                JudgeAssessment(
+                    key_point_index=1,
+                    covered=True,
+                    report_excerpt="Not in the report",
+                    reason="Mock evidence check",
+                )
+            ]
+        )
+    )
+    summary = judge_saved_run(store, questions, judge, max_judges=2)
+    judge.score.assert_called_once()
+    assert store.load("q1").judge_status == "rule_scored"
+    assert store.load("q2").error == "Research failed."
+    assert summary["report_coverage"] == 0.5
+    assert summary["end_to_end_coverage"] == pytest.approx(1 / 3)
+    assert summary["unverified_excerpt_count"] == 1
+    assert summary["automated_coverage_passed"] is None
+
+
+def test_missing_key_point_is_unknown_and_keeps_research_error_separate(tmp_path):
+    run_case(tmp_path, Scenario())
+    store, questions = open_saved_run(tmp_path)
+    judge = MockJudge()
+    judge.score = Mock(
+        return_value=JudgeOutput(
+            assessments=[
+                JudgeAssessment(key_point_index=2, covered=False, report_excerpt="", reason="No")
+            ]
+        )
+    )
+    summary = judge_saved_run(store, questions, judge, max_judges=None)
+    assert summary["unknown_count"] == 2 and summary["report_coverage"] is None
+    saved = store.load("q0")
+    assert saved.judge_status == "failed" and "exactly once" in saved.judge_error
+    assert saved.error is None

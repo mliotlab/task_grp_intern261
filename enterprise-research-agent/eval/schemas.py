@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -27,6 +27,9 @@ ResearchStatus = Literal[
     "cancelled",
     "polling_timeout",
     "submission_unknown",
+]
+JudgeStatus = Literal[
+    "pending", "completed", "rule_scored", "skipped_no_report", "failed", "deferred_quota"
 ]
 
 
@@ -133,6 +136,16 @@ class JudgeOutput(BaseModel):
     assessments: list[JudgeAssessment] = Field(min_length=1)
 
 
+class ScoredAssessment(JudgeAssessment):
+    excerpt_verified: bool | None = None
+
+
+class JudgeResult(BaseModel):
+    score_source: Literal["mock", "gemini", "rule_canonical_abstention"]
+    coverage: float = Field(ge=0, le=1)
+    assessments: list[ScoredAssessment] = Field(default_factory=list)
+
+
 class Result(BaseModel):
     question: Question
     research_status: ResearchStatus = "pending"
@@ -147,9 +160,9 @@ class Result(BaseModel):
     server_run_ms: float | None = None
     processing_ms: float | None = None
     resumed_poll: bool = False
-    # ERA-66B performs LLM-as-a-Judge scoring; never default unscored items to 0.
-    judge_status: Literal["pending", "skipped_no_report"] = "pending"
-    judge_result: dict[str, Any] | None = None
+    judge_status: JudgeStatus = "pending"
+    judge_result: JudgeResult | None = None
+    judge_error: str | None = None
 
     @model_validator(mode="after")
     def require_known_job(self) -> Result:
