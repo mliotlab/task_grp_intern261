@@ -183,16 +183,36 @@ sequenceDiagram
     par Worker chạy pipeline (bất đồng bộ)
         Q-)W: run_research(job_id)
         W->>DB: Khóa dòng. Chỉ nhận nếu queued. Đặt running, attempts + 1, reset steps / report / citations / error
-        Note over W,LLM: Sprint 3 thêm plan (chia câu hỏi con) và extract (rút ý chính) quanh retrieve
-        W->>DB: retrieve: dense (pgvector, cosine) + BM25 trên chunk ready của collection, gộp bằng RRF
+        W->>LLM: plan (gọi LLM lần 1): tách câu hỏi thành 3–5 câu hỏi con
+        alt Plan hợp lệ (3–5 câu hỏi con)
+            LLM-->>W: PlanOutput (sub_questions)
+        else Sai hợp đồng (LLMOutputValidationError)
+            LLM-->>W: Output không hợp lệ
+            W->>W: Fallback sub_questions = [câu hỏi gốc], log warning (không gọi lại LLM)
+        end
+        W->>DB: steps += {plan, done, duration_ms}
+        W->>DB: retrieve: hybrid multi-query (pgvector cosine + BM25, RRF 2 tầng) trên chunk ready của collection
         W->>DB: steps += {retrieve, done, duration_ms}
         alt Không có bằng chứng
-            W->>W: write: báo cáo "không đủ bằng chứng" cố định, không gọi LLM
+            W->>W: extract: bỏ qua gọi LLM, findings = []
+            W->>DB: steps += {extract, done, duration_ms}
+            W->>W: write: báo cáo "không đủ bằng chứng" cố định, không gọi LLM (tổng 1 lần gọi LLM)
+            W->>DB: steps += {write, done, duration_ms}
         else Có bằng chứng
-            W->>LLM: write: 1 lần gọi, nguồn đánh số [1..n], báo cáo Tóm tắt / Các phát hiện / Kết luận
+            W->>LLM: extract (gọi LLM lần 2): rút tối đa 12 phát hiện từ [1..n] và sub_questions
+            alt Extraction hợp lệ
+                LLM-->>W: ExtractionOutput (findings)
+            else Sai hợp đồng (LLMOutputValidationError)
+                LLM-->>W: Output không hợp lệ
+                W->>W: Fallback findings = [], log warning (không gọi lại LLM)
+            end
+            W->>DB: steps += {extract, done, duration_ms}
+            W->>LLM: write (gọi LLM lần 3): nguồn đánh số [1..n] + findings (nếu có), báo cáo Tóm tắt / Các phát hiện / Kết luận
             LLM-->>W: Báo cáo Markdown
+            W->>DB: steps += {write, done, duration_ms}
         end
         W->>W: verify_citations: kiểm 3 tiêu đề, ánh xạ marker [n] sang chunk, thay marker sai bằng nhãn "trích dẫn không hợp lệ"
+        W->>DB: steps += {verify_citations, done, duration_ms}
         W->>DB: Chỉ khi vẫn running và đúng attempt: report_markdown, citations, status = succeeded
         opt Lỗi ở bất kỳ bước nào
             alt Lỗi tạm thời và còn lượt thử trong DB lẫn RQ
@@ -570,7 +590,7 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 | FR-08 | `GET /v1/research` chỉ trả tác vụ của người gọi, phân trang đúng `total`, thứ tự ổn định khi trùng `created_at`, tìm theo câu hỏi không phân biệt hoa thường, `%`/`_` theo nghĩa đen | integration | Đã có (S3-02): `tests/integration/test_research_history_api.py` |
 | NFR-01 | Lấy mẫu ≥ 50 phần tử từ `research_jobs.citations`, chấm tay, mục tiêu ≥ 90% đúng | thủ công | Chưa: Sprint 3 |
 | NFR-02 | 30 câu hỏi có ý chính tham chiếu, LLM-as-judge, 10 mẫu chấm tay, mục tiêu ≥ 70% | eval | Một phần: `eval/run_eval.py`, `eval/datasets/v0/questions.jsonl` (15/30 câu) |
-| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | **Đã đo một phần (ERA-62):** benchmark ingestion PDF 100 trang: Local E5 **34,1 s (đạt ≤ 120 s)**; Gemini **304,6 s (không đạt)** với application-level limiter 80 texts/phút. Kết quả và cách tái lập: [README benchmark](../eval/benchmarks/ingestion/README.md). Locust p95 API và p95 research job vẫn chưa đo; Sprint 3 |
+| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | **Đã đo một phần (ERA-62):** benchmark ingestion PDF 100 trang: Local E5 **34,1 s (đạt ≤ 120 s)**; Gemini **304,6 s (không đạt)** với application-level limiter 80 texts/phút. Kết quả và cách tái lập: [README benchmark](../eval/benchmarks/ingestion/README.md). Locust p95 API và p95 research job vẫn chưa đo; Sprint 3. **Lưu ý (ERA-64B):** luồng mặc định nay gọi LLM 3 lần tuần tự (mỗi lần timeout 45 s), nên p95 research job cần đo lại sau PR này |
 | NFR-04 | Tải cùng file hai lần ra cùng `id`. Lỗi tạm thời 2 lần thì lần 3 thành công, lỗi lần 3 thì `failed`. Worker chết giữa tác vụ thì reconciler phục hồi | integration | Đã có: `test_reconciler.py` (gồm test với worker RQ thật), `test_ingestion_retry.py`, `test_research_worker.py`, test tải trùng trong `test_collections_documents_api.py` |
 | NFR-05 | Như FR-01, FR-07 và các kiểm tra file của FR-02 | integration | Đã có (xem các dòng trên) |
 | NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `steps` có `duration_ms` | integration | Đã có cho research: `test_research_worker.py`. Ingestion chưa có `request_id` (Mục 4.3) |
