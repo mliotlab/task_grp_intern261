@@ -1,7 +1,7 @@
 # Evaluation Harness
 
 Harness gọi Research API, lưu checkpoint và chấm độ bao phủ ý chính. ERA-66B1 bổ sung lượt chấm
-và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. Xuất `citations.csv` thuộc ERA-66B2b.
+và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. ERA-66B2b xuất `citations.csv` để audit.
 
 Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
 
@@ -53,8 +53,9 @@ truyền lại cùng model khi resume. Chạy một tiến trình tại một th
 
 `--max-judges` giới hạn số câu gọi Judge mỗi lượt (mặc định 15 ở live). Mỗi câu có thể dùng tối đa
 hai request khi retry. `--judge-rpm` giới hạn tốc độ tối đa 4 request/phút trong một tiến trình,
-kể cả retry. Khi hết quota ngày, các câu còn lại có report được lưu là `deferred_quota` và có thể
-chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi đã lưu kết quả của một phần số câu.
+kể cả retry. Khi chạm `--max-judges` hoặc hết hạn mức Judge, các câu còn lại có report được lưu là
+`deferred` (lý do cụ thể ghi ở `judge_error`) và có thể chấm tiếp sau. CLI trả mã `2` khi lượt chạy
+còn dở, kể cả khi đã lưu kết quả của một phần số câu.
 
 ## Đọc coverage
 
@@ -62,17 +63,24 @@ chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi
   dataset kỳ vọng trả lời được, không tốn lượt Judge.
 - `end_to_end_coverage` tính trên toàn bộ câu hỏi. Research đã thất bại, đã hủy hoặc report rỗng
   tính 0. Nếu còn câu chưa chấm hoặc chưa biết kết quả research, chỉ số này là `null`.
-- Judge giữ nguyên đoạn trích và lưu `excerpt_verified`. Nếu đoạn trích không khớp báo cáo thì
-  kiểm tra các mục được đếm trong `unverified_excerpt_count` trước khi dùng điểm.
-- `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động.
-  `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng với mẫu chấm tay. Khi chạy chính
-  thức, xác nhận provider và commit thực tế của research worker, dataset và corpus được dùng.
+- Judge giữ nguyên đoạn trích và lưu `excerpt_verified`. Vì `report_coverage` và
+  `end_to_end_coverage` giữ điểm gốc của Judge để đối chiếu audit, `summary.json` xuất thêm
+  `verified_report_coverage` và `verified_end_to_end_coverage` chỉ tính các ý `covered=true` có
+  `excerpt_verified=true`. Luôn kiểm tra `unverified_excerpt_count` trước khi dùng điểm gốc.
+- `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động (gồm
+  `unverified_excerpt_count == 0`). `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng
+  với mẫu chấm tay. Khi chạy chính thức, xác nhận provider và commit thực tế của research worker,
+  dataset và corpus được dùng.
 
 ## Đọc latency p95
 
 `summary.json` có khối `latency_ms`. Mỗi metric gồm `count` (số mẫu hợp lệ) và `p95` (mili giây),
 tính theo nearest-rank. Chỉ lấy job `succeeded` và số đo hữu hạn, không âm. Khi thiếu dữ liệu
-cho một metric, `count` là `0` và `p95` là `null`. Job lỗi và job bị hủy vẫn hiện trong `research_counts`.
+cho một metric, `count` là `0` và `p95` là `null`. Các job không ở trạng thái `succeeded` bị loại
+khỏi mẫu p95 và được đếm theo từng trạng thái trong `latency_ms.excluded_by_status` (đồng thời hiện
+trong `research_counts`). Khi so với ngưỡng 180 s của NFR-03, **phải đọc p95 kèm
+`excluded_by_status`**, vì job `polling_timeout` (quá 600 s) hoặc `failed` vì timeout bị loại khỏi
+mẫu có thể làm p95 thấp hơn thực tế.
 
 | Metric | Khoảng thời gian |
 |---|---|
@@ -84,6 +92,21 @@ cho một metric, `count` là `0` và `p95` là `null`. Job lỗi và job bị h
 
 Các metric phía server chỉ có mẫu khi API cung cấp đủ dữ liệu tương ứng. Số liệu mock dùng để
 kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harness có phạm vi riêng với load test API.
+
+## Xuất citation để chấm tay
+
+```bash
+python -m eval.export --out eval/results/pilot
+```
+
+Mỗi lần marker xuất hiện trong report tạo một dòng `citations.csv` kèm `claim_context` và đoạn
+nguồn. Lệnh đọc report đã lưu. Với lượt live, đặt `EVAL_PASSWORD` cho tài khoản eval đã lưu và
+truyền `--api-url` nếu dùng URL khác localhost mặc định. Mỗi chunk chỉ được fetch một lần.
+Mock xuất đoạn nguồn giả lập offline. Lỗi lấy đoạn nguồn nằm ở cột `source_fetch_error`.
+Nếu `occurrence_warning` có giá trị `escaped_reference_candidate`, xác nhận marker đó khi chấm.
+
+CSV dùng UTF-8 BOM. Ghi kết quả chấm tay vào `supported_manual` và `reviewer_notes`.
+Dùng `--csv-out` để xuất ra file mới nếu `citations.csv` đã tồn tại.
 
 ## Quy tắc an toàn chính
 
@@ -98,6 +121,7 @@ kiểm tra cách tổng hợp. Kết quả lượt chạy tuần tự của harn
 
 ```bash
 pytest -q tests/unit/test_eval_client.py tests/unit/test_eval_runner.py tests/unit/test_eval_judge.py
+pytest -q tests/unit/test_eval_citation_export.py
 pytest -q tests/integration/test_eval_harness_api.py
 ruff check . ../eval && ruff format --check . ../eval
 ```

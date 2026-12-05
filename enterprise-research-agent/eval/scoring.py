@@ -46,6 +46,9 @@ def _score_report(judge: Judge, result: Result, report: str) -> JudgeResult:
     return JudgeResult(
         score_source=judge.mode,
         coverage=sum(item.covered for item in scored) / len(expected),
+        verified_coverage=(
+            sum(item.covered and item.excerpt_verified is True for item in scored) / len(expected)
+        ),
         assessments=scored,
     )
 
@@ -66,7 +69,9 @@ def score_results(
             report.replace("\r\n", "\n").replace("\r", "\n") == CANONICAL_NO_EVIDENCE_REPORT
         ):
             result.judge_status = "rule_scored"
-            result.judge_result = JudgeResult(score_source="rule_canonical_abstention", coverage=0)
+            result.judge_result = JudgeResult(
+                score_source="rule_canonical_abstention", coverage=0, verified_coverage=0
+            )
         else:
             if stopped is None and max_judges is not None and attempted >= max_judges:
                 stopped = "max_judges_reached"
@@ -81,13 +86,25 @@ def score_results(
                 else:
                     result.judge_status = "completed"
             if stopped is not None:
-                result.judge_status, result.judge_error = "deferred_quota", stopped
+                result.judge_status, result.judge_error = "deferred", stopped
         store.save(result)
     return stopped
 
 
+def _verified_item_coverage(judge_result: JudgeResult) -> float:
+    if judge_result.verified_coverage is not None:
+        return judge_result.verified_coverage
+    if not judge_result.assessments:
+        return judge_result.coverage
+    verified_hits = sum(
+        assessment.covered and assessment.excerpt_verified is True
+        for assessment in judge_result.assessments
+    )
+    return verified_hits / len(judge_result.assessments)
+
+
 def coverage_summary(store: RunStore, results: list[Result]) -> dict[str, Any]:
-    scored, terminal_zero = [], 0
+    scored, verified_scored, terminal_zero = [], [], 0
     unverified = 0
     for item in results:
         if item.research_status in {"failed", "cancelled"} or (
@@ -100,6 +117,7 @@ def coverage_summary(store: RunStore, results: list[Result]) -> dict[str, Any]:
             and item.judge_result is not None
         ):
             scored.append(item.judge_result.coverage)
+            verified_scored.append(_verified_item_coverage(item.judge_result))
             unverified += sum(a.excerpt_verified is False for a in item.judge_result.assessments)
 
     config = store.manifest.get("judge_config") or {}
@@ -107,6 +125,8 @@ def coverage_summary(store: RunStore, results: list[Result]) -> dict[str, Any]:
     complete = bool(config) and bool(results) and unknown == 0
     report = mean(scored) if scored else None
     end_to_end = sum(scored) / len(results) if complete else None
+    verified_report = mean(verified_scored) if verified_scored else None
+    verified_end_to_end = sum(verified_scored) / len(results) if complete else None
     automated_pass = None
     if (
         end_to_end is not None
@@ -126,6 +146,8 @@ def coverage_summary(store: RunStore, results: list[Result]) -> dict[str, Any]:
         "coverage": report,
         "report_coverage": report,
         "end_to_end_coverage": end_to_end,
+        "verified_report_coverage": verified_report,
+        "verified_end_to_end_coverage": verified_end_to_end,
         "automated_coverage_passed": automated_pass,
         "nfr02_passed": None,  # Nghiệm thu cần kết quả đối chiếu thủ công ở ERA-67.
     }
