@@ -25,7 +25,10 @@ def load_rows(path: Path) -> list[dict]:
 
 
 def human_sample(rows: list[dict], output: Path) -> None:
-    last = {row["id"]: row for row in sorted(rows, key=lambda r: r["turn"])}
+    cases = defaultdict(list)
+    for row in sorted(rows, key=lambda item: (item["id"], item["turn"])):
+        cases[row["id"]].append(row)
+    last = {case_id: case_rows[-1] for case_id, case_rows in cases.items()}
     groups = defaultdict(list)
     for row in last.values():
         if row.get("answer") and not row.get("error"):
@@ -47,6 +50,7 @@ def human_sample(rows: list[dict], output: Path) -> None:
         "turn",
         "reviewer",
         "fingerprint",
+        "conversation_context",
         "question",
         "reference",
         "answer",
@@ -63,6 +67,11 @@ def human_sample(rows: list[dict], output: Path) -> None:
         writer.writeheader()
         for index, row in enumerate(selected):
             record = {key: row.get(key, "") for key in fields}
+            previous_turns = [item for item in cases[row["id"]] if item["turn"] < row["turn"]]
+            record["conversation_context"] = "\n\n".join(
+                f"Customer: {item.get('question', '')}\nAssistant: {item.get('answer', '')}"
+                for item in previous_turns
+            )
             record.update(
                 reviewer="Khoi" if index < 10 else "Trong",
                 fingerprint=fingerprint(row),
@@ -76,6 +85,8 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
     sources = {(row["id"], str(row["turn"])): fingerprint(row) for row in rows}
     judges = {(row["id"], str(row["turn"])): row for row in judgments}
     compared = []
+    dimension_matches = Counter()
+    dimension_counts = Counter()
     reviewers = Counter()
     seen = set()
     for label in labels:
@@ -102,6 +113,9 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
         if judge["fingerprint"] != label["fingerprint"]:
             raise ValueError("Judge and human reviewed different results")
         compared.append((grade.passed, judge["passed"]))
+        for field in ("correctness", "grounding", "helpfulness"):
+            dimension_counts[field] += 1
+            dimension_matches[field] += getattr(grade, field) == judge["grade"][field]
         reviewers[label["reviewer"]] += 1
     count = len(compared)
     agreement = sum(human == judge for human, judge in compared) / count if count else None
@@ -121,6 +135,17 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
         "reviewers": dict(reviewers),
         "agreement": agreement,
         "cohen_kappa": kappa,
+        "dimension_agreement": {
+            field: {
+                "compared": dimension_counts[field],
+                "exact_agreement": (
+                    dimension_matches[field] / dimension_counts[field]
+                    if dimension_counts[field]
+                    else None
+                ),
+            }
+            for field in ("correctness", "grounding", "helpfulness")
+        },
         "note": "Human versus judge agreement; does not measure inter-human agreement.",
     }
 
@@ -167,12 +192,21 @@ def main() -> None:
             encoding="utf-8",
         )
         scored = [row for row in judgments if row["status"] == "graded"]
+        correctness_2 = sum(row["grade"]["correctness"] == 2 for row in scored)
+        correctness_rate = correctness_2 / len(scored) if scored else None
         summary = {
             "judge_model": args.judge_model,
             "rubric_version": RUBRIC_VERSION,
             "graded": len(scored),
+            "skipped": sum(row["status"] == "skipped" for row in judgments),
             "passed": sum(row["passed"] for row in scored),
-            "errors": len(judgments) - len(scored),
+            "correctness_score_2": correctness_2,
+            "correctness_rate": correctness_rate,
+            "correctness_target": 0.8,
+            "correctness_target_met": correctness_rate is not None and correctness_rate >= 0.8,
+            "grounding_score_2": sum(row["grade"]["grounding"] == 2 for row in scored),
+            "helpfulness_score_2": sum(row["grade"]["helpfulness"] == 2 for row in scored),
+            "errors": sum(row["status"] == "error" for row in judgments),
             "human_calibration": "pending",
         }
         (args.out / "judge_summary.json").write_text(

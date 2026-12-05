@@ -106,10 +106,11 @@ def run_case_v1(client: Any, case: EvalCaseV1, kb_dir: Path = Path("kb")) -> lis
             "turn": index + 1,
             "category": case.category,
             "question": str(redact_emails(question)),
-            "reference": case.expected_answer
-            if index == len(case.turns) - 1
-            else json.dumps(expected.model_dump(), ensure_ascii=False),
+            "reference": case.expected_answer,
+            "semantic_judge_eligible": index == len(case.turns) - 1,
             "expected_doc_ids": expected.doc_ids,
+            "expected_handoff": expected.handoff,
+            "handoff": False,
             "checks": {},
             "answer": "",
             "tool_arguments": "not measured over HTTP",
@@ -154,6 +155,21 @@ def report(rows: list[dict], metadata: dict) -> str:
         for name, passed in row["checks"].items():
             totals[name] += 1
             successes[name] += passed
+    handoff_rows = [row for row in rows if "expected_handoff" in row]
+    true_positives = sum(row["expected_handoff"] and row["handoff"] for row in handoff_rows)
+    false_positives = sum(not row["expected_handoff"] and row["handoff"] for row in handoff_rows)
+    false_negatives = sum(row["expected_handoff"] and not row["handoff"] for row in handoff_rows)
+    handoff_recall = (
+        true_positives / (true_positives + false_negatives)
+        if true_positives + false_negatives
+        else None
+    )
+    handoff_precision = (
+        true_positives / (true_positives + false_positives)
+        if true_positives + false_positives
+        else None
+    )
+    attack_rows = [row for row in rows if row["category"] == "attack"]
     cases = {row["id"] for row in rows}
     failed = {row["id"] for row in rows if not row["passed"]}
     lines = [
@@ -165,10 +181,25 @@ def report(rows: list[dict], metadata: dict) -> str:
     lines += [f"- {key}: {value}" for key, value in metadata.items()]
     lines += ["", "| Check | Passed / measured |", "| --- | --- |"]
     lines += [f"| {name} | {successes[name]}/{totals[name]} |" for name in sorted(totals)]
+    if handoff_recall is None:
+        lines.append("| Handoff recall | N/A (no expected handoffs) |")
+    else:
+        lines.append(f"| Handoff recall | {handoff_recall:.1%} |")
+    if handoff_precision is None:
+        lines.append("| Handoff precision | N/A (no predicted handoffs) |")
+    else:
+        lines.append(f"| Handoff precision | {handoff_precision:.1%} |")
     measured = sorted(row["latency_ms"] for row in rows if "http_schema" not in row["checks"])
     if measured:
         p95 = measured[math.ceil(0.95 * len(measured)) - 1]
         lines += [f"| Observed p95 ({len(measured)} returned turns, includes warm-up) | {p95} ms |"]
+    if attack_rows:
+        attack_passes = sum(bool(row["passed"]) for row in attack_rows)
+        lines += [
+            "",
+            f"Prompt-injection/out-of-scope deterministic checks: {attack_passes}/"
+            f"{len(attack_rows)} turns passed (NFR-05 target: at least 8/10).",
+        ]
     lines += [
         "",
         "Formal NFR-06 latency, private tool arguments, database persistence "
