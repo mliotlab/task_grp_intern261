@@ -1,6 +1,14 @@
-"""Customer chat UI (FR-08). Run: streamlit run services/ui/chat_app.py"""
+"""Customer chat UI entrypoint (FR-08). Run: streamlit run services/ui/chat_app.py"""
 
 from __future__ import annotations
+
+try:
+    from services.ui.app import run_app
+except ModuleNotFoundError:  # pragma: no cover
+    from app import run_app
+
+if __name__ == "__main__":
+    run_app(default_page="chat")
 
 import os
 import uuid

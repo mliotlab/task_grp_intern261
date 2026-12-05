@@ -91,8 +91,9 @@ jobs:
         run: docker compose build
       - name: Smoke test (/health)
         run: |
-          docker compose up -d --wait chat-api order-api
+          docker compose up -d --wait chat-api order-api chat-ui
           curl -fsS http://localhost:8000/health
           curl -fsS http://localhost:8001/health
+          curl -fsS http://localhost:8501/_stcore/health
       - if: always()
         run: docker compose logs && docker compose down -v
