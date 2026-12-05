@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose*.yml", "enterprise-research-agent/.env.example", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
+    paths: ["enterprise-research-agent/backend/**", "enterprise-research-agent/eval/**", "enterprise-research-agent/docs/api/**", "enterprise-research-agent/docker-compose*.yml", "enterprise-research-agent/.env.example", ".github/workflows/era-backend-ci.yml", "ruff.toml"]
   workflow_dispatch:
 
 concurrency:
@@ -36,6 +36,7 @@ jobs:
           filters: |
             relevant:
               - 'enterprise-research-agent/backend/**'
+              - 'enterprise-research-agent/eval/**'
               - 'enterprise-research-agent/docs/api/**'
               - 'enterprise-research-agent/docker-compose*.yml'
               - 'enterprise-research-agent/.env.example'
@@ -74,8 +75,8 @@ jobs:
       - run: pip install -e ".[dev,llm,ingest]"
       - name: Lint
         run: |
-          ruff check .
-          ruff format --check .
+          ruff check . ../eval
+          ruff format --check . ../eval
       - name: Tests + coverage (unit + integration)
         run: pytest --cov --cov-report=term-missing --cov-report=xml
       - name: OpenAPI contract is up to date

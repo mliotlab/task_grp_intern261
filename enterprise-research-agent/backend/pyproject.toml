@@ -34,7 +34,8 @@ ingest = ["pymupdf>=1.24",
   "python-docx>=1.1",
   "lxml>=5",
   "langchain-core>=0.3",
-  "langchain-text-splitters>=0.3",]
+  "langchain-text-splitters>=0.3",
+  "markdown-it-py>=4.3,<5",]
 
 # Local embedding model (pulls PyTorch, several GB). Not installed in the default image.
 embeddings = [

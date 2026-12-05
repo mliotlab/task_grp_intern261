@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -27,6 +27,9 @@ ResearchStatus = Literal[
     "cancelled",
     "polling_timeout",
     "submission_unknown",
+]
+JudgeStatus = Literal[
+    "pending", "completed", "rule_scored", "skipped_no_report", "failed", "deferred_quota"
 ]
 
 
@@ -111,6 +114,36 @@ class Snapshot(BaseModel):
     updated_at: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    processing_ms: float | None = Field(default=None, ge=0)
+
+
+class JudgeAssessment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key_point_index: int = Field(ge=1)
+    covered: bool
+    report_excerpt: str
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+
+    @model_validator(mode="after")
+    def require_excerpt_for_covered_point(self) -> JudgeAssessment:
+        if self.covered and not self.report_excerpt.strip():
+            raise ValueError("A covered key point requires a report excerpt.")
+        return self
+
+
+class JudgeOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    assessments: list[JudgeAssessment] = Field(min_length=1)
+
+
+class ScoredAssessment(JudgeAssessment):
+    excerpt_verified: bool | None = None
+
+
+class JudgeResult(BaseModel):
+    score_source: Literal["mock", "gemini", "rule_canonical_abstention"]
+    coverage: float = Field(ge=0, le=1)
+    assessments: list[ScoredAssessment] = Field(default_factory=list)
 
 
 class Result(BaseModel):
@@ -124,11 +157,12 @@ class Result(BaseModel):
     client_e2e_ms: float | None = None
     server_e2e_ms: float | None = None
     queue_wait_ms: float | None = None
+    server_run_ms: float | None = None
     processing_ms: float | None = None
     resumed_poll: bool = False
-    # ERA-66B performs LLM-as-a-Judge scoring; never default unscored items to 0.
-    judge_status: Literal["pending", "skipped_no_report"] = "pending"
-    judge_result: dict[str, Any] | None = None
+    judge_status: JudgeStatus = "pending"
+    judge_result: JudgeResult | None = None
+    judge_error: str | None = None
 
     @model_validator(mode="after")
     def require_known_job(self) -> Result:

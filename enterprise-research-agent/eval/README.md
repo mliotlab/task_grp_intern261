@@ -1,0 +1,86 @@
+# Evaluation Harness
+
+Harness gọi Research API, lưu checkpoint và chấm độ bao phủ ý chính. ERA-66B1 bổ sung lượt chấm
+và resume riêng cho Judge. Tổng hợp p95 và xuất `citations.csv` thuộc ERA-66B2.
+
+Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
+
+## Chạy offline (mock)
+
+Từ `enterprise-research-agent/`:
+
+```bash
+python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock --limit 3
+```
+
+*(Nếu đang đứng trong `backend/`, chạy trực tiếp `python ../eval/run_eval.py --mode mock --limit 3`; đường dẫn mặc định của dataset và output luôn neo theo `eval/`.)*
+
+Mock dùng Research API giả lập và Judge so khớp văn bản để kiểm tra luồng offline. Chế độ này không
+đo chất lượng thật. Kết quả ghi vào `eval/results/<run-id>/` (đã `.gitignore`): `manifest.json`,
+`results/<question-id>.json`, `summary.json`.
+
+## Chạy live qua Research API
+
+Chuẩn bị tài khoản eval, collection đã ingest xong corpus và đặt `EVAL_PASSWORD` trong shell.
+Để chấm bằng Gemini, đặt thêm `EVAL_JUDGE_API_KEY` hoặc dùng `GEMINI_API_KEY` trong cùng shell.
+`--judge-model` mặc định là `gemini-3.8-flash` theo ADR-0003.
+
+```bash
+python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
+  --email eval@example.com --collection-id <UUID> \
+  --out eval/results/pilot --max-jobs 5 \
+  --model-version gemini-3.5-flash-lite --prompt-version v1
+
+# Tiếp tục chạy phần còn lại (chỉ submit thêm tối đa 5 câu mới)
+python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
+  --email eval@example.com --collection-id <UUID> \
+  --out eval/results/pilot --resume --max-jobs 5 \
+  --model-version gemini-3.5-flash-lite --prompt-version v1
+```
+
+## Thu report trước, chấm sau
+
+Thêm `--skip-judge` khi chạy pha research. Sau đó chấm từ thư mục đã lưu:
+
+```bash
+python -m eval.run_eval --judge-only --resume --out eval/results/pilot --max-judges 5
+```
+
+Lệnh dùng câu hỏi, chế độ mock/live và report trong checkpoint. Chế độ live chỉ cần key của Judge
+cho pha này. Không cần đăng nhập lại Research API hay submit job mới. Judge bỏ qua câu đã chấm và
+khóa model cùng hash của prompt ngay lần chấm đầu tiên. Nếu lúc đầu dùng `--judge-model` tùy chỉnh,
+truyền lại cùng model khi resume. Chạy một tiến trình tại một thời điểm cho mỗi `--out`.
+
+`--max-judges` giới hạn số câu gọi Judge mỗi lượt (mặc định 15 ở live). Mỗi câu có thể dùng tối đa
+hai request khi retry. `--judge-rpm` giới hạn tốc độ tối đa 4 request/phút trong một tiến trình,
+kể cả retry. Khi hết quota ngày, các câu còn lại có report được lưu là `deferred_quota` và có thể
+chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi đã lưu kết quả của một phần số câu.
+
+## Đọc coverage
+
+- `report_coverage` là điểm trung bình trên các câu đã chấm. Báo cáo từ chối chuẩn có điểm 0 cho
+  dataset kỳ vọng trả lời được, không tốn lượt Judge.
+- `end_to_end_coverage` tính trên toàn bộ câu hỏi. Research đã thất bại, đã hủy hoặc report rỗng
+  tính 0. Nếu còn câu chưa chấm hoặc chưa biết kết quả research, chỉ số này là `null`.
+- Judge giữ nguyên đoạn trích và lưu `excerpt_verified`. Nếu đoạn trích không khớp báo cáo thì
+  kiểm tra các mục được đếm trong `unverified_excerpt_count` trước khi dùng điểm.
+- `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động.
+  `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng với mẫu chấm tay. Khi chạy chính
+  thức, xác nhận provider và commit thực tế của research worker, dataset và corpus được dùng.
+
+## Quy tắc an toàn chính
+
+- Validate toàn bộ JSONL trước khi gọi mạng; preflight kiểm tra đủ tài liệu `ready` và không trùng filename.
+- Không ghi đè `--out` nếu thiếu `--resume`; resume đối chiếu fingerprint (dataset, collection, inventory, cấu hình).
+- Dùng collection riêng cho eval. Giữ nguyên danh sách tài liệu và trạng thái xử lý trong suốt lượt chạy, kể cả khi tạm dừng. Nếu thêm, xóa tài liệu hoặc đổi trạng thái xử lý, `--resume` có thể từ chối vì inventory đã thay đổi.
+- Có `job_id` thì chỉ poll tiếp (không gửi lại); timeout/5xx khi POST đánh dấu `submission_unknown` và dừng.
+- Tự dừng gửi câu mới khi gặp `"Gemini daily quota exhausted."` hoặc chạm `--max-jobs`. Lưu ý `--max-jobs` giới hạn **số job** mỗi lượt chạy, không bảo đảm chính xác số request Gemini vì backend worker có thể tự retry.
+- `client_e2e_ms` là thời gian đo từ phía client và để `null` khi poll sau resume. Các chỉ số phía server (`server_e2e_ms`, `queue_wait_ms`, `server_run_ms` = `finished_at − started_at` và `processing_ms` đọc trực tiếp từ API) hiện sẽ là `null` trên `main` cho tới khi ERA-81 (migration `0003`) bổ sung `started_at`, `finished_at` và `processing_ms` (với `created_at ≤ started_at ≤ finished_at`).
+
+## Kiểm thử (từ `backend/`)
+
+```bash
+pytest -q tests/unit/test_eval_client.py tests/unit/test_eval_runner.py tests/unit/test_eval_judge.py
+pytest -q tests/integration/test_eval_harness_api.py
+ruff check . ../eval && ruff format --check . ../eval
+```

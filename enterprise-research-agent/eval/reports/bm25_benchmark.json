@@ -1,0 +1,82 @@
+{
+  "benchmark": "ERA-61 BM25 index reuse",
+  "generated_at": "2026-12-02T15:27:21.171789+00:00",
+  "corpus": {
+    "type": "synthetic",
+    "document_count": 1,
+    "description": "One synthetic technical reference document represented by multiple chunks.",
+    "target_chunk_tokens": 160,
+    "query_source": "eval/datasets/v0/questions.jsonl"
+  },
+  "methodology": {
+    "baseline": "Build BM25 index separately for every query.",
+    "optimized": "Build BM25 index once and reuse for all queries.",
+    "timing": "Median wall-clock time after one warm-up.",
+    "correctness": "Baseline and optimized BM25 rankings and scores must be identical.",
+    "excluded": [
+      "PostgreSQL loading",
+      "Dense retrieval",
+      "Embedding generation",
+      "LLM generation"
+    ]
+  },
+  "results": [
+    {
+      "chunk_count": 30000,
+      "query_count": 1,
+      "candidate_k": 20,
+      "repeats": 3,
+      "baseline": {
+        "index_build_count": 1,
+        "total_bm25_time_ms_median": 10761.591
+      },
+      "optimized": {
+        "index_build_count": 1,
+        "index_build_time_ms_median": 9332.805,
+        "search_time_ms_median": 1225.017,
+        "total_bm25_time_ms_median": 10256.788
+      },
+      "speedup": 1.049,
+      "time_reduction_pct": 4.69,
+      "results_identical": true
+    },
+    {
+      "chunk_count": 30000,
+      "query_count": 5,
+      "candidate_k": 20,
+      "repeats": 3,
+      "baseline": {
+        "index_build_count": 5,
+        "total_bm25_time_ms_median": 66371.282
+      },
+      "optimized": {
+        "index_build_count": 1,
+        "index_build_time_ms_median": 9555.237,
+        "search_time_ms_median": 8075.979,
+        "total_bm25_time_ms_median": 17511.123
+      },
+      "speedup": 3.79,
+      "time_reduction_pct": 73.62,
+      "results_identical": true
+    },
+    {
+      "chunk_count": 30000,
+      "query_count": 15,
+      "candidate_k": 20,
+      "repeats": 3,
+      "baseline": {
+        "index_build_count": 15,
+        "total_bm25_time_ms_median": 124896.57
+      },
+      "optimized": {
+        "index_build_count": 1,
+        "index_build_time_ms_median": 7521.833,
+        "search_time_ms_median": 16849.351,
+        "total_bm25_time_ms_median": 24371.184
+      },
+      "speedup": 5.125,
+      "time_reduction_pct": 80.49,
+      "results_identical": true
+    }
+  ]
+}

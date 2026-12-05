@@ -238,6 +238,22 @@ def test_started_job_is_alive_only_while_its_execution_heartbeat_is_valid(
     assert _status(factory, ResearchJob, dead) == (JobStatus.QUEUED, 1, None)
 
 
+def test_enqueue_replaces_ended_rq_jobs_but_keeps_a_live_one(redis) -> None:
+    connection, _ = redis
+    finished, failed, live = (str(uuid.uuid4()) for _ in range(3))
+    for job_id, status in ((finished, RQJobStatus.FINISHED), (failed, RQJobStatus.FAILED)):
+        _rq_job(redis, "research", job_id, status)
+        connection.expire(f"rq:job:{job_id}", 500)
+    started = _rq_job(redis, "research", live, RQJobStatus.STARTED)
+    with connection.pipeline() as pipe:
+        Execution.create(started, ttl=600, pipeline=pipe, worker_name="worker-x")
+        pipe.execute()
+    for job_id in (finished, failed, live):
+        queue_module.enqueue("research", RESEARCH_PATH, job_id, job_id=job_id)
+    assert [connection.ttl(f"rq:job:{job_id}") for job_id in (finished, failed)] == [-1, -1]
+    assert Job.fetch(live, connection=connection).execution_registry.get_execution_ids() != []
+
+
 def test_rows_locked_by_another_transaction_are_skipped(factory, redis, owner) -> None:
     doc_id = _document(factory, owner, DocumentStatus.PROCESSING, age=800, attempts=1)
     with factory() as holder:
