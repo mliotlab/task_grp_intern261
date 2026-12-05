@@ -159,6 +159,16 @@ sequenceDiagram
   Trường `chunks.section` giới hạn 500 ký tự. Khi heading path vượt giới hạn, parser loại bỏ dần các cấp heading từ ngoài cùng để giữ các cấp sâu nhất có thể. Nếu riêng heading cuối vẫn vượt giới hạn, title được cắt ngắn để bảo đảm section không vượt 500 ký tự. Việc rút gọn metadata không làm mất nội dung tài liệu.
 
 
+**DOCX – Giới hạn dung lượng giải nén:**
+
+Trước khi gọi `python-docx`, ingestion worker mở DOCX bằng `zipfile` và tính tổng dung lượng giải nén được khai báo trong các ZIP entries (`file_size`). Nếu tổng dung lượng vượt quá **200 MiB**, parser từ chối xử lý và ném `ValueError`. Worker xem đây là lỗi vĩnh viễn và chuyển document sang trạng thái `failed`.
+
+API upload cũng thực hiện kiểm tra giới hạn này trước khi enqueue ingestion job và trả HTTP 415 nếu vượt ngưỡng. Cả API và worker sử dụng chung hằng số `MAX_DOCX_UNCOMPRESSED_BYTES` được định nghĩa tại `backend/app/core/limits.py`.
+
+Ngưỡng 200 MiB được chọn để giữ nguyên giới hạn đã áp dụng ở API, đồng thời tránh trường hợp API chấp nhận một DOCX nhưng worker lại từ chối chỉ vì sử dụng ngưỡng thấp hơn.
+
+  **Giới hạn:** Parser hiện chỉ trích xuất nội dung trong paragraphs, chưa hỗ trợ nội dung trong table cells. Vì vậy, văn bản nằm trong bảng sẽ không được đưa vào quá trình chunking và retrieval. Tài liệu chỉ chứa nội dung trong bảng có thể bị đánh dấu `failed` do không tìm thấy văn bản để trích xuất.
+
 **Quy tắc retry (áp dụng cho cả 4.1 và 4.2):** cả hai worker dùng chung một cách làm.
 - **Nhận việc (claim):** khóa dòng (`SELECT … FOR UPDATE`), chỉ nhận bản ghi đang `queued`, tăng `attempts` rồi đặt `processing` / `running`. Bản ghi ở trạng thái khác bị bỏ qua, nên RQ hoặc reconciler gi#ao trùng cũng không chạy hai lần.
 - **Ngân sách thử:** tối đa `1 + JOB_MAX_RETRIES` = 3 lượt, đếm bằng `attempts` trong DB. Worker chỉ cho retry khi còn lượt trong DB **và** `rq.get_current_job().should_retry` đúng.
@@ -376,7 +386,7 @@ Mọi phản hồi không phải 2xx, kể cả lỗi validate của FastAPI và
 | 404 | `not_found` | Tài nguyên không tồn tại hoặc thuộc người khác; route không tồn tại |
 | 409 | `conflict` | Email đã đăng ký; hủy tác vụ đã kết thúc; chạy lại tác vụ không ở trạng thái `failed` |
 | 413 | `payload_too_large` | File lớn hơn `MAX_UPLOAD_MB` (20 MB) |
-| 415 | `unsupported_media_type` | Đuôi khác `.pdf` / `.docx` / `.md`, MIME không hợp với đuôi, hoặc nội dung không đúng loại: PDF hỏng hay có mật khẩu, DOCX không phải gói Word (file `.doc` cũ, mã hóa, có macro, giải nén quá 200 MB), Markdown không phải UTF-8 hoặc có byte nhị phân |
+| 415 | `unsupported_media_type` | Đuôi khác `.pdf` / `.docx` / `.md`, MIME không hợp với đuôi, hoặc nội dung không đúng loại: PDF hỏng hay có mật khẩu, DOCX không phải gói Word (file `.doc` cũ, mã hóa, có macro, tổng dung lượng giải nén vượt quá 200 MiB), Markdown không phải UTF-8 hoặc có byte nhị phân |
 | 422 | `validation_error` | Body, query hoặc path sai kiểu hay vượt giới hạn. Có thêm `details: [{loc, msg, type}]` |
 | 500 | `internal_error` | Lỗi không lường trước. Log ghi kèm `request_id` |
 | 501 | `not_implemented` | Endpoint chưa làm (chỉ có trong giai đoạn scaffold) |
@@ -616,7 +626,8 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 - Frontend lưu token trong `localStorage` và gửi qua header `Authorization`.
 - Đăng nhập sai email hay sai mật khẩu đều trả cùng một lỗi 401.
 - Mọi truy vấn lọc theo `owner_id`. Dữ liệu của người khác trả 404.
-- File: nhận PDF, DOCX, Markdown, tối đa 20 MB. API kiểm đuôi, MIME hợp với đuôi và nội dung thật. PDF: chữ ký `%PDF-`, mở thử, không mã hóa. DOCX: gói zip có phần Word, khai báo đúng loại tài liệu Word (file có macro bị từ chối), tổng dung lượng giải nén ≤ 200 MB để chặn zip bomb. Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
+- File: nhận PDF, DOCX, Markdown, tối đa 20 MB. API kiểm đuôi, MIME hợp với đuôi và nội dung thật. PDF: chữ ký `%PDF-`, mở thử, không mã hóa. DOCX: gói ZIP có phần Word, khai báo đúng loại tài liệu Word (file có macro bị từ chối). API kiểm tra cấu trúc và tổng dung lượng giải nén của các ZIP entries, từ chối file vượt quá **200 MiB** bằng HTTP 415. Ingestion worker tiếp tục kiểm tra tổng `file_size` của các ZIP entries và từ chối archive vượt cùng giới hạn trước khi gọi `python-docx`, nhằm hạn chế ZIP bomb. Cả hai sử dụng chung hằng số `MAX_DOCX_UNCOMPRESSED_BYTES` trong `backend/app/core/limits.py`, bảo đảm chính sách kiểm tra nhất quán giữa API và worker. Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
+Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
 - Research worker kiểm lại quyền sở hữu collection trước khi truy xuất, không chỉ dựa vào kiểm tra ở API.
 - Chỉ dùng tài liệu công khai hoặc dữ liệu giả lập. Không commit `.env`.
 

@@ -1,23 +1,30 @@
-"""Ingestion worker: parse → chunk → embed → index (FR-02, NFR-03, NFR-04)."""
+"""Background tasks for document ingestion: parsing, chunking, embedding, and persistence."""
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from zipfile import BadZipFile, LargeZipFile, ZipFile
 
 import pymupdf
+from docx import Document as DocxDocument
+from docx.opc.exceptions import OpcError
 from langchain_core.documents import Document as LCDocument
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from lxml.etree import XMLSyntaxError
 from markdown_it import MarkdownIt
 from rq import get_current_job
 from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
+from app.core.limits import MAX_DOCX_UNCOMPRESSED_BYTES
 from app.core.logging import job_id_var
 from app.db.session import get_sessionmaker
 from app.models.document import Chunk, Document, DocumentStatus
@@ -52,6 +59,8 @@ def parse_pdf(path: str) -> list[LCDocument]:
 
 
 MAX_SECTION_LENGTH = 500
+
+DOCX_HEADING_PATTERN = re.compile(r"Heading\s*([1-9])", re.IGNORECASE)
 
 
 def _format_section_path(heading_path: list[tuple[int, str]]) -> str:
@@ -152,6 +161,107 @@ def parse_markdown(path: str) -> list[LCDocument]:
     return documents
 
 
+def parse_docx(path: str) -> list[LCDocument]:
+    """Extract DOCX paragraphs into section-level Documents.
+
+    Table-cell content is currently not extracted.
+    """
+    try:
+        with ZipFile(path) as archive:
+            uncompressed_size = sum(info.file_size for info in archive.infolist())
+    except (BadZipFile, LargeZipFile) as exc:
+        raise ValueError("Unable to parse DOCX file.") from exc
+
+    if uncompressed_size > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise ValueError("DOCX uncompressed content exceeds the 20 MiB limit.")
+
+    try:
+        source = DocxDocument(path)
+        paragraphs = source.paragraphs
+
+        if not any(paragraph.text.strip() for paragraph in paragraphs):
+            return []
+
+        headings: list[tuple[int, int, str]] = []
+
+        for index, paragraph in enumerate(paragraphs):
+            title = paragraph.text.strip()
+
+            if not title:
+                continue
+
+            style = paragraph.style
+
+            # Keep the paragraph content, but do not interpret it as a heading.
+            if style is None:
+                continue
+
+            match = DOCX_HEADING_PATTERN.fullmatch(style.style_id or "")
+
+            if match is None:
+                match = DOCX_HEADING_PATTERN.fullmatch(style.name or "")
+
+            if match is not None:
+                level = int(match.group(1))
+                headings.append((index, level, title))
+
+        if not headings:
+            content = "\n".join(paragraph.text for paragraph in paragraphs).strip()
+
+            return [
+                LCDocument(
+                    page_content=content,
+                    metadata={"section": None},
+                )
+            ]
+
+        documents: list[LCDocument] = []
+
+        preamble = "\n".join(paragraph.text for paragraph in paragraphs[: headings[0][0]]).strip()
+
+        if preamble:
+            documents.append(
+                LCDocument(
+                    page_content=preamble,
+                    metadata={"section": None},
+                )
+            )
+
+        heading_path: list[tuple[int, str]] = []
+
+        for index, (start, level, title) in enumerate(headings):
+            end = headings[index + 1][0] if index + 1 < len(headings) else len(paragraphs)
+
+            while heading_path and heading_path[-1][0] >= level:
+                heading_path.pop()
+
+            heading_path.append((level, title))
+
+            section = _format_section_path(heading_path)
+
+            content = "\n".join(paragraph.text for paragraph in paragraphs[start:end]).strip()
+
+            if content:
+                documents.append(
+                    LCDocument(
+                        page_content=content,
+                        metadata={"section": section},
+                    )
+                )
+
+        return documents
+
+    except (
+        BadZipFile,
+        OpcError,
+        KeyError,
+        XMLSyntaxError,
+        ValueError,
+        zlib.error,
+    ) as exc:
+        raise ValueError("Unable to parse DOCX file.") from exc
+
+
 def parse_document(path: str, content_type: str) -> list[LCDocument]:
     """Dispatch document parsing based on its canonical MIME type."""
 
@@ -162,6 +272,9 @@ def parse_document(path: str, content_type: str) -> list[LCDocument]:
 
     if normalized == "text/markdown":
         return parse_markdown(path)
+
+    if normalized == ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"):
+        return parse_docx(path)
 
     raise ValueError(f"Unsupported content type: {content_type}")
 
