@@ -132,9 +132,13 @@ class GeminiJudge:
                     raise JudgeError("Judge API connection interrupted.") from None
             else:
                 try:
-                    return JudgeOutput.model_validate_json(response.text or "")
+                    output = JudgeOutput.model_validate_json(response.text or "")
                 except ValidationError:
                     raise JudgeError("Judge returned invalid or empty structured output.") from None
+                expected = list(range(1, len(question.key_points) + 1))
+                if sorted(item.key_point_index for item in output.assessments) != expected:
+                    raise JudgeError("Judge output must assess each key point exactly once.")
+                return output
         raise JudgeError("Judge retry budget exhausted.")
 
 

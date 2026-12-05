@@ -53,8 +53,9 @@ truyền lại cùng model khi resume. Chạy một tiến trình tại một th
 
 `--max-judges` giới hạn số câu gọi Judge mỗi lượt (mặc định 15 ở live). Mỗi câu có thể dùng tối đa
 hai request khi retry. `--judge-rpm` giới hạn tốc độ tối đa 4 request/phút trong một tiến trình,
-kể cả retry. Khi hết quota ngày, các câu còn lại có report được lưu là `deferred_quota` và có thể
-chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi đã lưu kết quả của một phần số câu.
+kể cả retry. Khi chạm `--max-judges` hoặc hết hạn mức Judge, các câu còn lại có report được lưu là
+`deferred` (lý do cụ thể ghi ở `judge_error`) và có thể chấm tiếp sau. CLI trả mã `2` khi lượt chạy
+còn dở, kể cả khi đã lưu kết quả của một phần số câu.
 
 ## Đọc coverage
 
@@ -62,17 +63,24 @@ chấm tiếp sau. CLI trả mã `2` khi lượt chạy còn dở, kể cả khi
   dataset kỳ vọng trả lời được, không tốn lượt Judge.
 - `end_to_end_coverage` tính trên toàn bộ câu hỏi. Research đã thất bại, đã hủy hoặc report rỗng
   tính 0. Nếu còn câu chưa chấm hoặc chưa biết kết quả research, chỉ số này là `null`.
-- Judge giữ nguyên đoạn trích và lưu `excerpt_verified`. Nếu đoạn trích không khớp báo cáo thì
-  kiểm tra các mục được đếm trong `unverified_excerpt_count` trước khi dùng điểm.
-- `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động.
-  `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng với mẫu chấm tay. Khi chạy chính
-  thức, xác nhận provider và commit thực tế của research worker, dataset và corpus được dùng.
+- Judge giữ nguyên đoạn trích và lưu `excerpt_verified`. Vì `report_coverage` và
+  `end_to_end_coverage` giữ điểm gốc của Judge để đối chiếu audit, `summary.json` xuất thêm
+  `verified_report_coverage` và `verified_end_to_end_coverage` chỉ tính các ý `covered=true` có
+  `excerpt_verified=true`. Luôn kiểm tra `unverified_excerpt_count` trước khi dùng điểm gốc.
+- `automated_coverage_passed` chỉ so với ngưỡng 70% khi lượt live đủ điều kiện chấm tự động (gồm
+  `unverified_excerpt_count == 0`). `nfr02_passed` để `null` cho đến khi nhóm nghiệm thu riêng
+  với mẫu chấm tay. Khi chạy chính thức, xác nhận provider và commit thực tế của research worker,
+  dataset và corpus được dùng.
 
 ## Đọc latency p95
 
 `summary.json` có khối `latency_ms`. Mỗi metric gồm `count` (số mẫu hợp lệ) và `p95` (mili giây),
 tính theo nearest-rank. Chỉ lấy job `succeeded` và số đo hữu hạn, không âm. Khi thiếu dữ liệu
-cho một metric, `count` là `0` và `p95` là `null`. Job lỗi và job bị hủy vẫn hiện trong `research_counts`.
+cho một metric, `count` là `0` và `p95` là `null`. Các job không ở trạng thái `succeeded` bị loại
+khỏi mẫu p95 và được đếm theo từng trạng thái trong `latency_ms.excluded_by_status` (đồng thời hiện
+trong `research_counts`). Khi so với ngưỡng 180 s của NFR-03, **phải đọc p95 kèm
+`excluded_by_status`**, vì job `polling_timeout` (quá 600 s) hoặc `failed` vì timeout bị loại khỏi
+mẫu có thể làm p95 thấp hơn thực tế.
 
 | Metric | Khoảng thời gian |
 |---|---|

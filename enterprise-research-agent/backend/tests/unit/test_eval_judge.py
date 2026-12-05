@@ -104,3 +104,133 @@ def test_bad_output_and_daily_quota_do_not_retry(question, response, error, mess
         GeminiJudge(client).score(question, "Report")
     assert "secret" not in str(caught.value)
     send.assert_called_once()
+
+
+def _judge_response(indices: list[int]) -> SimpleNamespace:
+    return SimpleNamespace(
+        text=JudgeOutput(
+            assessments=[
+                JudgeAssessment(
+                    key_point_index=index,
+                    covered=True,
+                    report_excerpt="Thực thi quyết định truy cập",
+                    reason="Báo cáo có ý này.",
+                )
+                for index in indices
+            ]
+        ).model_dump_json()
+    )
+
+
+@pytest.mark.parametrize("indices", [[1], [1, 1], [1, 3]])
+def test_gemini_rejects_missing_duplicate_or_out_of_range_key_points(indices):
+    two_points = Question(
+        id="q02",
+        question="PEP và PDP thực hiện vai trò gì?",
+        key_points=["PEP thực thi quyết định truy cập", "PDP đưa ra quyết định chính sách"],
+        source_documents=["nist.pdf"],
+    )
+    send = Mock(return_value=_judge_response(indices))
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    with pytest.raises(JudgeError, match="exactly once"):
+        GeminiJudge(client).score(two_points, "Report")
+    send.assert_called_once()
+
+
+def test_gemini_retries_503_once_then_succeeds(question):
+    now, times = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def send(**_request):
+        times.append(now)
+        if len(times) == 1:
+            raise APIError(503, {"error": {"message": "Unavailable"}})
+        return _judge_response([1])
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    judge = GeminiJudge(client, clock=lambda: now, sleep=sleep)
+    assert judge.score(question, "Thực thi quyết định truy cập").assessments[0].covered
+    assert times == [0.0, 15.0]
+
+
+def test_gemini_exhausts_retry_budget_on_consecutive_503(question):
+    now, times = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def send(**_request):
+        times.append(now)
+        raise APIError(503, {"error": {"message": "Unavailable"}})
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    judge = GeminiJudge(client, clock=lambda: now, sleep=sleep)
+    with pytest.raises(JudgeError, match="API request failed"):
+        judge.score(question, "Report")
+    assert times == [0.0, 15.0]
+
+
+def test_gemini_retries_429_with_retry_info_within_limit(question):
+    now, times = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def send(**_request):
+        times.append(now)
+        if len(times) == 1:
+            raise APIError(
+                429,
+                {
+                    "error": {
+                        "details": [
+                            {
+                                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                                "retryDelay": "20s",
+                            }
+                        ]
+                    }
+                },
+            )
+        return _judge_response([1])
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    judge = GeminiJudge(client, clock=lambda: now, sleep=sleep)
+    assert judge.score(question, "Thực thi quyết định truy cập").assessments[0].covered
+    assert times == [0.0, 20.0]
+
+
+def test_gemini_stops_without_retry_when_429_delay_exceeds_30s(question):
+    now, sleeps = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    send = Mock(
+        side_effect=APIError(
+            429,
+            {
+                "error": {
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                            "retryDelay": "35s",
+                        }
+                    ]
+                }
+            },
+        )
+    )
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    judge = GeminiJudge(client, clock=lambda: now, sleep=sleep)
+    with pytest.raises(JudgeQuotaError, match="judge_rate_limit"):
+        judge.score(question, "Report")
+    send.assert_called_once()
+    assert sleeps == []

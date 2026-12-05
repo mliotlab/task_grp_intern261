@@ -7,7 +7,7 @@ import httpx
 import pytest
 from eval.api_client import FakeResearchAPI, SubmissionUnknownError
 from eval.judge import JudgeQuotaError, MockJudge
-from eval.latency import latency_summary, nearest_rank_p95
+from eval.latency import METRICS, latency_summary, nearest_rank_p95
 from eval.prompts import CANONICAL_NO_EVIDENCE_REPORT
 from eval.run_eval import main
 from eval.runner import (
@@ -166,7 +166,7 @@ def test_latency_p95_uses_nearest_rank(samples, expected):
 
 
 def test_latency_summary_keeps_separate_counts_and_excludes_failed_jobs(tmp_path):
-    questions = qs(5)
+    questions = qs(6)
     store = RunStore(tmp_path, {"mode": "live"}, {}, resume=False)
     timings = [
         {"client_e2e_ms": 800, "server_e2e_ms": 600, "server_run_ms": 500, "processing_ms": 450},
@@ -174,6 +174,7 @@ def test_latency_summary_keeps_separate_counts_and_excludes_failed_jobs(tmp_path
         {"client_e2e_ms": 0, "processing_ms": -1},
         {"research_status": "failed", "client_e2e_ms": 99_000, "server_e2e_ms": 99_000},
         {"research_status": "cancelled", "processing_ms": 99_000},
+        {"research_status": "polling_timeout", "client_e2e_ms": 601_000},
     ]
     for question, timing in zip(questions, timings, strict=True):
         result = Result.model_validate(
@@ -182,13 +183,19 @@ def test_latency_summary_keeps_separate_counts_and_excludes_failed_jobs(tmp_path
         store.save(result)
 
     summary = summarize(store, questions, stopped=None)
-    assert summary["research_counts"] == {"succeeded": 3, "failed": 1, "cancelled": 1}
+    assert summary["research_counts"] == {
+        "succeeded": 3,
+        "failed": 1,
+        "cancelled": 1,
+        "polling_timeout": 1,
+    }
     assert summary["latency_ms"] == {
         "client_e2e_ms": {"count": 2, "p95": 800.0},
         "server_e2e_ms": {"count": 2, "p95": 900.0},
         "queue_wait_ms": {"count": 1, "p95": 0.0},
         "server_run_ms": {"count": 2, "p95": 900.0},
         "processing_ms": {"count": 1, "p95": 450.0},
+        "excluded_by_status": {"failed": 1, "cancelled": 1, "polling_timeout": 1},
     }
     assert read_json(tmp_path / "summary.json")["latency_ms"] == summary["latency_ms"]
 
@@ -198,7 +205,9 @@ def test_latency_summary_ignores_nonfinite_samples():
     sample = result.model_copy(
         update={"client_e2e_ms": float("nan"), "server_e2e_ms": float("inf"), "queue_wait_ms": -1}
     )
-    assert all(metric == {"count": 0, "p95": None} for metric in latency_summary([sample]).values())
+    summary = latency_summary([sample])
+    assert all(summary[metric] == {"count": 0, "p95": None} for metric in METRICS)
+    assert summary["excluded_by_status"] == {}
 
 
 def test_cli_mock_offline_and_validation(tmp_path, monkeypatch, capsys):
@@ -230,7 +239,8 @@ def test_judge_only_resumes_checkpoint_without_dataset_or_preflight(tmp_path, mo
     args = ["--judge-only", "--resume", "--out", str(out), "--dataset", str(dataset)]
     assert main([*args, "--max-judges", "1"]) == 2
     summary = read_json(out / "summary.json")
-    assert summary["judge_counts"] == {"completed": 1, "deferred_quota": 1}
+    assert summary["judge_counts"] == {"completed": 1, "deferred": 1}
+    assert read_json(out / "results/q1.json")["judge_error"] == "max_judges_reached"
     assert summary["end_to_end_coverage"] is None and summary["unknown_count"] == 1
     first = read_json(out / "results/q0.json")
     assert main(args) == 0
@@ -252,7 +262,9 @@ def test_judge_scores_available_reports_after_research_hits_its_cap(tmp_path):
     )
     assert summary["stopped_reason"] == "max_jobs_reached"
     assert summary["scored_count"] == 1 and summary["report_coverage"] == 1.0
+    assert summary["verified_report_coverage"] == 1.0
     assert summary["unknown_count"] == 1 and summary["end_to_end_coverage"] is None
+    assert summary["verified_end_to_end_coverage"] is None
 
 
 def test_judge_daily_quota_checkpoints_and_rejects_changed_model(tmp_path):
@@ -263,7 +275,8 @@ def test_judge_daily_quota_checkpoints_and_rejects_changed_model(tmp_path):
     summary = judge_saved_run(store, questions, judge, max_judges=10)
     judge.score.assert_called_once()
     assert summary["judge_stopped_reason"] == "judge_daily_quota"
-    assert summary["judge_counts"] == {"deferred_quota": 2}
+    assert summary["judge_counts"] == {"deferred": 2}
+    assert store.load("q0").judge_error == "judge_daily_quota"
     judge.model = "different-model"
     with pytest.raises(HarnessError, match="configuration changed"):
         judge_saved_run(store, questions, judge, max_judges=10)
@@ -298,6 +311,10 @@ def test_coverage_distinguishes_abstention_terminal_failure_and_unverified_excer
     assert store.load("q2").error == "Research failed."
     assert summary["report_coverage"] == 0.5
     assert summary["end_to_end_coverage"] == pytest.approx(1 / 3)
+    assert summary["verified_report_coverage"] == 0.0
+    assert summary["verified_end_to_end_coverage"] == 0.0
+    assert store.load("q0").judge_result.verified_coverage == 0.0
+    assert store.load("q1").judge_result.verified_coverage == 0.0
     assert summary["unverified_excerpt_count"] == 1
     assert summary["automated_coverage_passed"] is None
 
