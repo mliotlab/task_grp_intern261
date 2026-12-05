@@ -7,15 +7,16 @@ assumed to belong to this worker; ERA-55 recovers abandoned RUNNING jobs.
 from __future__ import annotations
 
 import logging
+import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import httpx
 from google.genai.errors import APIError
 from pydantic import ValidationError
 from rq import get_current_job
 from rq.timeouts import JobTimeoutException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 
 from app.core.config import get_settings
@@ -61,6 +62,10 @@ class ClaimedJob:
     collection_id: uuid.UUID
     owner_id: uuid.UUID
     attempt: int
+    started: float = field(default_factory=time.monotonic, compare=False)
+
+    def elapsed_ms(self) -> int:
+        return round((time.monotonic() - self.started) * 1000)
 
 
 @dataclass(frozen=True)
@@ -90,7 +95,7 @@ def _claim_queued_job(
             if job is None or job.status != JobStatus.QUEUED:
                 return None
             if job.attempts >= max_attempts:
-                job.status = JobStatus.FAILED
+                job.status, job.finished_at = JobStatus.FAILED, func.now()
                 job.error = job.error or "Research attempt budget exhausted."
                 db.commit()
                 return None
@@ -99,6 +104,8 @@ def _claim_queued_job(
             )
             job.status = JobStatus.RUNNING
             job.attempts = claim.attempt
+            if job.started_at is None:
+                job.started_at = func.now()
             job.steps, job.citations, job.report_markdown, job.error = [], [], None, None
             db.commit()
             return claim
@@ -125,6 +132,7 @@ def _claim_queued_job(
                     .values(
                         status=JobStatus.FAILED,
                         error="Research claim failed; no retries available.",
+                        finished_at=func.now(),
                     )
                 )
                 db.commit()
@@ -198,6 +206,9 @@ def _write_failure(
             return False
         job.status, job.error = target, failure.safe_message
         job.report_markdown, job.citations = None, []
+        job.processing_ms += claim.elapsed_ms()
+        if target == JobStatus.FAILED:
+            job.finished_at = func.now()
         if step:
             failed_step = StepOut(name=step, status="failed").model_dump(mode="json")
             job.steps = [item for item in job.steps if item["name"] != step] + [failed_step]
@@ -280,6 +291,8 @@ def _persist_succeeded_result(
                     report_markdown=state.report_markdown,
                     citations=citations,
                     error=None,
+                    processing_ms=ResearchJob.processing_ms + claim.elapsed_ms(),
+                    finished_at=func.now(),
                 )
             )
             db.commit()

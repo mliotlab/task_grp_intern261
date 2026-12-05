@@ -212,6 +212,8 @@ def test_stale_running_job_out_of_attempts_is_failed_not_enqueued(factory, redis
         3,
         "Research job did not finish after 3 attempts.",
     )
+    with factory() as db:
+        assert db.get(ResearchJob, uuid.UUID(job_id)).finished_at is not None
     for row_id in (doc_id, job_id):
         with pytest.raises(NoSuchJobError):
             Job.fetch(row_id, connection=redis[0])

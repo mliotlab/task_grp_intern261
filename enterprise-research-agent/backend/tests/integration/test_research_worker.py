@@ -1,5 +1,6 @@
 """Research worker lifecycle with PostgreSQL, hybrid retrieval, and isolated RQ queues."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from threading import Barrier, BrokenBarrierError
@@ -194,11 +195,44 @@ def test_retry_requires_business_budget_and_rq_context(
 
 def test_permanent_failure_finishes_without_rq_retry(data, monkeypatch):
     rq_context(monkeypatch)
+    change(data, processing_ms=1000)
     monkeypatch.setattr(
         data.adapter, "generate_answer", Mock(side_effect=LLMAPIError("Model rejected."))
     )
     tasks.run_research(str(data.job_id))
-    assert load(data).status == JobStatus.FAILED
+    job = load(data)
+    assert job.status == JobStatus.FAILED
+    assert job.created_at <= job.started_at <= job.finished_at
+    assert job.processing_ms >= 1000
+
+
+def test_timestamps_and_processing_time_span_rq_retries(data, monkeypatch):
+    rq_context(monkeypatch, True)
+    generate = data.adapter.generate_answer
+
+    def slow(outcome):
+        def run(*args, **kwargs):
+            time.sleep(0.05)
+            return outcome(*args, **kwargs)
+
+        return run
+
+    monkeypatch.setattr(
+        data.adapter, "generate_answer", slow(Mock(side_effect=LLMAPIError("x", retryable=True)))
+    )
+    with pytest.raises(tasks.ResearchRetryableError):
+        tasks.run_research(str(data.job_id))
+    first = load(data)
+    assert first.status == JobStatus.QUEUED and first.finished_at is None
+    assert first.started_at >= first.created_at and first.processing_ms >= 50
+
+    monkeypatch.setattr(data.adapter, "generate_answer", slow(generate))
+    tasks.run_research(str(data.job_id))
+    job = load(data)
+    assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+    assert job.started_at == first.started_at and job.finished_at > job.started_at
+    assert job.processing_ms >= first.processing_ms + 50
+    assert job.processing_ms <= (job.finished_at - job.started_at).total_seconds() * 1000 + 50
 
 
 @pytest.mark.parametrize(
@@ -216,6 +250,8 @@ def test_skips_active_terminal_or_exhausted_jobs(data, status, attempts):
     tasks.run_research(str(data.job_id))
     assert load(data).attempts == attempts
     assert load(data).status == (JobStatus.FAILED if status == JobStatus.QUEUED else status)
+    assert (load(data).finished_at is not None) == (status == JobStatus.QUEUED)
+    assert load(data).started_at is None
     data.embedding.assert_not_called()
 
 
@@ -363,6 +399,8 @@ def test_api_cancel_during_run_is_never_overwritten(data, db_client, monkeypatch
     job = load(data)
     assert job.status == JobStatus.CANCELLED and job.attempts == 1
     assert job.report_markdown is None and job.citations == []
+    assert responses[0].json()["finished_at"] is not None
+    assert job.started_at <= job.finished_at and job.processing_ms == 0
     assert [(s["name"], s["status"]) for s in job.steps] == [
         ("plan", "done"),
         ("retrieve", "done"),
@@ -646,15 +684,19 @@ def test_api_retry_reruns_exhausted_job_through_rq(data, db_client, rq_queue, mo
     jobs.append(queue.fetch_job(str(data.job_id)))
     work(queue)
     change(data, attempts=3)
-    assert load(data).status == JobStatus.FAILED
+    failed = load(data)
+    assert failed.status == JobStatus.FAILED and failed.finished_at is not None
 
     monkeypatch.setattr(data.adapter, "generate_answer", generate)
     resp = db_client.post(f"/v1/research/{data.job_id}/retry", headers=owner_headers(data))
     assert resp.status_code == 202 and queue.job_ids == [str(data.job_id)]
     assert queue.connection.ttl(f"rq:job:{data.job_id}") == -1
     assert str(data.job_id) not in FinishedJobRegistry(queue=queue).get_job_ids()
+    assert load(data).finished_at is None
     work(queue)
 
     saved = load(data)
     assert saved.status == JobStatus.SUCCEEDED and saved.attempts == 1 and saved.error is None
+    assert saved.started_at == failed.started_at and saved.finished_at > failed.finished_at
+    assert saved.processing_ms >= failed.processing_ms
     assert saved.citations[0]["chunk_id"] == str(data.chunk_id)

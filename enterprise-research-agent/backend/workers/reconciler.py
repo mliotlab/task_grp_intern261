@@ -127,6 +127,8 @@ def reconcile_target(
                 if row.status == target.running and row.attempts >= max_attempts:
                     row.status = target.failed
                     row.error = f"{target.label} did not finish after {row.attempts} attempts."
+                    if isinstance(row, ResearchJob):
+                        row.finished_at = func.now()
                     report.failed.append(row_id)
                     continue
                 row.status = target.queued
