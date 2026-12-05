@@ -834,6 +834,8 @@ paths:
       tags:
       - research
       summary: Cancel Research
+      description: Cancel a queued or running research job owned by the caller. A
+        running worker stops at the next step boundary and never overwrites the cancellation.
       operationId: cancel_research_v1_research__job_id__cancel_post
       security:
       - HTTPBearer: []
@@ -907,6 +909,8 @@ paths:
       tags:
       - research
       summary: Retry Research
+      description: Run a failed research job owned by the caller again with a fresh
+        attempt budget. Only one of several concurrent retries is accepted and enqueued.
       operationId: retry_research_v1_research__job_id__retry_post
       security:
       - HTTPBearer: []

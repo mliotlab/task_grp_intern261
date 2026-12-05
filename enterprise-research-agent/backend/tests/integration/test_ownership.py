@@ -231,7 +231,7 @@ def test_user_cannot_reach_another_users_data(
     assert bob_docs.json()["total"] == 0
 
 
-def test_unimplemented_routes_never_act_on_another_users_data(
+def test_state_changing_routes_never_act_on_another_users_data(
     db_client: TestClient, migrated_engine: Any, api: SimpleNamespace
 ) -> None:
     _, alice = _register(db_client, "alice@example.com")
@@ -248,7 +248,7 @@ def test_unimplemented_routes_never_act_on_another_users_data(
         db_client.post(f"/v1/research/{job_id}/cancel", headers=bob),
         db_client.post(f"/v1/research/{job_id}/retry", headers=bob),
     ):
-        assert resp.status_code in (404, 501), resp.text
+        _assert_error(resp, 404, "not_found")
 
     with Session(migrated_engine) as db:
         assert db.get(Collection, uuid.UUID(collection["id"])) is not None
