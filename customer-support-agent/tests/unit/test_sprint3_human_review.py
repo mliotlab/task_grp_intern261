@@ -53,12 +53,23 @@ def test_calibration_uses_matching_answers_and_valid_completed_scores():
         for i, row in enumerate(rows)
     ]
     judges = [
-        dict(id=row["id"], turn=1, fingerprint=fingerprint(row), status="graded", passed=True)
+        dict(
+            id=row["id"],
+            turn=1,
+            fingerprint=fingerprint(row),
+            status="graded",
+            grade={"correctness": 2, "grounding": 2, "helpfulness": 1, "reason": "Supported"},
+            passed=True,
+        )
         for row in rows
     ]
     result = calibration(rows, judges, labels)
     assert result["status"] == "complete" and result["agreement"] == 1
     assert result["cohen_kappa"] is None
+    assert all(
+        result["dimension_agreement"][field]["exact_agreement"] == 1
+        for field in ("correctness", "grounding", "helpfulness")
+    )
     labels[0]["fingerprint"] = "stale"
     with pytest.raises(ValueError, match="stale"):
         calibration(rows, judges, labels)
