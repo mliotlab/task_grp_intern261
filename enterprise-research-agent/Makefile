@@ -19,6 +19,16 @@ test: ## Backend unit tests with coverage (+ frontend unit tests)
 test-integration: ## Backend integration tests (needs `make infra`)
 	cd backend && pytest -m integration
 
+NFR_TESTS = tests/unit/test_security.py tests/unit/test_upload_helper.py \
+	$(addprefix tests/integration/,test_ingestion_retry.py test_research_worker.py \
+	test_reconciler.py test_collections_documents_api.py test_auth_api.py test_ownership.py \
+	test_chunks_api.py test_collection_delete_api.py test_research_history_api.py \
+	test_research_cancel_retry_api.py)
+
+.PHONY: verify-nfr
+verify-nfr: ## NFR-04/NFR-05 evidence for the Evaluation Report (needs `make infra`)
+	cd backend && pytest -q $(NFR_TESTS) --junitxml=../eval/reports/nfr04-nfr05-junit.xml
+
 infra: ## Start only PostgreSQL + Redis for local development
 	docker compose up -d postgres redis
 
