@@ -14,6 +14,16 @@ from eval.judge import RUBRIC_VERSION, Grade, fingerprint, judge_record
 from support_agent.llm.compatible import CompatibleLLM
 
 
+def judge_api_key() -> str:
+    """Return the configured judge key, defaulting to a local Ollama placeholder.
+
+    Ollama does not verify bearer tokens, so a non-empty placeholder keeps local
+    runs working with gateways that reject a missing Authorization header.
+    """
+
+    return os.getenv("JUDGE_API_KEY") or "ollama"
+
+
 def load_rows(path: Path) -> list[dict]:
     rows = [
         json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
@@ -181,7 +191,7 @@ def main() -> None:
         if not args.judge_base_url:
             parser.error("--judge-base-url is required with --judge-model")
         llm = CompatibleLLM(
-            args.judge_model, args.judge_base_url, os.getenv("JUDGE_API_KEY"), args.judge_timeout
+            args.judge_model, args.judge_base_url, judge_api_key(), args.judge_timeout
         )
         try:
             judgments = [judge_record(llm, row, args.kb_dir) for row in rows]

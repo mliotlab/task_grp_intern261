@@ -3,7 +3,7 @@ import csv
 import pytest
 
 from eval.judge import fingerprint
-from eval.review import calibration, human_sample
+from eval.review import calibration, human_sample, judge_api_key
 
 
 def records():
@@ -21,6 +21,13 @@ def records():
         )
         for i in range(25)
     ]
+
+
+def test_judge_api_key_defaults_for_local_ollama(monkeypatch):
+    monkeypatch.delenv("JUDGE_API_KEY", raising=False)
+    assert judge_api_key() == "ollama"
+    monkeypatch.setenv("JUDGE_API_KEY", "secret")
+    assert judge_api_key() == "secret"
 
 
 def test_blinded_sample_has_ten_each_and_never_overwrites_labels(tmp_path):
