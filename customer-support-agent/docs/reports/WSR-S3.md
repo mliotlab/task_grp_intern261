@@ -1,7 +1,7 @@
-# WSR-S3 — ShopX Customer Support Agent
+# Weekly Status Report – Sprint 3 (ShopX Customer Support Agent)
 
-Ngày cập nhật: 05/12/2026. Scrum Master / AI Engineer: Khôi. Backend: Trọng.
-Trạng thái: In Progress; chưa đủ bằng chứng để kết luận Sprint 3 đạt Definition of Done.
+Ngày cập nhật: 05/12/2026. Dự án: ShopX Customer Support Agent · Scrum Master: Trần Minh Khôi · Backend: Nguyễn Quốc Trọng.
+Trạng thái: Amber — In Progress; chưa đủ bằng chứng để kết luận Sprint 3 đạt Definition of Done.
 
 ## 1. TL;DR
 
@@ -22,7 +22,7 @@ và [#149](https://github.com/mliotlab/task_grp_intern261/pull/149), session/tra
 [#158](https://github.com/mliotlab/task_grp_intern261/pull/158). Tích hợp E2E, kết quả model thật,
 calibration human–judge, benchmark latency và nghiệm thu mentor vẫn đang chờ.
 
-## 3. Tiến độ theo yêu cầu
+## 3. Tiến độ công việc và yêu cầu
 
 | Yêu cầu | Trạng thái | Bằng chứng / phần còn lại |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ calibration human–judge, benchmark latency và nghiệm thu mentor vẫn đang
 | NFR-07 | AI trace có token/cost/step/tool/retrieval fields; session/cost tracing ở [#150](https://github.com/mliotlab/task_grp_intern261/pull/150) | Xác minh log đầy đủ sau tích hợp backend qua [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
 | NFR-08 | Command, version/hash và hướng dẫn chạy trong [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | Cập nhật commit/model/hash khi có report chính thức |
 
-## 4. Metrics và tiêu chí nghiệm thu
+## 4. Chỉ số và tiêu chí nghiệm thu
 
 | Chỉ số | Hiện có | Tiêu chí / trạng thái |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ cập nhật; prompt injection bị chặn. Luồng E2E mock và evidence backen
   reference sẽ không bị chấm như câu trả lời độc lập.
 - Kết quả mock CI và latency quan sát trong eval không thay thế model evaluation và NFR-06 chính thức.
 
-## 7. Rủi ro và vướng mắc
+## 7. Rủi ro và vấn đề
 
 - Không có model thật / Docker / Ollama trong phiên cập nhật này để tạo kết quả chất lượng và latency mới.
 - Chấm thủ công cần hai người, đủ 20 mẫu, và cần giữ fingerprint khớp giữa human và judge.
@@ -77,14 +77,14 @@ cập nhật; prompt injection bị chặn. Luồng E2E mock và evidence backen
 - Một số PR có lịch sử phụ thuộc; cần retarget theo stack trước khi review độc lập để tránh diff lặp.
 - Chưa có reviewer approval khác thành viên được ghi nhận.
 
-## 8. Bài học / retrospective
+## 8. Bài học từ Retrospective
 
 Quan sát từ đợt review này: kiểm tra định dạng và CI mock chỉ chứng minh các kiểm tra đó chạy qua,
 không chứng minh chất lượng câu trả lời model. Vì vậy report cần tách deterministic checks,
 semantic judge, manual calibration và benchmark latency. Retrospective cuối sprint cần được xác nhận
 cùng nhóm sau khi có kết quả model thật và demo.
 
-## 9. Kế hoạch tiếp theo
+## 9. Kế hoạch sprint tới
 
 1. Push từng nhánh theo stack, cập nhật base PR, chờ CI mới và xin review từ thành viên khác.
 2. Hoàn tất Test Plan và backend/security eval inputs theo #120.
@@ -93,7 +93,7 @@ cùng nhóm sau khi có kết quả model thật và demo.
 5. Chạy benchmark NFR-06 theo protocol #122, ghi phần cứng/model/hash và cập nhật báo cáo.
 6. Demo với mentor, xác nhận acceptance criteria rồi mới chuyển trạng thái Done.
 
-## 10. Hỗ trợ cần từ mentor
+## 10. Cần hỗ trợ từ mentor
 
 - Xác nhận model/judge được phép dùng và protocol benchmark.
 - Cấp môi trường có Docker/Ollama hoặc endpoint được duyệt để chạy eval và latency.
