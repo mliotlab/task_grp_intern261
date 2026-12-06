@@ -1,4 +1,4 @@
-"""Unit tests for Post-Processing v2 Stage 1 (ADR-0005, ROI, baseline eval)."""
+"""Unit tests for Post-Processing v2 (ADR-0005 Stage 1, ADR-0006 Stage 2, ROI, eval)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from shelfmon.config import Settings
 from shelfmon.inference.detector import FakeDetector
 from shelfmon.pipeline import analyze_image
 from shelfmon.postprocess import (
+    GapVerdict,
     PostprocessConfig,
     StoreROI,
     clamp_boxes,
@@ -31,6 +32,7 @@ from shelfmon.postprocess import (
     rescale_boxes,
     row_fill_rate,
     run_postprocess,
+    suppress_lowconf_gaps,
 )
 from shelfmon.postprocess.evaluate_gaps import (
     RectBox,
@@ -46,6 +48,14 @@ from shelfmon.postprocess.evaluate_gaps import (
 )
 from shelfmon.postprocess.evaluate_gaps import (
     main as eval_main,
+)
+from shelfmon.postprocess.stage2_lowconf import lowconf_union_coverage, select_low_conf_boxes
+from shelfmon.postprocess.stage2_verifier import (
+    gap_position_type,
+    judge_gaps,
+    make_gap_crop,
+    margin_scores,
+    visual_context_box,
 )
 from shelfmon.schemas import AnalysisResult, BoundingBox, Gap, ShelfRow
 
@@ -1134,20 +1144,218 @@ def test_stage1_high_recall_v2_defaults_aligned_with_settings() -> None:
         assert c.stage1_rows.framing.shelf_bound_mode == "outer_products"
         assert c.stage1_gaps.gap_width_multiplier == pytest.approx(0.75)
         assert c.stage1_rows.empty_tiers.infer_empty_tiers is False
+        assert c.stage2a_lowconf.enabled is True
+        assert c.stage2a_lowconf.low_conf_min == pytest.approx(0.12)
+
+    # YAML enables Stage 2B by default; Settings keeps Stage 2B opt-in for API/CI safety
+    assert cfg.stage2b_verifier.enabled is True
+    assert cfg_from_settings.stage2b_verifier.enabled is False
+    prompts = cfg.stage2b_verifier.prompts
+    assert len(prompts.group_a_empty_gap) == 4
+    assert len(prompts.group_b_non_shelf) == 4
+    assert len(prompts.group_c_products) == 2
+
+
+# ---------------------------------------------------------------------------
+# Post-Processing v2: config.yaml, Stage 2A, Stage 2B, Runner & Eval guards
+# ---------------------------------------------------------------------------
 
 
 def test_config_yaml_override_and_validation(tmp_path: Path) -> None:
     custom = tmp_path / "custom.yaml"
     custom.write_text(
-        yaml.safe_dump({"stage1_gaps": {"gap_width_multiplier": 1.1}}),
+        yaml.safe_dump(
+            {
+                "stage1_gaps": {"gap_width_multiplier": 1.1},
+                "stage2b_verifier": {"threshold_mode": "split"},
+            }
+        ),
         encoding="utf-8",
     )
     cfg = PostprocessConfig.from_yaml(custom)
     assert cfg.stage1_gaps.gap_width_multiplier == pytest.approx(1.1)
     assert cfg.stage1_gaps.neighbor_count == 5
+    assert cfg.stage2b_verifier.threshold_mode == "split"
+    assert cfg.stage2b_verifier.threshold_global == pytest.approx(2.3887)
 
     with pytest.raises(ValidationError):
         PostprocessConfig(unknown_section={"x": 1})
 
-    over = PostprocessConfig.from_settings(Settings(_env_file=None, conf_threshold=0.5))
+    over = PostprocessConfig.from_settings(
+        Settings(_env_file=None, conf_threshold=0.5, stage2a_enabled=False, stage2b_enabled=True)
+    )
     assert over.stage1_filtering.conf_threshold == pytest.approx(0.5)
+    assert over.stage2a_lowconf.enabled is False
+    assert over.stage2b_verifier.enabled is True
+
+
+def test_stage2a_2d_union_area_resists_thin_vertical_slivers() -> None:
+    """Thin vertically misaligned slivers or overlapping slivers must not falsely drop gaps."""
+    cfg = PostprocessConfig().stage2a_lowconf
+    gap = Gap(row_index=0, x1=100.0, y1=100.0, x2=300.0, y2=200.0)  # area = 200*100 = 20_000
+
+    # Vertical sliver covers 60% width horizontally, but only 20% of gap height (< 0.25 gate)
+    thin_sliver = BoundingBox(x1=110.0, y1=100.0, x2=230.0, y2=120.0, confidence=0.25)
+    cov_thin, n_thin = lowconf_union_coverage(gap, [thin_sliver], cfg)
+    assert n_thin == 0
+    assert cov_thin == 0.0
+
+    # Two overlapping same-tier boxes covering x=[100..155] (27.5% union < 30%)
+    dup_a = BoundingBox(x1=100.0, y1=100.0, x2=155.0, y2=200.0, confidence=0.22)
+    dup_b = BoundingBox(x1=105.0, y1=100.0, x2=155.0, y2=200.0, confidence=0.24)
+    cov_dup, n_dup = lowconf_union_coverage(gap, [dup_a, dup_b], cfg)
+    assert n_dup == 2
+    assert cov_dup == pytest.approx(0.275)
+
+    # Box covering 40% area (>= 0.30) drops the gap; below-floor 0.08 box is ignored
+    full_cov = BoundingBox(x1=120.0, y1=100.0, x2=200.0, y2=200.0, confidence=0.25)
+    noise_box = BoundingBox(x1=100.0, y1=100.0, x2=300.0, y2=200.0, confidence=0.08)
+    selected = select_low_conf_boxes(
+        [noise_box, full_cov, BoundingBox(x1=0, y1=0, x2=10, y2=10, confidence=0.5)],
+        stage1_conf_threshold=0.3802,
+        cfg=cfg,
+    )
+    assert selected == [full_cov]
+    kept, dropped = suppress_lowconf_gaps([gap], selected, cfg)
+    assert kept == []
+    assert dropped == [gap]
+
+
+def test_stage2b_visual_prompt_crop_scoring_and_threshold_modes() -> None:
+    """Verify crop geometry, visual-prompt red outline, margin scoring, and global/split rules."""
+    cfg = PostprocessConfig().stage2b_verifier
+    ctx = visual_context_box((100.0, 100.0, 200.0, 200.0), width=400, height=400, cfg=cfg)
+    # gw=100, gh=100 -> pad = max(45, 15, 24) = 45 -> [55, 55, 245, 245]
+    assert ctx == (55, 55, 245, 245)
+
+    rgb = np.full((400, 400, 3), 200, dtype=np.uint8)
+    gap = Gap(row_index=0, x1=100.0, y1=100.0, x2=200.0, y2=200.0)
+    vp_crop = make_gap_crop(rgb, gap, cfg)
+    assert vp_crop.shape == (190, 190, 3)
+    # Red outline drawn on the gap border inside crop (offset 45)
+    assert tuple(vp_crop[45, 95]) == (255, 0, 0)
+    # Interior center stays background
+    assert tuple(vp_crop[95, 95]) == (200, 200, 200)
+
+    tight_cfg = cfg.model_copy(update={"crop_mode": "tight"})
+    tight_crop = make_gap_crop(rgb, gap, tight_cfg)
+    assert tight_crop.shape == (100, 100, 3)
+    assert np.all(tight_crop == 200)
+
+    logits = np.array([[5.0, 5.0, 5.0, 5.0, 1.0, 1.0, 1.0, 1.0, 2.5, 2.5]], dtype=np.float32)
+    score, a_m, b_m, c_m = margin_scores(logits, cfg)
+    assert a_m[0] == pytest.approx(5.0)
+    assert b_m[0] == pytest.approx(1.0)
+    assert c_m[0] == pytest.approx(2.5)
+    assert score[0] == pytest.approx(2.5)  # 5.0 - max(1.0, 2.5)
+
+    assert (
+        gap_position_type(Gap(row_index=0, x1=0.0, y1=0.0, x2=50.0, y2=50.0), 0.0, 500.0)
+        == "left_edge"
+    )
+    assert (
+        gap_position_type(Gap(row_index=0, x1=450.0, y1=0.0, x2=500.0, y2=50.0), 0.0, 500.0)
+        == "right_edge"
+    )
+    assert (
+        gap_position_type(Gap(row_index=0, x1=100.0, y1=0.0, x2=200.0, y2=50.0), 0.0, 500.0)
+        == "interior"
+    )
+
+    split_cfg = cfg.model_copy(update={"threshold_mode": "split"})
+    verdicts = [GapVerdict(score=3.0, a_mean=5.0, b_mean=1.0, c_mean=2.0)] * 2
+    g_int = Gap(row_index=0, x1=100.0, y1=0.0, x2=200.0, y2=50.0)
+    g_edge = Gap(row_index=0, x1=450.0, y1=0.0, x2=500.0, y2=50.0)
+    judged = judge_gaps([g_int, g_edge], verdicts, ["interior", "right_edge"], split_cfg)
+    assert judged[0].keep is True  # 3.0 >= 2.209
+    assert judged[1].keep is False  # 3.0 < 4.445
+
+
+class _StubVerifier:
+    """Deterministic Stage 2B verifier stub: keeps gaps whose x1 < 450, drops others."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.last_timing = {"crop_ms": 0.4, "gpu_ms": 1.1, "n_crops": 0.0}
+
+    def verify(
+        self,
+        image: np.ndarray,
+        gaps: list[Gap],
+        position_types: list[str],
+    ) -> list[GapVerdict]:
+        self.calls += 1
+        self.last_timing["n_crops"] = float(len(gaps))
+        return [
+            GapVerdict(
+                score=4.0 if g.x1 < 450.0 else 0.5,
+                a_mean=5.0 if g.x1 < 450.0 else 1.5,
+                b_mean=1.0,
+                c_mean=1.0,
+            )
+            for g in gaps
+        ]
+
+
+def test_runner_full_v2_trace_and_pure_bbox_bypass() -> None:
+    """Stage 1 -> 2A -> 2B trace with mock verifier, plus graceful Stage 2B skip when image=None."""
+    # Single row [0, 1000]: boxes at [0..100], [300..400], [600..700], [900..1000]
+    # Stage 1 emits 3 gaps: [100..300], [400..600], [700..900]
+    high_boxes = _make_row_boxes(
+        100, 200, [(0, 100), (300, 400), (600, 700), (900, 1000)], conf=0.9
+    )
+    # Low-conf box (conf=0.22) covers gap [400..600] completely -> dropped by Stage 2A
+    low_box = BoundingBox(x1=410, y1=100, x2=590, y2=200, confidence=0.22)
+
+    # Pure-bbox mode (image=None): Stage 2B skipped silently even though enabled in config
+    out_bbox = run_postprocess([*high_boxes, low_box], image_width=1000, image_height=300)
+    assert len(out_bbox.stage1_gaps) == 3
+    assert len(out_bbox.stage2a_dropped) == 1
+    assert out_bbox.stage2a_dropped[0].x1 == pytest.approx(400.0)
+    assert out_bbox.stage2b_dropped == []
+    assert len(out_bbox.gaps) == 2
+
+    # Full v2 mode with image + stub verifier: [700..900] dropped by Stage 2B, [100..300] kept
+    img = np.zeros((300, 1000, 3), dtype=np.uint8)
+    stub = _StubVerifier()
+    out_full = run_postprocess(
+        [*high_boxes, low_box], image_width=1000, image_height=300, image=img, verifier=stub
+    )
+    assert stub.calls == 1
+    assert len(out_full.stage1_gaps) == 3
+    assert len(out_full.stage2a_dropped) == 1
+    assert len(out_full.stage2b_dropped) == 1
+    assert out_full.stage2b_dropped[0].x1 == pytest.approx(700.0)
+    assert [(g.x1, g.x2) for g in out_full.gaps] == [(100.0, 300.0)]
+    assert [(g.x1, g.x2) for g in out_full.rows[0].gaps] == [(100.0, 300.0)]
+    assert len(out_full.stage2b_scores) == 2
+    assert set(out_full.timings_ms) >= {"stage1_ms", "stage2a_ms", "stage2b_ms", "total_ms"}
+
+
+def test_pipeline_single_yolo_pass_feeds_stage2a_and_stage2b() -> None:
+    """analyze_image runs detector once at low_conf_min and passes image + verifier to v2."""
+
+    class _SpyDetector(FakeDetector):
+        def __init__(self, boxes: list[BoundingBox]) -> None:
+            super().__init__(boxes=boxes, version="spy-v2")
+            self.seen_conf: float | None = None
+
+        def detect(self, image: np.ndarray, conf: float = 0.25) -> list[BoundingBox]:
+            self.seen_conf = conf
+            return [b for b in self._boxes if b.confidence >= conf]
+
+    boxes = [
+        *_make_row_boxes(100, 200, [(0, 100), (300, 400), (600, 700), (900, 1000)], conf=0.9),
+        BoundingBox(x1=410, y1=100, x2=590, y2=200, confidence=0.20),
+    ]
+    detector = _SpyDetector(boxes)
+    stub = _StubVerifier()
+    settings = Settings(_env_file=None, stage2a_enabled=True, stage2b_enabled=True)
+    img = np.zeros((300, 1000, 3), dtype=np.uint8)
+    result = analyze_image(
+        img, store_id="S002", detector=detector, settings=settings, verifier=stub
+    )
+
+    assert detector.seen_conf == pytest.approx(0.12)
+    assert stub.calls == 1
+    assert [(g.x1, g.x2) for g in result.gaps] == [(100.0, 300.0)]

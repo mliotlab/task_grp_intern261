@@ -27,10 +27,10 @@ class Settings(BaseSettings):
     device: str = "cpu"
     imgsz: int = 1024
 
-    # Post-processing v2 (FR-03, FR-04, ADR-0005): tunables live in ``postprocess_config_path``.
-    # The fields below only *override* the YAML when explicitly set via the environment / .env;
-    # ``conf_threshold``, ``gap_width_multiplier`` and ``fill_rate_alert_threshold`` default to the
-    # YAML values (read-only info for the API).
+    # Post-processing v2 (FR-03, FR-04): every tunable lives in ``postprocess_config_path``
+    # (ADR-0005 Stage 1, ADR-0006 Stage 2). The fields below only *override* the YAML when they are
+    # explicitly set via the environment / .env; ``conf_threshold``, ``gap_width_multiplier`` and
+    # ``fill_rate_alert_threshold`` default to the YAML values (read-only info for the API).
     postprocess_config_path: Path = Path("shelfmon/postprocess/config.yaml")
     conf_threshold: float = Field(
         default_factory=lambda: _yaml_default("stage1_filtering", "conf_threshold"), ge=0, le=1
@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     tilt_max_deg: float | None = Field(None, gt=0)
     infer_empty_tiers: bool | None = None
     empty_tier_kv: float | None = Field(None, gt=0)
+
+    # Stage 2 switches (always applied on top of the YAML ``enabled`` flags).
+    # Stage 2B (SigLIP2, ~1.5 GB download) is opt-in for the API / CI.
+    stage2a_enabled: bool = True
+    stage2b_enabled: bool = False
 
     # Input validation (FR-01, FR-06)
     max_upload_mb: int = 10

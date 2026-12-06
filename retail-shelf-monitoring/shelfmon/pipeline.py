@@ -10,6 +10,7 @@ import numpy as np
 from shelfmon.config import Settings
 from shelfmon.inference.detector import Detector
 from shelfmon.postprocess import (
+    GapVerifier,
     PostprocessConfig,
     StoreROI,
     rescale_boxes,
@@ -40,8 +41,14 @@ def analyze_image(
     *,
     roi: StoreROI | None = None,
     postprocess_config: PostprocessConfig | None = None,
+    verifier: GapVerifier | None = None,
 ) -> AnalysisResult:
-    """Run full single-image shelf analysis returning boxes in original-image pixel coordinates."""
+    """Run full single-image shelf analysis returning boxes in original-image pixel coordinates.
+
+    One YOLO inference feeds all stages: the detector runs at the lowest confidence any stage
+    needs (Stage 2A keeps low-confidence boxes), and Stage 1 re-filters at its own threshold.
+    Stage 2B (SigLIP2) runs only when enabled in the config and receives the original image.
+    """
     orig_h, orig_w = image.shape[:2]
     timer = StepTimer()
     cfg = postprocess_config or PostprocessConfig.from_settings(settings)
@@ -51,7 +58,10 @@ def analyze_image(
         resized_h, resized_w = resized.shape[:2]
 
     with timer.step("inference"):
-        raw_boxes = detector.detect(resized, conf=cfg.stage1_filtering.conf_threshold)
+        detect_conf = cfg.stage1_filtering.conf_threshold
+        if cfg.stage2a_lowconf.enabled:
+            detect_conf = min(detect_conf, cfg.stage2a_lowconf.low_conf_min)
+        raw_boxes = detector.detect(resized, conf=detect_conf)
 
     with timer.step("postprocess"):
         boxes = rescale_boxes(
@@ -66,6 +76,8 @@ def analyze_image(
             image_height=float(orig_h),
             config=cfg,
             roi=roi,
+            image=image,
+            verifier=verifier,
         )
 
     return AnalysisResult(

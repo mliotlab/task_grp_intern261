@@ -2,7 +2,7 @@
 
 ``config.yaml`` is the single source of truth for every parameter: the Pydantic models below
 declare *no* numeric defaults, so ``PostprocessConfig()`` can never drift from the YAML file.
-Stage 1 follows ADR-0005.
+Stage 1 follows ADR-0005; Stage 2A / 2B follow ADR-0006.
 """
 
 from __future__ import annotations
@@ -213,6 +213,45 @@ class Stage1GapsConfig(_Section):
     dedup_iou_x: float
 
 
+# --- [5] stage2a_lowconf ----------------------------------------------------------------------
+class Stage2ALowConfConfig(_Section):
+    enabled: bool
+    low_conf_min: float
+    gate_box_v_overlap: float
+    gate_gap_v_overlap: float
+    max_union_area_cov: float
+
+
+# --- [6] stage2b_verifier ---------------------------------------------------------------------
+class PromptsConfig(_Section):
+    group_a_empty_gap: list[str]
+    group_b_non_shelf: list[str]
+    group_c_products: list[str]
+
+    def flat(self) -> list[str]:
+        """All prompts in A, B, C order (the order of the precomputed text embeddings)."""
+        return [*self.group_a_empty_gap, *self.group_b_non_shelf, *self.group_c_products]
+
+
+class Stage2BVerifierConfig(_Section):
+    enabled: bool
+    model_id: str
+    device: Literal["auto", "cuda", "cpu"]
+    crop_mode: Literal["visual_prompt", "tight"]
+    context_pad_ratio: float
+    context_min_pad_ratio: float
+    context_min_pad_px: float
+    visual_prompt_color_rgb: tuple[int, int, int]
+    visual_prompt_thickness_divisor: int
+    max_text_length: int
+    score_mode: Literal["margin_A_vs_BC_mean"]
+    threshold_mode: Literal["global", "split"]
+    threshold_global: float
+    threshold_interior: float
+    threshold_edge: float
+    prompts: PromptsConfig
+
+
 # --- [7] fill_rate_and_alert ------------------------------------------------------------------
 class FillRateAlertConfig(_Section):
     fill_rate_alert_threshold: float
@@ -253,7 +292,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 class PostprocessConfig(BaseModel):
-    """Complete post-processing v2 Stage 1 configuration; sections mirror ``config.yaml``.
+    """Complete post-processing v2 configuration; sections follow ``config.yaml`` order.
 
     ``PostprocessConfig()`` loads ``config.yaml``. Keyword overrides (dicts or section models)
     are deep-merged over those defaults, so ``PostprocessConfig(stage1_filtering={"conf_threshold":
@@ -266,6 +305,8 @@ class PostprocessConfig(BaseModel):
     stage1_stack_consolidation: Stage1StackConfig
     stage1_rows: Stage1RowsConfig
     stage1_gaps: Stage1GapsConfig
+    stage2a_lowconf: Stage2ALowConfConfig
+    stage2b_verifier: Stage2BVerifierConfig
     fill_rate_and_alert: FillRateAlertConfig
     evaluation: EvaluationConfig
 
@@ -301,7 +342,7 @@ class PostprocessConfig(BaseModel):
         """Load ``settings.postprocess_config_path`` then apply the runtime ``Settings`` overrides.
 
         Tunables (``conf_threshold`` etc.) override the YAML only when explicitly set via the
-        environment / init kwargs.
+        environment / init kwargs; ``stage2a_enabled`` / ``stage2b_enabled`` always apply.
         """
         path = Path(settings.postprocess_config_path)
         if path.exists():
@@ -324,17 +365,19 @@ class PostprocessConfig(BaseModel):
             "fill_rate_and_alert": {
                 "fill_rate_alert_threshold": pick("fill_rate_alert_threshold"),
             },
-            "stage1_rows": {
-                "tilt": {
-                    "mode": pick("tilt_mode"),
-                    "deadband_deg": pick("tilt_deadband_deg"),
-                    "max_deg": pick("tilt_max_deg"),
-                },
-                "framing": {"shelf_bound_mode": pick("shelf_bound_mode")},
-                "empty_tiers": {
-                    "infer_empty_tiers": pick("infer_empty_tiers"),
-                    "kv": pick("empty_tier_kv"),
-                },
+            "stage2a_lowconf": {"enabled": settings.stage2a_enabled},
+            "stage2b_verifier": {"enabled": settings.stage2b_enabled},
+        }
+        overrides["stage1_rows"] = {
+            "tilt": {
+                "mode": pick("tilt_mode"),
+                "deadband_deg": pick("tilt_deadband_deg"),
+                "max_deg": pick("tilt_max_deg"),
+            },
+            "framing": {"shelf_bound_mode": pick("shelf_bound_mode")},
+            "empty_tiers": {
+                "infer_empty_tiers": pick("infer_empty_tiers"),
+                "kv": pick("empty_tier_kv"),
             },
         }
         cleaned = _drop_none(overrides)
@@ -401,8 +444,22 @@ class ShelfGeometry:
 
 
 @dataclass
+class Stage2BScore:
+    """Stage 2B verdict for one gap (``score`` is the ``margin_A_vs_BC_mean`` logit margin)."""
+
+    gap: Gap
+    score: float
+    a_mean: float
+    b_mean: float
+    c_mean: float
+    position_type: str
+    threshold: float
+    keep: bool
+
+
+@dataclass
 class PostprocessOutput:
-    """Complete output of Stage 1 post-processing."""
+    """Complete output of the post-processing pipeline (Stage 1 -> 2A -> 2B)."""
 
     boxes: list[BoundingBox]
     rows: list[ShelfRow]
@@ -411,5 +468,9 @@ class PostprocessOutput:
     alert: bool
     alert_reason: AlertReason | None
     geometry: ShelfGeometry
+    # Trace (debug / evaluation only; the public API schemas are unchanged)
     stage1_gaps: list[Gap] = field(default_factory=list)
+    stage2a_dropped: list[Gap] = field(default_factory=list)
+    stage2b_dropped: list[Gap] = field(default_factory=list)
+    stage2b_scores: list[Stage2BScore] = field(default_factory=list)
     timings_ms: dict[str, float] = field(default_factory=dict)
