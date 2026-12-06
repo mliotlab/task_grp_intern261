@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from services.chat_api.main import create_app, get_orchestrator
 from support_agent.config import get_settings
+from support_agent.llm.base import Message
 from support_agent.storage.sessions import SQLiteSessionStore, resolve_sessions_db_path
 from support_agent.tracing import TurnTrace, estimate_cost_usd
 
@@ -131,3 +132,26 @@ def test_chat_api_persists_session_and_logs_cost_without_email_leak(
     finally:
         get_orchestrator.cache_clear()
         get_settings.cache_clear()
+
+
+def test_sqlite_session_long_history_sql_window(tmp_path: Path) -> None:
+    store = SQLiteSessionStore(tmp_path / "long_sessions.db")
+    for i in range(1, 51):
+        store.append_turn("sess-long", f"User {i}", f"Assistant {i}")
+    # Append an extra assistant follow-up on the final turn
+    store.append("sess-long", Message("assistant", "Follow-up 50"))
+
+    recent = store.get_recent_turns("sess-long", max_turns=3)
+    assert [m["content"] for m in recent] == [
+        "User 48",
+        "Assistant 48",
+        "User 49",
+        "Assistant 49",
+        "User 50",
+        "Assistant 50",
+        "Follow-up 50",
+    ]
+    # Single-turn window and oversized window both behave consistently
+    last_one = store.history("sess-long", max_turns=1)
+    assert [m.content for m in last_one] == ["User 50", "Assistant 50", "Follow-up 50"]
+    assert len(store.history("sess-long", max_turns=60)) == 101

@@ -29,6 +29,11 @@ CREATE INDEX IF NOT EXISTS idx_session_messages_session_id
     ON session_messages (session_id, id)
 """
 
+_CREATE_ROLE_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_session_messages_session_role_id
+    ON session_messages (session_id, role, id)
+"""
+
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
@@ -48,6 +53,7 @@ class SQLiteSessionStore:
         with self._connect() as conn:
             conn.execute(_CREATE_TABLE_SQL)
             conn.execute(_CREATE_INDEX_SQL)
+            conn.execute(_CREATE_ROLE_INDEX_SQL)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -67,15 +73,34 @@ class SQLiteSessionStore:
         if max_turns <= 0:
             return []
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT role, content FROM session_messages WHERE session_id = ? ORDER BY id ASC",
-                (session_id,),
-            ).fetchall()
-        msgs = [Message(row["role"], row["content"]) for row in rows]
-        user_idx = [i for i, m in enumerate(msgs) if m.role == "user"]
-        if len(user_idx) <= max_turns:
-            return msgs
-        return msgs[user_idx[-max_turns] :]
+            cutoff = conn.execute(
+                """
+                SELECT id FROM session_messages
+                WHERE session_id = ? AND role = 'user'
+                ORDER BY id DESC
+                LIMIT 1 OFFSET ?
+                """,
+                (session_id, max_turns - 1),
+            ).fetchone()
+            if cutoff is not None:
+                rows = conn.execute(
+                    """
+                    SELECT role, content FROM session_messages
+                    WHERE session_id = ? AND id >= ?
+                    ORDER BY id ASC
+                    """,
+                    (session_id, int(cutoff["id"])),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT role, content FROM session_messages
+                    WHERE session_id = ?
+                    ORDER BY id ASC
+                    """,
+                    (session_id,),
+                ).fetchall()
+        return [Message(row["role"], row["content"]) for row in rows]
 
     def get_recent_turns(self, session_id: str, max_turns: int) -> list[dict[str, str]]:
         """Return recent history as plain role/content dicts for prompt injection."""
