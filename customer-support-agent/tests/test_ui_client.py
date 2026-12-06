@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import runpy
+import sys
+import types
+from pathlib import Path
 
 import httpx
 import pytest
@@ -73,3 +77,27 @@ def test_api_client_error_handling() -> None:
     with pytest.raises(ApiClientError) as net_exc:
         client.send_chat("sess-1", "Hi")
     assert net_exc.value.status_code is None
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected_page"),
+    [
+        ("chat_app.py", "chat"),
+        ("admin_app.py", "admin"),
+    ],
+)
+def test_ui_entrypoints_only_delegate_to_run_app(
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    expected_page: str,
+) -> None:
+    called: list[str] = []
+    fake_app = types.ModuleType("app")
+    fake_app.run_app = lambda default_page="chat": called.append(default_page)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app", fake_app)
+    monkeypatch.setitem(sys.modules, "services.ui.app", fake_app)
+
+    script_path = Path(__file__).resolve().parent.parent / "services" / "ui" / filename
+    runpy.run_path(str(script_path), run_name="__main__")
+
+    assert called == [expected_page]
