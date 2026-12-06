@@ -6,34 +6,38 @@ Trạng thái: In Progress; chưa đủ bằng chứng để kết luận Sprint
 ## 1. TL;DR
 
 Phần AI có dataset v1 gồm 60 case / 65 lượt, 10 case tấn công, orchestrator có ticket/handoff,
-eval runner, semantic judge và công cụ human review. Các PR #186–#192 vẫn cần được xem theo
-chuỗi phụ thuộc và lấy approval khác thành viên. Những chỉnh sửa vừa thực hiện còn cần được
-push và chạy lại CI. Chưa có kết quả mới từ model thật, 20 nhãn human, hay benchmark NFR-06;
-không đánh dấu Sprint 3 là Done.
+eval runner, semantic judge và công cụ human review. Các PR #186–#192 được xếp theo chuỗi phụ
+thuộc; một số nhận xét review còn cần xử lý và vẫn cần approval từ thành viên khác. CI xanh trên
+các head đã được review, nhưng cần chạy lại sau các commit sửa mới. Chưa có kết quả mới từ model
+thật, 20 nhãn human, hay benchmark NFR-06; không đánh dấu Sprint 3 là Done.
 
 ## 2. Mục tiêu sprint và kết quả
 
 Mục tiêu là hoàn tất các luồng support bắt buộc, tích hợp ticket/handoff/session, đo chất lượng
 trên dataset và nộp báo cáo có thể tái lập. Phần AI đã chuẩn bị orchestration, citation checks,
-eval v1, judge và quy trình review. Việc tích hợp SQLite/UI, kết quả model thật, calibration
-human–judge, benchmark latency và nghiệm thu mentor vẫn đang chờ.
+eval v1, judge và quy trình review. Backend ticket được theo dõi ở [#147](https://github.com/mliotlab/task_grp_intern261/pull/147)
+và [#149](https://github.com/mliotlab/task_grp_intern261/pull/149), session/tracing ở
+[#150](https://github.com/mliotlab/task_grp_intern261/pull/150), Chat/Admin UI ở
+[#156](https://github.com/mliotlab/task_grp_intern261/pull/156), và Test Plan ở
+[#158](https://github.com/mliotlab/task_grp_intern261/pull/158). Tích hợp E2E, kết quả model thật,
+calibration human–judge, benchmark latency và nghiệm thu mentor vẫn đang chờ.
 
 ## 3. Tiến độ theo yêu cầu
 
 | Yêu cầu | Trạng thái | Bằng chứng / phần còn lại |
 | --- | --- | --- |
 | FR-01–FR-04 | Đã có phần API/RAG/order trong code hiện hành | Kiểm tra lại các luồng tích hợp trên stack đã merge |
-| FR-05–FR-06 | AI orchestration và gateway đã chuẩn bị | Xác minh ghi ticket/handoff sau DB commit qua [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
-| FR-07 | Phần AI hỗ trợ history | SQLite session/cost tracing và E2E thuộc [#118](https://github.com/mliotlab/task_grp_intern261/issues/118), [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
-| FR-08 | Chưa nghiệm thu | Chat/Admin UI thuộc [#119](https://github.com/mliotlab/task_grp_intern261/issues/119) |
-| NFR-01 | Có 60 case / 65 lượt và judge | Cần model run, 20 mẫu chấm tay và correctness ≥80% |
-| NFR-02 | Có citation/source checks | Cần đo tỷ lệ citation đúng tài liệu ≥90% bằng kết quả thật |
-| NFR-03 | Có xác minh order, ticket contract và privacy checks | Cần kết quả tool/args ≥90% và không có order privacy leak qua integration |
-| NFR-04 | Runner báo recall và precision handoff | Chưa có kết quả; mục tiêu recall ≥90% |
-| NFR-05 | Có 10 case injection/out-of-scope | Chưa đo trên model thật; mục tiêu ít nhất 8/10 đúng |
+| FR-05–FR-06 | AI orchestration và mutation safety có trong [#190](https://github.com/mliotlab/task_grp_intern261/pull/190) và [#192](https://github.com/mliotlab/task_grp_intern261/pull/192); backend ticket persistence được theo dõi ở [#147](https://github.com/mliotlab/task_grp_intern261/pull/147) và [#149](https://github.com/mliotlab/task_grp_intern261/pull/149) | Chưa nghiệm thu luồng ghi ticket/handoff sau DB commit; cần evidence tích hợp trong [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
+| FR-07 | AI session memory ở [#191](https://github.com/mliotlab/task_grp_intern261/pull/191); SQLite session history và cost tracing ở [#150](https://github.com/mliotlab/task_grp_intern261/pull/150) | Chờ xác minh cross-session và E2E trong [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
+| FR-08 | Chat/Admin UI được theo dõi ở [#156](https://github.com/mliotlab/task_grp_intern261/pull/156) | Chưa nghiệm thu demo và tích hợp E2E |
+| NFR-01 | Dataset/judge ở [#187](https://github.com/mliotlab/task_grp_intern261/pull/187), human review ở [#186](https://github.com/mliotlab/task_grp_intern261/pull/186), report ở [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | Cần model run, 20 mẫu chấm tay và correctness ≥80% |
+| NFR-02 | Citation/source checks trong [#192](https://github.com/mliotlab/task_grp_intern261/pull/192), report trong [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | Cần đo tỷ lệ citation đúng tài liệu ≥90% bằng kết quả thật |
+| NFR-03 | Order, ticket contract và privacy checks trong [#190](https://github.com/mliotlab/task_grp_intern261/pull/190) và [#192](https://github.com/mliotlab/task_grp_intern261/pull/192) | Cần kết quả tool/args ≥90% và không có order privacy leak qua integration |
+| NFR-04 | Handoff recall/precision được báo bởi [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | Chưa có kết quả; mục tiêu recall ≥90% |
+| NFR-05 | 10 case injection/out-of-scope trong dataset [#187](https://github.com/mliotlab/task_grp_intern261/pull/187) | Chưa đo trên model thật; mục tiêu ít nhất 8/10 đúng |
 | NFR-06 | Chưa nghiệm thu | Benchmark 5 warm-up + 50 lượt thuộc [#122](https://github.com/mliotlab/task_grp_intern261/issues/122), p95 ≤6 giây |
-| NFR-07 | AI trace có token/cost/step/tool/retrieval fields | Xác minh log đầy đủ sau tích hợp backend qua #118/#121 |
-| NFR-08 | Có command, version/hash và hướng dẫn chạy | Cập nhật commit/model/hash khi có report chính thức |
+| NFR-07 | AI trace có token/cost/step/tool/retrieval fields; session/cost tracing ở [#150](https://github.com/mliotlab/task_grp_intern261/pull/150) | Xác minh log đầy đủ sau tích hợp backend qua [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) |
+| NFR-08 | Command, version/hash và hướng dẫn chạy trong [#188](https://github.com/mliotlab/task_grp_intern261/pull/188) | Cập nhật commit/model/hash khi có report chính thức |
 
 ## 4. Metrics và tiêu chí nghiệm thu
 
@@ -69,7 +73,7 @@ cập nhật; prompt injection bị chặn. Luồng E2E mock và evidence backen
 
 - Không có model thật / Docker / Ollama trong phiên cập nhật này để tạo kết quả chất lượng và latency mới.
 - Chấm thủ công cần hai người, đủ 20 mẫu, và cần giữ fingerprint khớp giữa human và judge.
-- Backend persistence, session isolation, concurrency, UI và Test Plan thuộc các issue/PR phối hợp #117–#122.
+- Backend persistence, session isolation, UI và Test Plan được theo dõi ở [#147](https://github.com/mliotlab/task_grp_intern261/pull/147), [#149](https://github.com/mliotlab/task_grp_intern261/pull/149), [#150](https://github.com/mliotlab/task_grp_intern261/pull/150), [#156](https://github.com/mliotlab/task_grp_intern261/pull/156), [#158](https://github.com/mliotlab/task_grp_intern261/pull/158) và issue tích hợp [#121](https://github.com/mliotlab/task_grp_intern261/issues/121); chưa ghi nhận nghiệm thu E2E trong báo cáo này.
 - Một số PR có lịch sử phụ thuộc; cần retarget theo stack trước khi review độc lập để tránh diff lặp.
 - Chưa có reviewer approval khác thành viên được ghi nhận.
 
@@ -84,7 +88,7 @@ cùng nhóm sau khi có kết quả model thật và demo.
 
 1. Push từng nhánh theo stack, cập nhật base PR, chờ CI mới và xin review từ thành viên khác.
 2. Hoàn tất Test Plan và backend/security eval inputs theo #120.
-3. Tích hợp SQLite ticket/session, UI và 4 luồng E2E theo #117–#121.
+3. Tích hợp SQLite ticket/session, UI và 4 luồng E2E theo [#147](https://github.com/mliotlab/task_grp_intern261/pull/147), [#149](https://github.com/mliotlab/task_grp_intern261/pull/149), [#150](https://github.com/mliotlab/task_grp_intern261/pull/150), [#156](https://github.com/mliotlab/task_grp_intern261/pull/156) và issue [#121](https://github.com/mliotlab/task_grp_intern261/issues/121).
 4. Chạy 60 case với model được duyệt, hoàn thành 20 human labels, phân tích ít nhất 5 lỗi thực tế.
 5. Chạy benchmark NFR-06 theo protocol #122, ghi phần cứng/model/hash và cập nhật báo cáo.
 6. Demo với mentor, xác nhận acceptance criteria rồi mới chuyển trạng thái Done.
