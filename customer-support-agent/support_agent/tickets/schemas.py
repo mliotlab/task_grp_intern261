@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TicketCategory(StrEnum):
@@ -29,6 +29,7 @@ class TicketStatus(StrEnum):
 
 
 class TicketCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     session_id: str = Field(min_length=1, max_length=128)
     category: TicketCategory = TicketCategory.OTHER
     summary: str = Field(min_length=10, max_length=1000)
