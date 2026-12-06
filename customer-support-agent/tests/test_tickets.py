@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,7 @@ from support_agent.tickets import (
     TicketCreate,
     TicketNotFoundError,
     TicketPriority,
+    TicketRecord,
     TicketRepository,
     TicketService,
     TicketStatus,
@@ -168,3 +171,51 @@ def test_env_path_resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         assert created.ticket_id == "TK-000001"
     finally:
         get_ticket_service.cache_clear()
+
+
+def test_concurrent_idempotent_retries_return_single_ticket(
+    ticket_service: TicketService,
+) -> None:
+    workers = 8
+    barrier = threading.Barrier(workers)
+
+    def _create(idx: int) -> TicketRecord:
+        barrier.wait()
+        return ticket_service.create_ticket(
+            TicketCreate(
+                session_id="sess-race",
+                category=TicketCategory.SHIPPING,
+                summary=f"Concurrent retry attempt {idx} for delayed order.",
+                idempotency_key="idem-concurrent-001",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_create, range(workers)))
+
+    assert {rec.ticket_id for rec in results} == {"TK-000001"}
+    assert len(ticket_service.list_tickets()) == 1
+
+
+def test_concurrent_distinct_ticket_creations_assign_unique_ids(
+    ticket_service: TicketService,
+) -> None:
+    workers = 10
+    barrier = threading.Barrier(workers)
+
+    def _create(idx: int) -> TicketRecord:
+        barrier.wait()
+        return ticket_service.create_ticket(
+            TicketCreate(
+                session_id=f"sess-par-{idx}",
+                category=TicketCategory.SHIPPING,
+                summary=f"Parallel ticket creation request number {idx}.",
+            )
+        )
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_create, range(workers)))
+
+    ticket_ids = {rec.ticket_id for rec in results}
+    assert ticket_ids == {f"TK-{i:06d}" for i in range(1, workers + 1)}
+    assert len(ticket_service.list_tickets()) == workers

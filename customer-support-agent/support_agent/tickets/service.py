@@ -33,11 +33,6 @@ class TicketService:
         self._repo = repository
 
     def create_ticket(self, payload: TicketCreate) -> TicketRecord:
-        if payload.idempotency_key:
-            existing = self._repo.find_by_idempotency_key(payload.idempotency_key)
-            if existing is not None:
-                return existing
-
         priority = payload.priority
         conv_summary = (
             payload.conversation_summary.strip() if payload.conversation_summary else None
@@ -48,9 +43,7 @@ class TicketService:
             priority = TicketPriority.HIGH
 
         now = _utc_now_iso()
-        ticket_id = f"TK-{self._repo.next_sequence():06d}"
-        record = TicketRecord(
-            ticket_id=ticket_id,
+        return self._repo.create_atomic(
             session_id=payload.session_id,
             category=payload.category,
             summary=payload.summary.strip(),
@@ -62,7 +55,6 @@ class TicketService:
             created_at=now,
             updated_at=now,
         )
-        return self._repo.insert(record)
 
     def create_handoff_ticket(
         self,
