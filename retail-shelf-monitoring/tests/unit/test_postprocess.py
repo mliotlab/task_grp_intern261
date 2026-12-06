@@ -37,6 +37,8 @@ from shelfmon.postprocess import (
 from shelfmon.postprocess.evaluate_gaps import (
     RectBox,
     analyze_errors,
+    assert_not_test_split,
+    compute_config_hash,
     evaluate_dataset,
     horizontal_iou_1d,
     load_coco_gap_annotations,
@@ -575,10 +577,10 @@ def test_row_aligned_matcher_greedy_one_to_one_prefers_higher_iou_x() -> None:
 
 
 def test_evaluate_gaps_end_to_end_cli_and_visuals(tmp_path: Path) -> None:
-    """Exercise dataset loading, evaluation, error analysis, visuals, and CLI report output."""
+    """Exercise dataset loading, evaluation, error analysis, visuals, and v2 CLI run dir."""
     labels_dir = tmp_path / "labels"
     images_dir = tmp_path / "images"
-    vis_dir = tmp_path / "vis"
+    out_dir = tmp_path / "runs"
     labels_dir.mkdir()
     images_dir.mkdir()
 
@@ -587,13 +589,13 @@ def test_evaluate_gaps_end_to_end_cli_and_visuals(tmp_path: Path) -> None:
     cv2.imwrite(str(images_dir / "val_syn.jpg"), img)
 
     yolo_lines = [
-        "0 0.05 0.30 0.10 0.20",  # [0, 100]
-        "0 0.15 0.30 0.10 0.20",  # [100, 200]
-        "0 0.25 0.30 0.10 0.20",  # [200, 300]
-        "0 0.65 0.30 0.10 0.20",  # [600, 700]
-        "0 0.75 0.30 0.10 0.20",  # [700, 800]
-        "0 0.85 0.30 0.10 0.20",  # [800, 900]
-        "0 0.95 0.30 0.10 0.20",  # [900, 1000]
+        "0 0.05 0.30 0.10 0.20",
+        "0 0.15 0.30 0.10 0.20",
+        "0 0.25 0.30 0.10 0.20",
+        "0 0.65 0.30 0.10 0.20",
+        "0 0.75 0.30 0.10 0.20",
+        "0 0.85 0.30 0.10 0.20",
+        "0 0.95 0.30 0.10 0.20",
     ]
     (labels_dir / "val_syn.txt").write_text("\n".join(yolo_lines) + "\n", encoding="utf-8")
 
@@ -631,12 +633,12 @@ def test_evaluate_gaps_end_to_end_cli_and_visuals(tmp_path: Path) -> None:
     md = render_markdown_report(summary, errs, coco_json=coco_path, labels_dir=labels_dir)
     assert "val_syn.jpg" in md
     assert "PASS" in md
+    assert "Key Engineering Findings" not in md
 
+    vis_dir = tmp_path / "vis_direct"
     assert save_diagnostic_visuals(summary, images_dir, vis_dir) == 1
     assert (vis_dir / "val_syn_eval.jpg").exists()
 
-    out_md = tmp_path / "report.md"
-    out_json = tmp_path / "report.json"
     rc = eval_main(
         [
             "--coco-json",
@@ -645,17 +647,24 @@ def test_evaluate_gaps_end_to_end_cli_and_visuals(tmp_path: Path) -> None:
             str(labels_dir),
             "--images-dir",
             str(images_dir),
-            "--out-md",
-            str(out_md),
-            "--out-json",
-            str(out_json),
-            "--save-vis-dir",
-            str(vis_dir),
+            "--out-dir",
+            str(out_dir),
+            "--run-name",
+            "syn",
+            "--no-stage2b",
+            "--save-vis",
         ]
     )
     assert rc == 0
-    assert out_md.exists()
-    assert json.loads(out_json.read_text(encoding="utf-8"))["default_metrics"]["tp"] == 1
+    run_dirs = list(out_dir.iterdir())
+    assert len(run_dirs) == 1
+    run_dir = run_dirs[0]
+    assert (run_dir / "report.md").exists()
+    assert (run_dir / "config_used.yaml").exists()
+    assert (run_dir / "vis" / "val_syn_eval.jpg").exists()
+    payload = json.loads((run_dir / "results.json").read_text(encoding="utf-8"))
+    assert payload["final_metrics"]["tp"] == 1
+    assert [st["name"] for st in payload["stage_progression"]] == ["Stage 1", "+ Stage 2A"]
 
 
 def test_filter_by_confidence_keeps_exact_boundary() -> None:
@@ -664,6 +673,112 @@ def test_filter_by_confidence_keeps_exact_boundary() -> None:
         BoundingBox(x1=0, y1=0, x2=10, y2=10, confidence=0.25),
     ]
     assert len(filter_by_confidence(boxes, 0.25)) == 1
+
+
+def test_load_yolo_product_boxes_supports_optional_confidence_column(tmp_path: Path) -> None:
+    """5-column GT defaults to conf=1.0; 6-column predictions preserve per-box confidence."""
+    label_file = tmp_path / "sample.txt"
+    label_file.write_text(
+        "0 0.20 0.50 0.10 0.20\n0 0.50 0.50 0.10 0.20 0.725000\n0 0.80 0.50 0.10 0.20 0.180000\n",
+        encoding="utf-8",
+    )
+    boxes = load_yolo_product_boxes(label_file, image_width=1000, image_height=500)
+    assert len(boxes) == 3
+    assert boxes[0].confidence == pytest.approx(1.0)
+    assert boxes[1].confidence == pytest.approx(0.725)
+    assert boxes[2].confidence == pytest.approx(0.18)
+
+
+def test_evaluate_gaps_cli_isolated_config_dirs_and_stage2a_toggle(tmp_path: Path) -> None:
+    """Different configs write separate hashed run folders without overwriting each other."""
+    labels_dir = tmp_path / "preds"
+    images_dir = tmp_path / "images"
+    out_dir = tmp_path / "runs"
+    labels_dir.mkdir()
+    images_dir.mkdir()
+
+    # Row with 3 high-conf boxes left, 1 low-conf (0.20) middle, 3 high-conf boxes right
+    yolo_lines = [
+        "0 0.05 0.30 0.10 0.20 0.90",
+        "0 0.15 0.30 0.10 0.20 0.88",
+        "0 0.25 0.30 0.10 0.20 0.85",
+        "0 0.45 0.30 0.10 0.20 0.20",  # dropped by Stage 1, caught by Stage 2A
+        "0 0.65 0.30 0.10 0.20 0.87",
+        "0 0.75 0.30 0.10 0.20 0.89",
+        "0 0.85 0.30 0.10 0.20 0.91",
+    ]
+    (labels_dir / "val_conf.txt").write_text("\n".join(yolo_lines) + "\n", encoding="utf-8")
+
+    coco = {
+        "categories": [{"id": 1, "name": "gap"}],
+        "images": [
+            {
+                "id": 0,
+                "file_name": "val_conf.rf.jpg",
+                "width": 1000,
+                "height": 500,
+                "extra": {"name": "val_conf.jpg"},
+            }
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 0, "category_id": 1, "bbox": [300.0, 90.0, 300.0, 120.0]}
+        ],
+    }
+    coco_path = tmp_path / "ann.json"
+    coco_path.write_text(json.dumps(coco), encoding="utf-8")
+
+    cfg_low_path = tmp_path / "cfg_low.yaml"
+    cfg_low_path.write_text(
+        yaml.safe_dump({"stage1_filtering": {"conf_threshold": 0.15}}), encoding="utf-8"
+    )
+    cfg_high_path = tmp_path / "cfg_high.yaml"
+    cfg_high_path.write_text(
+        yaml.safe_dump({"stage1_filtering": {"conf_threshold": 0.38}}), encoding="utf-8"
+    )
+
+    assert (
+        eval_main(
+            [
+                "--config",
+                str(cfg_low_path),
+                "--coco-json",
+                str(coco_path),
+                "--labels-dir",
+                str(labels_dir),
+                "--out-dir",
+                str(out_dir),
+                "--run-name",
+                "exp",
+                "--stage1-only",
+            ]
+        )
+        == 0
+    )
+    assert (
+        eval_main(
+            [
+                "--config",
+                str(cfg_high_path),
+                "--coco-json",
+                str(coco_path),
+                "--labels-dir",
+                str(labels_dir),
+                "--out-dir",
+                str(out_dir),
+                "--run-name",
+                "exp",
+                "--stage1-only",
+            ]
+        )
+        == 0
+    )
+
+    run_dirs = sorted(out_dir.iterdir())
+    assert len(run_dirs) == 2
+    results = [json.loads((d / "results.json").read_text(encoding="utf-8")) for d in run_dirs]
+    by_conf = {r["config"]["stage1_filtering"]["conf_threshold"]: r for r in results}
+    assert by_conf[0.15]["final_metrics"]["tp"] == 0
+    assert by_conf[0.38]["final_metrics"]["tp"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1359,3 +1474,79 @@ def test_pipeline_single_yolo_pass_feeds_stage2a_and_stage2b() -> None:
     assert detector.seen_conf == pytest.approx(0.12)
     assert stub.calls == 1
     assert [(g.x1, g.x2) for g in result.gaps] == [(100.0, 300.0)]
+
+
+def test_evaluate_gaps_rejects_test_split_and_hashes_configs(tmp_path: Path) -> None:
+    """Test-split paths are rejected; config hashes differ whenever parameters change."""
+    with pytest.raises(ValueError, match="test split"):
+        assert_not_test_split(Path("data/gap_eval/roboflow_v4/test/_annotations.coco.json"))
+    with pytest.raises(ValueError, match="test split"):
+        assert_not_test_split(Path("data/sku110k_subset/labels/test"))
+
+    # pytest tmp_path containing 'test_' in parent folder name must remain allowed
+    assert_not_test_split(tmp_path / "ann.json")
+
+    c1 = PostprocessConfig()
+    c2 = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 0.85})
+    assert compute_config_hash(c1) != compute_config_hash(c2)
+
+
+def test_evaluate_dataset_stage2b_progression_and_report_format(tmp_path: Path) -> None:
+    """Full Stage 1 -> 2A -> 2B evaluation produces progression + runtime tables without prose."""
+    labels_dir = tmp_path / "labels"
+    images_dir = tmp_path / "images"
+    labels_dir.mkdir()
+    images_dir.mkdir()
+    cv2.imwrite(str(images_dir / "val_full.jpg"), np.full((300, 1000, 3), 200, dtype=np.uint8))
+
+    # 4 high-conf boxes -> gaps [100..300], [400..600], [700..900]
+    # 1 low-conf box covering [400..600] -> Stage 2A drops [400..600]
+    # Stub verifier keeps [100..300] (GT!) and drops [700..900] (FP!)
+    yolo_lines = [
+        "0 0.05 0.50 0.10 0.333333 0.90",
+        "0 0.35 0.50 0.10 0.333333 0.90",
+        "0 0.65 0.50 0.10 0.333333 0.90",
+        "0 0.95 0.50 0.10 0.333333 0.90",
+        "0 0.50 0.50 0.18 0.333333 0.22",
+    ]
+    (labels_dir / "val_full.txt").write_text("\n".join(yolo_lines) + "\n", encoding="utf-8")
+    coco = {
+        "categories": [{"id": 1, "name": "gap"}],
+        "images": [
+            {
+                "id": 0,
+                "file_name": "val_full.rf.jpg",
+                "width": 1000,
+                "height": 300,
+                "extra": {"name": "val_full.jpg"},
+            }
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 0, "category_id": 1, "bbox": [100.0, 100.0, 200.0, 100.0]}
+        ],
+    }
+    coco_path = tmp_path / "ann.json"
+    coco_path.write_text(json.dumps(coco), encoding="utf-8")
+
+    samples = load_coco_gap_annotations(coco_path)
+    cfg = PostprocessConfig()
+    summary = evaluate_dataset(
+        samples, labels_dir, cfg, images_dir=images_dir, verifier=_StubVerifier(), keep_outputs=True
+    )
+    assert [st.name for st in summary.stage_progression] == ["Stage 1", "+ Stage 2A", "+ Stage 2B"]
+    assert [(st.pred, st.tp, st.fp) for st in summary.stage_progression] == [
+        (3, 1, 2),
+        (2, 1, 1),
+        (1, 1, 0),
+    ]
+    errs = analyze_errors(summary)
+    md = render_markdown_report(
+        summary, errs, coco_json=coco_path, labels_dir=labels_dir, run_name="stub_v2"
+    )
+    assert "## 1. Stage Progression" in md
+    assert "## 2. Error Breakdown" in md
+    assert "## 3. Per-Image Results" in md
+    assert "## 4. Runtime & Resources" in md
+    assert "Stage Filter Drops" in md
+    for forbidden in ("Key Engineering Findings", "ADR-0003 §1", "Naive ADR", "v1 center_y"):
+        assert forbidden not in md

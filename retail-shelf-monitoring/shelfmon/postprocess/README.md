@@ -1,58 +1,88 @@
-# `shelfmon/postprocess` — Shelf Geometry, Gap Detection & Fill Rate
+# `shelfmon/postprocess` — Post-Processing v2
 
-Pure-Python + NumPy post-processing stage (no model weights, no DB/network I/O). Implements [ADR-0003](../../docs/adr/0003-post-processing-rule.md) (shelf/row geometry & Store ROI) and [ADR-0002](../../docs/adr/0002-gap-detection-rule.md) (local-width gap detection, fill rates, and NFR-02 evaluation).
+## 1. Overview
 
-## File Map
+Post-Processing v2 implements a two-stage cascade over raw detector boxes: **Stage 1** ([ADR-0005](../../docs/adr/0005-two-stage-gap-detection-v2.md)) performs high-recall pure-bbox tier localization (`y2_lines`, `linear_y` perspective slope) or `StoreROI` bypass and local-width gap proposal; **Stage 2** ([ADR-0006](../../docs/adr/0006-stage2-gap-verification.md)) suppresses covered proposals via low-confidence 2D union area (**2A**) and filters residual false positives with a zero-shot SigLIP2 visual-prompt context judge (**2B**). All thresholds and prompts live in [`config.yaml`](config.yaml), while public API schemas (`shelfmon/schemas.py`) and `StoreROI` (`FR-10`) stay unchanged. Pure-bbox runs (Stage 1 / Stage 2A) require no ML weights or network/file I/O.
 
-| File | Responsibility | Algorithm / Spec |
-|---|---|---|
-| `runner.py` | End-to-end pure orchestrator (`run_postprocess`) connecting filtering → ROI/rule geometry → gap detection → cross-row guard & deduplication → fill rates & alert reason. | ADR-0002 + ADR-0003 |
-| `types.py` | `PostprocessConfig` (all tunable thresholds + `from_settings`), internal geometry carriers (`RowRegion`, `ShelfGeometry`), and `PostprocessOutput`. Keeps per-row `[x1, x2]` bounds internal so API `ShelfRow` JSON stays unchanged. | DESIGN.md §3, §5 |
-| `filtering.py` | `filter_by_confidence`, `clamp_boxes` (to `[0, W] × [0, H]`), `rescale_boxes` (resized → original pixels), and `filter_geometric_outliers` (drops tiny price-tag slivers / degenerate boxes without enforcing a hard `min_boxes_per_row`). | ADR-0003 §1, DESIGN.md §3 |
-| `rows.py` | Rule-based no-ROI shelf localization (`estimate_shelf_rows`, `group_into_rows`): aspect-aware vertical stack consolidation, `center_y` or `dbscan_1d` clustering + vertical-overlap merging, 2-pass tilt estimation (`|θ| < 1.5°` deadband) & deskewing, per-row horizontal framing (`neighbor_median` / `outer_products` / `row_extent` / `image_width`), and periodic-pitch `Δy` empty-tier inference. | ADR-0003 §2–§4 |
-| `roi.py` | Fixed-camera `StoreROI` (`shelf_bbox` rect or 4-vertex polygon + `row_lines` horizontal or slanted dividers). When configured for a `store_id`, skips heuristic clustering/deskew/empty-tier inference and assigns boxes directly to all `N` ROI tiers. | ADR-0003 §5 (FR-10) |
-| `gaps.py` | `merge_intervals` and `find_gaps`: clips/merges occupied `x`-intervals per row, selects 4–5 nearest **original** unmerged boxes around each free span (balanced left/right for interior, nearest for edges, shelf-median fallback for 1-box rows), flags spans `> k × local_median_width`, and emits full-width gaps for empty tiers. | ADR-0002 §1–§2 |
-| `fill_rate.py` | `row_fill_rate` (merged occupied width / effective row width, `0.0` for empty rows) and `image_fill_rate` (arithmetic mean across all rows, `0.0` when `0` rows). | ADR-0002 §3 |
-| `visualize.py` | In-memory `draw_annotations` (FR-02): renders green product boxes, red semi-transparent gaps (`α = 0.35`), optional shelf polygon, row fill rates, and top-left HUD/alert banner on a copy of the original image. | DESIGN.md §3, FR-02 |
-| `evaluate_gaps.py` | Offline NFR-02 validation harness: Row-Aligned 1D Horizontal IoU (`>= 0.5`) + Vertical Overlap (`>= 0.5`) greedy 1-to-1 matcher, Roboflow COCO & SKU-110K YOLO loaders, error breakdown, ablation sweep, diagnostic overlay renderer, and Markdown/JSON report generator. | ADR-0002 §4 |
-| `eval_report_valid.md` | Latest validation & ablation report on the 30-image Roboflow v3 `valid` split using oracle SKU-110K `val` product labels (held-out `test` split is untouched). | ADR-0002 §4 |
+## 2. Dependency & Data Flow
 
-## Algorithm Summary (Rule-Based No-ROI Mode)
-
-1. **Filter & clamp:** Drop boxes `< conf_threshold`, clamp to `[0, W] × [0, H]`, and remove extreme size outliers once `>= outlier_min_boxes` detections exist.
-2. **Row localization & deskewing:**
-   - Merge directly stacked same-column boxes into atomic stack units so multi-layer flat packs (e.g., stacked toothpaste boxes) stay on one physical tier.
-   - Cluster vertically (`center_y` or `dbscan_1d`) and merge vertically overlapping sub-rows (`row_v_merge_threshold`) to prevent short products next to tall bottles from spawning ghost sub-rows.
-   - Fit median row-centerline slope across rows with `>= 4` units; if `1.5° <= |θ| <= 20°`, deskew with a 2-pass refinement and re-cluster in `(x', y')`.
-   - Compute per-row horizontal bounds `[row_x1, row_x2]` clamped to `[0, W]` using `shelf_bound_mode`:
-     - `neighbor_median` *(default)*: median left/right extent of `[r-1, r, r+1]` (preserves single-row edge gaps while resisting multi-row posters / offset adjacent bays).
-     - `outer_products`: ADR-0003 global parallelogram `[min x1', max x2']` mapped per row.
-     - `row_extent`: interior-only (`[min x1, max x2]` of each row; highest precision without Store ROI, skips edge gaps).
-     - `image_width`: full `[0, W]`.
-   - Infer sandwiched empty middle tiers only when both clearance `Δy > empty_tier_kv × H_ref` and center pitch `Δc >= 1.75 × pitch_ref` (40th-percentile shelf pitch).
-3. **Gap detection & occupancy guards:**
-   - Detect candidate free spans per row (`gap_width > gap_width_multiplier × local_median_width`).
-   - Suppress any candidate span heavily covered (`>= 30%` width) by vertically overlapping detections from neighboring rows (`enable_cross_row_mask`), and deduplicate overlapping gaps across rows.
-4. **Fill rate & alert:**
-   - `row_fill_rate = union_occupied_x / (row_x2 - row_x1)`, `image_fill_rate = mean(row_fill_rate)`.
-   - Zero rows → `fill_rate = 0.0`, `alert = True`, `alert_reason = "no_detection"`.
-
-## Running Validation (`valid` Split Only)
-
-Run from `retail-shelf-monitoring/` (requires local `data/sku110k_subset/labels/val` and `data/gap_eval/roboflow_v3/valid/_annotations.coco.json`):
-
-```powershell
-# Default config + full ablation sweep + diagnostic visuals (git-ignored under var/)
-python -m shelfmon.postprocess.evaluate_gaps `
-  --sweep `
-  --out-md shelfmon/postprocess/eval_report_valid.md `
-  --save-vis-dir var/gap_eval_vis
-
-# Single-config run (e.g., Best F1 interior-only k=1.2)
-python -m shelfmon.postprocess.evaluate_gaps `
-  --shelf-bound-mode row_extent `
-  --gap-width-multiplier 1.2 `
-  --save-vis-dir var/gap_eval_vis
+```mermaid
+flowchart LR
+    YAML["config.yaml"] --> TYPES["types.py<br/>PostprocessConfig, Geometry"]
+    IN["Raw Boxes + Image? + StoreROI?"] --> RUN["runner.py<br/>run_postprocess()"]
+    TYPES --> RUN
+    RUN --> FILT["filtering.py<br/>conf >= thr, clamp, outliers"]
+    FILT --> GEOM{"ROI provided?"}
+    GEOM -->|no| ROWS["rows.py<br/>y2_lines + linear_y"]
+    GEOM -->|yes| ROI["roi.py<br/>StoreROI tiers"]
+    ROWS --> GAPS["gaps.py<br/>find, anchor, mask, dedup"]
+    ROI --> GAPS
+    GAPS --> S2A["stage2_lowconf.py<br/>2D union coverage"]
+    S2A --> S2B["stage2_verifier.py<br/>SigLIP2 visual-prompt"]
+    S2B --> FILL["fill_rate.py<br/>row & image fill_rate"]
+    FILL --> OUT["PostprocessOutput"]
+    OUT --> VIS["visualize.py<br/>draw_annotations()"]
+    OUT --> EVAL["evaluate_gaps.py<br/>NFR-02 harness"]
 ```
 
-> **Test-leakage rule (ADR-0002 §4):** Never tune against `data/gap_eval/roboflow_v3/test/`. Reserve `test` strictly for final NFR-02 reporting in `EVAL_REPORT.md`.
+## 3. File Map
+
+| File | Responsibility | Spec |
+|---|---|---|
+| `config.yaml` | Single source of truth for every Stage 1, Stage 2A/2B, fill-rate, and evaluation threshold + 10 SigLIP2 prompts. | ADR-0005, ADR-0006 |
+| `types.py` | Strict Pydantic config models (`PostprocessConfig.default` / `from_yaml` / `from_settings`) and internal carriers (`RowRegion`, `ShelfGeometry`, `Stage2BScore`, `PostprocessOutput`). | ADR-0005, ADR-0006 |
+| `filtering.py` | Confidence filtering, `[0, W] x [0, H]` clamping, coordinate rescaling, and geometric outlier removal. | ADR-0005 |
+| `rows.py` | Rule-based tier discovery (`y2_lines`), `linear_y` perspective fit + `global_median` fallback, framing, and optional empty tiers. | ADR-0005 |
+| `roi.py` | Fixed-camera `StoreROI` polygon/divider bypass assigning detections directly to configured tiers. | ADR-0003 §5 (FR-10) |
+| `gaps.py` | Local-width gap proposals, baseline plank anchoring, product-coverage masking, and cross-row deduplication. | ADR-0005 |
+| `stage2_lowconf.py` | Pure-bbox Stage 2A suppressor using sloped vertical gating and exact 2D `x`-strip union-area coverage. | ADR-0006 §1 |
+| `stage2_verifier.py` | Lazy-loaded zero-shot `Siglip2GapVerifier` (`GapVerifier` protocol) with visual-prompt crops and `margin_A_vs_BC_mean` scoring. | ADR-0006 §2 |
+| `fill_rate.py` | `row_fill_rate` and arithmetic-mean `image_fill_rate` calculation. | ADR-0002 §3 (FR-04) |
+| `runner.py` | Pipeline orchestrator (`run_postprocess`) running Stage 1 -> Stage 2A -> optional Stage 2B -> fill rate & alert policy. | ADR-0005, ADR-0006 |
+| `visualize.py` | In-memory annotation renderer (`draw_annotations`) for products, gaps, shelf polygon, and HUD banner. | FR-02 |
+| `evaluate_gaps.py` | Offline NFR-02 evaluation CLI producing config-hashed run directories (`report.md`, `results.json`, `config_used.yaml`, `vis/`). | ADR-0002 §4 |
+
+## 4. Running `evaluate_gaps.py` (`valid` / Non-`test` Splits Only)
+
+Run all commands from inside `retail-shelf-monitoring/` (`cd retail-shelf-monitoring` first if your shell is at the outer workspace root). Every run writes to `<out_dir>/<run_name_or_cfg_stem>_<dataset_tag>_<cfg_hash>/` containing `report.md`, `results.json`, `config_used.yaml`, and `vis/<stem>_eval.jpg` (when `--save-vis` is passed). Paths targeting a `test` split are rejected automatically.
+
+| Argument | Default | Description |
+|---|---|---|
+| `--config` | `shelfmon/postprocess/config.yaml` | YAML parameter file (see [`config.yaml`](config.yaml) for all keys). |
+| `--coco-json` | `data/gap_eval/roboflow_v4/valid/_annotations.coco.json` | COCO gap ground-truth annotations (non-`test` split only). |
+| `--labels-dir` | `data/gap_eval/preds_yolo26s_ep20_o2m06_val30` | 5-column GT or 6-column detector YOLO `.txt` predictions. |
+| `--images-dir` | `None` *(auto on default v4 valid)* | Full-frame images (required when Stage 2B is enabled or `--save-vis` is set). |
+| `--out-dir` | `var/eval_runs` | Parent directory for isolated config-hashed run folders. |
+| `--run-name` | `None` *(uses `--config` stem)* | Optional prefix for the run directory name. |
+| `--stage1-only` | `False` | Disable both Stage 2A and Stage 2B (Stage 1 pure-bbox only). |
+| `--no-stage2b` | `False` | Disable Stage 2B SigLIP2 (pure-CPU Stage 1 -> Stage 2A). |
+| `--save-vis` | `False` | Save per-image diagnostic overlays to `<run_dir>/vis/`. |
+| `--no-dropped-overlay` | `False` | Hide Stage 2A / Stage 2B dropped dashed boxes in `--save-vis` overlays. |
+| `--device` | `None` *(from YAML)* | Override Stage 2B device (`auto`, `cuda`, `cpu`). |
+| `--siglip-threshold` | `None` *(from YAML)* | Override `threshold_global` for Stage 2B. |
+| `--threshold-mode` | `None` *(from YAML)* | Override Stage 2B threshold mode (`global` or `split`). |
+
+```powershell
+# From the outer workspace root (task_grp_intern261/), enter the project directory first:
+cd retail-shelf-monitoring
+# If .venv is NOT activated yet, activate it once (or replace `python` below with `.\.venv\Scripts\python.exe`):
+.\.venv\Scripts\Activate.ps1
+
+# 1. Full v2 (Stage 1 -> Stage 2A -> Stage 2B)
+python -m shelfmon.postprocess.evaluate_gaps `
+  --coco-json data/gap_eval/roboflow_v5/valid/_annotations.coco.json `
+  --labels-dir data/gap_eval/preds_yolo26s_ep20_o2m06_val30 `
+  --images-dir data/sku110k_subset/images/val `
+  --run-name v2_default --save-vis
+
+# 2. Pure-CPU (Stage 1 -> Stage 2A, no SigLIP2)
+python -m shelfmon.postprocess.evaluate_gaps `
+  --coco-json data/gap_eval/roboflow_v4/valid/_annotations.coco.json `
+  --labels-dir data/gap_eval/preds_yolo26s_ep20_o2m06_val30 `
+  --no-stage2b --run-name cpu_2a
+
+# 3. Custom config.yaml
+python -m shelfmon.postprocess.evaluate_gaps `
+  --config path/to/custom_config.yaml `
+  --images-dir data/sku110k_subset/images/val --run-name custom_exp
+```
