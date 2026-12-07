@@ -42,13 +42,15 @@ def _res(
     return [SimpleNamespace(boxes=boxes, names={0: "product"} if names is _DEFAULT else names)]
 
 
-def _stub_yolo(monkeypatch: pytest.MonkeyPatch, predict_fn: Any, names: Any = None) -> list[str]:
+def _stub_yolo(
+    monkeypatch: pytest.MonkeyPatch, predict_fn: Any, names: Any = _DEFAULT
+) -> list[str]:
     constructed: list[str] = []
 
     class FakeModel:
         def __init__(self, weights_path: str) -> None:
             constructed.append(weights_path)
-            self.names = names
+            self.names = {0: "product"} if names is _DEFAULT else names
 
         def predict(self, image: np.ndarray, **kwargs: Any) -> Any:
             return predict_fn(image, **kwargs)
@@ -98,27 +100,31 @@ def test_detect_rejects_invalid_boxes(monkeypatch: pytest.MonkeyPatch, tmp_path:
     ]
 
 
+def test_init_requires_product_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    bad = [({0: "person", 1: "bicycle"}, "product"), (["person", "bicycle"], "product")]
+    bad += [({}, "product"), ((), "product"), (None, "class name mapping"), ("product", "mapping")]
+    for bad_names, pattern in bad:
+        _stub_yolo(monkeypatch, lambda _img, **_kw: _res(), names=bad_names)
+        with pytest.raises(ValueError, match=pattern):
+            YoloDetector(tmp_path / "weights.pt", "v1")
+
+
 def test_detect_invalid_output_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     no_cls = SimpleNamespace(xyxy=_T([[0, 0, 1, 1]]), conf=_T([0.9]))
-    bad_outputs = [
-        None,
-        [],
-        [SimpleNamespace(), SimpleNamespace()],
-        [SimpleNamespace(boxes=None, names={0: "product"})],
-    ]
-    bad_outputs += [
-        [SimpleNamespace(boxes=no_cls, names={0: "product"})],
-        _res([[0, 0, 1]], [0.9], [0]),
-        _res([[0, 0, 1, 1]], [0.9, 0.8], [0]),
-        _res(names=None),
-    ]
+    bad = [None, [], [SimpleNamespace(), SimpleNamespace()], [SimpleNamespace(boxes=None)]]
+    bad += [[SimpleNamespace(boxes=no_cls, names={0: "product"})], _res([[0, 0, 1]], [0.9], [0])]
+    bad += [_res([[0, 0, 1, 1]], [0.9, 0.8], [0]), _res(names="invalid"), _res(names={0: "person"})]
     current: list[Any] = [None]
-    _stub_yolo(monkeypatch, lambda _img, **_kw: current[0], names=None)
+    _stub_yolo(monkeypatch, lambda _img, **_kw: current[0])
     det = YoloDetector(tmp_path / "weights.pt", "v1")
-    for raw_results in bad_outputs:
+    for raw_results in bad:
         current[0] = raw_results
         with pytest.raises(ValueError):
             det.detect(np.zeros((20, 20, 3), np.uint8))
+    det.model.names = None
+    current[0] = _res(names=None)
+    with pytest.raises(ValueError):
+        det.detect(np.zeros((20, 20, 3), np.uint8))
 
 
 def test_predict_is_serialized(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
