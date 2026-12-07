@@ -100,6 +100,35 @@ Run this with port 8000 free. The upload script uses a fake detector with real
 post-processing and verifies the returned analysis ID in PostgreSQL. CI runs only
 the startup and `/health` checks. `down -v` removes the smoke project's test data.
 
+### Real YOLO26s inference setup & opt-in smoke
+
+Normal `make test` and GitHub CI stay weight-free. To serve real inference with
+the verified `yolo26s-sku110k-stage2-ep20` weights (AGPL-3.0, internal educational
+use only — see [model card](models/yolo26s-sku110k-stage2-ep20/MODEL_CARD.md)):
+
+1. Download `weights.pt` from the link in
+   [models/yolo26s-sku110k-stage2-ep20/MODEL_CARD.md](models/yolo26s-sku110k-stage2-ep20/MODEL_CARD.md)
+   into `models/yolo26s-sku110k-stage2-ep20/weights.pt` (git-ignored) and verify:
+   ```bash
+   (cd models/yolo26s-sku110k-stage2-ep20 && sha256sum -c SHA256SUMS)
+   ```
+2. Copy `.env.example` to `.env` (or merge `MODEL_VERSION`, `DEVICE`, `IMGSZ`,
+   `YOLO_END2END`, `YOLO_IOU`, `YOLO_MAX_DET`, `CONF_THRESHOLD`, and PostgreSQL
+   settings without overwriting unrelated keys). Note: there is no automatic
+   SQLite-to-PostgreSQL migration; `create_schema` creates tables in an empty DB.
+3. Run an isolated Compose smoke with `WITH_ML=1` and a validation image mounted
+   read-only (never use `images/test/`):
+   ```bash
+   WITH_ML=1 docker compose -p rsm-real-smoke up -d --build --wait postgres api
+   curl -fsS http://localhost:8000/health
+   docker compose -p rsm-real-smoke exec -T api python - \
+     --api-url http://127.0.0.1:8000 \
+     --image /path/in/container/val_0.jpg < tests/smoke/real_yolo_upload.py
+   docker compose -p rsm-real-smoke down -v
+   ```
+   This smoke verifies real HTTP inference, stored annotations at original image
+   dimensions, and PostgreSQL persistence; it does not benchmark NFR-01 or NFR-03.
+
 Analyze an image:
 
 ```bash

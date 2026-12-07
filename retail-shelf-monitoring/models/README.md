@@ -12,9 +12,16 @@ models/
     └── weights.pt              # downloaded locally, git-ignored
 ```
 
-| Version | Base | Data | mAP@0.5 (test) | mAP@0.5:0.95 (test) | Download |
+| Version | Base | Data | mAP@0.5 (split) | mAP@0.5:0.95 (split) | Download |
 |---|---|---|---|---|---|
 | `yolov8n-pretrained` | YOLOv8n COCO | — | _baseline_ | | Ultralytics release |
 | `yolov8n-sku-v1` | YOLOv8n | sku110k-subset-v1 | | | |
+| `yolo26s-sku110k-stage2-ep20` | `yolo26s.pt` | `sku110k-shelf-v2` | `0.9335` (`val` only; `test` pending) | `0.6002` (`val` only; `test` pending) | [Model Card](yolo26s-sku110k-stage2-ep20/MODEL_CARD.md) · [weights.pt](https://drive.google.com/uc?export=download&id=1FLq5jok2dyV3uDyCWFtu3GIctFTlSy_t) |
 
-Select the model served by the API with `MODEL_VERSION` in `.env`.
+Verify downloaded weights against `SHA256SUMS` before starting the API (`load_detector` enforces the checksum automatically before deserialization):
+
+```bash
+(cd models/yolo26s-sku110k-stage2-ep20 && sha256sum -c SHA256SUMS)
+```
+
+Select the model served by the API with `MODEL_VERSION` and runtime profile variables in `.env` (see `.env.example`).
