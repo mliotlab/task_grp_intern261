@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import struct
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -68,9 +69,53 @@ def get_image_storage(settings: Annotated[Settings, Depends(get_settings)]) -> I
     return ImageStorage(settings.image_dir)
 
 
-@lru_cache(maxsize=1)
-def _load_detector(model_dir: Path, model_version: str, device: str, imgsz: int) -> Detector:
-    return load_detector(model_dir, version=model_version, device=device, imgsz=imgsz)
+_DETECTOR_LOAD_LOCK = threading.Lock()
+
+
+@lru_cache(maxsize=1, typed=True)
+def _load_detector_cached(
+    model_dir: Path,
+    model_version: str,
+    device: str,
+    imgsz: int,
+    yolo_end2end: bool,
+    yolo_iou: float,
+    yolo_max_det: int,
+) -> Detector:
+    return load_detector(
+        model_dir,
+        version=model_version,
+        device=device,
+        imgsz=imgsz,
+        end2end=yolo_end2end,
+        iou=yolo_iou,
+        max_det=yolo_max_det,
+    )
+
+
+def _load_detector(
+    model_dir: Path,
+    model_version: str,
+    device: str,
+    imgsz: int,
+    yolo_end2end: bool = False,
+    yolo_iou: float = 0.6,
+    yolo_max_det: int = 1000,
+) -> Detector:
+    with _DETECTOR_LOAD_LOCK:
+        return _load_detector_cached(
+            model_dir,
+            model_version,
+            device,
+            imgsz,
+            yolo_end2end,
+            yolo_iou,
+            yolo_max_det,
+        )
+
+
+_load_detector.cache_clear = _load_detector_cached.cache_clear  # type: ignore[attr-defined]
+_load_detector.cache_info = _load_detector_cached.cache_info  # type: ignore[attr-defined]
 
 
 def _analysis_not_ready(_: np.ndarray, __: str) -> AnalysisResult:
@@ -85,6 +130,9 @@ def get_analysis_runner(settings: Annotated[Settings, Depends(get_settings)]) ->
             settings.model_version,
             settings.device,
             settings.imgsz,
+            settings.yolo_end2end,
+            settings.yolo_iou,
+            settings.yolo_max_det,
         )
     except Exception as exc:
         logger.warning("Analysis model could not be loaded: %s", exc)
@@ -221,6 +269,12 @@ def analyze(
                 original_path,
                 annotated_path,
                 {
+                    "model_version": settings.model_version,
+                    "device": settings.device,
+                    "imgsz": settings.imgsz,
+                    "yolo_end2end": settings.yolo_end2end,
+                    "yolo_iou": settings.yolo_iou,
+                    "yolo_max_det": settings.yolo_max_det,
                     "conf_threshold": settings.conf_threshold,
                     "gap_width_multiplier": settings.gap_width_multiplier,
                     "fill_rate_alert_threshold": settings.fill_rate_alert_threshold,

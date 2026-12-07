@@ -29,7 +29,7 @@ dependencies = [
 [project.optional-dependencies]
 # Detector runtime + training. Ultralytics is AGPL-3.0: internal educational use only (see README).
 ml = [
-  "ultralytics>=8.4.0",
+  "ultralytics==8.4.216",
   "torch>=2.6",
   "torchvision>=0.21",
 ]

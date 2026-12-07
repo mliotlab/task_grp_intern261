@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     model_version: str = "yolov8n-pretrained"
     device: str = "cpu"
     imgsz: int = 1024
+    yolo_end2end: bool = False
+    yolo_iou: float = Field(0.6, gt=0, le=1)
+    yolo_max_det: int = Field(1000, gt=0)
 
     # Post-processing (FR-03, FR-04, ADR-0002, ADR-0003)
     conf_threshold: float = Field(0.25, ge=0, le=1)
