@@ -1,5 +1,6 @@
 """Unit tests for ERA-66A-2: runner orchestration, resume, quota stop, timings and CLI."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -237,6 +238,50 @@ def test_judge_only_resumes_checkpoint_without_dataset_or_preflight(tmp_path, mo
     assert read_json(out / "results/q0.json") == first
     assert read_json(out / "summary.json")["evaluation_complete"]
     assert read_json(out / "summary.json")["nfr02_passed"] is None
+
+
+def test_judge_only_resume_uses_saved_live_mode_when_mode_omitted(tmp_path, monkeypatch):
+    out = tmp_path / "live-run"
+
+    # Simulate an existing live run.
+    store = SimpleNamespace(manifest={"identity": {"mode": "live"}})
+    questions = qs()
+
+    open_saved = Mock(return_value=(store, questions))
+    make_judge = Mock(return_value=MockJudge())
+    saved_summary = {
+        "research_complete": True,
+        "stopped_reason": None,
+        "evaluation_complete": True,
+        "judge_stopped_reason": None,
+    }
+    score_saved = Mock(return_value=saved_summary)
+
+    monkeypatch.setattr("eval.run_eval.open_saved_run", open_saved)
+    monkeypatch.setattr("eval.run_eval._make_judge", make_judge)
+    monkeypatch.setattr("eval.run_eval.judge_saved_run", score_saved)
+
+    # Do not pass --mode.
+    args = [
+        "--judge-only",
+        "--resume",
+        "--out",
+        str(out),
+    ]
+
+    assert main(args) == 0
+
+    open_saved.assert_called_once_with(out)
+
+    # The harness must use the saved run's mode.
+    assert make_judge.call_args.args[0] == "live"
+
+    score_saved.assert_called_once_with(
+        store,
+        questions,
+        make_judge.return_value,
+        15,
+    )
 
 
 def test_judge_scores_available_reports_after_research_hits_its_cap(tmp_path):

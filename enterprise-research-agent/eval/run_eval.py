@@ -1,5 +1,4 @@
-"""Run the evaluation harness, or score reports from a saved run.
-ERA-66A CLI: python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock."""
+"""Run the evaluation harness, or score reports from a saved run."""
 
 from __future__ import annotations
 
@@ -74,7 +73,11 @@ def _print_summary(summary: dict[str, Any], out: Path, *, skip_judge: bool) -> i
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, default=EVAL_DIR / "datasets/v1/questions.jsonl")
-    parser.add_argument("--mode", choices=["mock", "live"], default="mock")
+    parser.add_argument(
+        "--mode",
+        choices=["mock", "live"],
+        help="Default: mock for a new run.",
+    )
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--email", default="eval@example.com")
     parser.add_argument("--collection-id", type=UUID)
