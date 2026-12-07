@@ -3,14 +3,14 @@
 Harness gọi Research API, lưu checkpoint và chấm độ bao phủ ý chính. ERA-66B1 bổ sung lượt chấm
 và resume riêng cho Judge. ERA-66B2a tổng hợp latency p95. ERA-66B2b xuất `citations.csv` để audit.
 
-Dataset mặc định hiện là v0 (15 câu). PR merge sau giữa ERA-66A2 và [dataset v1 (#155)](https://github.com/mliotlab/task_grp_intern261/pull/155) sẽ chuyển mặc định sang v1 (30 câu) trong CLI, Makefile và các ví dụ bên dưới.
+Dataset mặc định hiện là v1 (30 câu) trong CLI và các target `make eval` / `make eval-live`. Dataset v0 (15 câu) được giữ nguyên để làm baseline so sánh; khi cần chạy v0, truyền rõ `--dataset eval/datasets/v0/questions.jsonl`.
 
 ## Chạy offline (mock)
 
 Từ `enterprise-research-agent/`:
 
 ```bash
-python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock --limit 3
+python -m eval.run_eval --dataset eval/datasets/v1/questions.jsonl --mode mock --limit 3
 ```
 
 *(Nếu đang đứng trong `backend/`, chạy trực tiếp `python ../eval/run_eval.py --mode mock --limit 3`; đường dẫn mặc định của dataset và output luôn neo theo `eval/`.)*
@@ -26,13 +26,13 @@ Chuẩn bị tài khoản eval, collection đã ingest xong corpus và đặt `E
 `--judge-model` mặc định là `gemini-3.8-flash` theo ADR-0003.
 
 ```bash
-python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
+python -m eval.run_eval --dataset eval/datasets/v1/questions.jsonl --mode live \
   --email eval@example.com --collection-id <UUID> \
   --out eval/results/pilot --max-jobs 5 \
   --model-version gemini-3.5-flash-lite --prompt-version v1
 
 # Tiếp tục chạy phần còn lại (chỉ submit thêm tối đa 5 câu mới)
-python -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live \
+python -m eval.run_eval --dataset eval/datasets/v1/questions.jsonl --mode live \
   --email eval@example.com --collection-id <UUID> \
   --out eval/results/pilot --resume --max-jobs 5 \
   --model-version gemini-3.5-flash-lite --prompt-version v1

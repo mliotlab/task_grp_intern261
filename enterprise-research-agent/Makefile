@@ -53,10 +53,17 @@ up: ## Start the full stack
 down: ## Stop the full stack
 	docker compose down
 
-eval: ## Offline mock evaluation, not quality scoring; configure with EVAL_ARGS
-	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode mock $(EVAL_ARGS)
+# Evaluation
+EVAL_ARGS ?=
 
-eval-live: ## Live evaluation with Gemini Judge. See eval/README.md for environment and options.
-	$(PY) -m eval.run_eval --dataset eval/datasets/v0/questions.jsonl --mode live $(EVAL_ARGS)
+eval: ## Offline mock evaluation on dataset v1 (not quality scoring)
+	$(PY) -m eval.run_eval --dataset eval/datasets/v1/questions.jsonl --mode mock $(EVAL_ARGS)
 
-.PHONY: help install lint test test-integration infra api worker web migration openapi up down eval eval-live
+eval-live: ## Live evaluation on dataset v1 with Gemini Judge. See eval/README.md for options.
+	$(PY) -m eval.run_eval --dataset eval/datasets/v1/questions.jsonl --mode live $(EVAL_ARGS)
+
+eval-v1: eval ## Alias for eval (Dataset v1)
+
+eval-v1-live: eval-live ## Alias for eval-live (Dataset v1)
+
+.PHONY: help install lint test test-integration infra api worker web migration openapi up down eval eval-live eval-v1 eval-v1-live
