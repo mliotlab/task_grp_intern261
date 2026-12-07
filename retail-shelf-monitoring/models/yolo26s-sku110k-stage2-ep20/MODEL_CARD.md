@@ -3,7 +3,7 @@
 ## Model details
 
 - **Architecture / base model:** `yolo26s.pt` (`9.95M` params, COCO-80 pretrained, single class `0: product`)
-- **Version:** `yolo26s-sku110k-stage2-ep20` · **Date:** 02/12/2026 · **Owner:** Trần Tất Nguyên (Team AIE-01)
+- **Version:** `yolo26s-sku110k-stage2-ep20` · **Date:** 02/12/2026 · **Owner:** Phạm Minh Phú, Trần Tất Nguyên (Team AIE-01)
 - **Provenance:** Stage 2 epoch 20 (`rsm-stage2-yolo26s-1920-f3/best_map50_95.pt`, stripped EMA, run `20261201-134427-247289`, PR `#138` / issue `#137`)
 - **Weights:** [Google Drive file](https://drive.google.com/file/d/1FLq5jok2dyV3uDyCWFtu3GIctFTlSy_t/view) ([direct download](https://drive.google.com/uc?export=download&id=1FLq5jok2dyV3uDyCWFtu3GIctFTlSy_t), [Stage 2 folder](https://drive.google.com/drive/folders/1iLtWh-17ek0nITyT9W9-7kbCU-f3y9CM))
 - **SHA-256:** `2dcbc5cec1e65d0eb0724ed018250303b54787c22a6bbfa5f5777e01e82a61f5`
