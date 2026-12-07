@@ -54,6 +54,12 @@ class _Accepted(BaseModel):
     job_id: UUID
 
 
+class ChunkSource(BaseModel):
+    id: UUID
+    document_id: UUID
+    text: str
+
+
 class ResearchAPI:
     def __init__(
         self,
@@ -165,6 +171,10 @@ class ResearchAPI:
             "GET", f"/v1/research/{job_id}", timeout=min(timeout, self.request_timeout)
         )
         return self._parse(Snapshot, resp)
+
+    def get_chunk(self, chunk_id: UUID) -> ChunkSource:
+        resp = self._request("GET", f"/v1/chunks/{chunk_id}")
+        return self._parse(ChunkSource, resp)
 
 
 class FakeResearchAPI:

@@ -29,7 +29,7 @@ ResearchStatus = Literal[
     "submission_unknown",
 ]
 JudgeStatus = Literal[
-    "pending", "completed", "rule_scored", "skipped_no_report", "failed", "deferred_quota"
+    "pending", "completed", "rule_scored", "skipped_no_report", "failed", "deferred"
 ]
 
 
@@ -143,6 +143,7 @@ class ScoredAssessment(JudgeAssessment):
 class JudgeResult(BaseModel):
     score_source: Literal["mock", "gemini", "rule_canonical_abstention"]
     coverage: float = Field(ge=0, le=1)
+    verified_coverage: float | None = Field(default=None, ge=0, le=1)
     assessments: list[ScoredAssessment] = Field(default_factory=list)
 
 
