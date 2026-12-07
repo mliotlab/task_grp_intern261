@@ -8,7 +8,7 @@ Templates: [`/docs/templates`](../../docs/templates/).
 | Design Doc v0 → v1 | `DESIGN.md` | Sprint 1 → 2 | ⬜ |
 | API contract (generated) | `api/openapi.yaml` | continuous, checked in CI | ✅ v0 |
 | ADRs | `adr/` | as decisions are made | 🟨 2 |
-| Test Plan | `TEST_PLAN.md` | Sprint 3 | ⬜ |
+| Test Plan | [`TEST_PLAN.md`](TEST_PLAN.md) | Sprint 3 | v1 plan + traceability; execution evidence pending |
 | Evaluation Report | `EVAL_REPORT.md` | Sprint 3 | ⬜ |
 | Load test results (Locust) | `reports/load-test.md` | Sprint 3 | ⬜ |
 | Release Notes · Runbook · Postmortem | `RELEASE_NOTES.md` · `RUNBOOK.md` · `POSTMORTEM.md` | Sprint 4 | ⬜ |
