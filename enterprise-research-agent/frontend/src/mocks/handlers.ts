@@ -339,6 +339,29 @@ export const handlers = [
     return HttpResponse.json({ job_id: job.job_id, status: job.status }, { status: 202 });
   }),
 
+  http.post(url("/v1/research/:jobId/cancel"), ({ request, params }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const job = db.jobs.find((j) => j.job_id === params.jobId && j.ownerId === user.id);
+    if (!job) return apiError(404, "not_found", "Research job not found");
+    if (job.status !== "queued" && job.status !== "running") return apiError(409, "conflict", "Job has already finished");
+    job.status = "cancelled";
+    job.error = null;
+    job.finished_at = now();
+    job.updated_at = now();
+    return HttpResponse.json(toJob(job));
+  }),
+
+  http.post(url("/v1/research/:jobId/retry"), ({ request, params }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const job = db.jobs.find((j) => j.job_id === params.jobId && j.ownerId === user.id);
+    if (!job) return apiError(404, "not_found", "Research job not found");
+    if (job.status !== "failed") return apiError(409, "conflict", "Only failed jobs can be retried");
+    Object.assign(job, { status: "queued", attempts: 0, retryWait: 0, steps: [], citations: [], report_markdown: null, error: null, finished_at: null, updated_at: now() });
+    return HttpResponse.json({ job_id: job.job_id, status: job.status }, { status: 202 });
+  }),
+
   http.get(url("/v1/research/:jobId"), ({ request, params }) => {
     const user = currentUser(request);
     if (!user) return apiError(401, "unauthorized", "Not authenticated");
@@ -374,8 +397,8 @@ export const handlers = [
 
 /* ---------------- research job simulation ---------------- */
 
-// Same as WALKING_SKELETON_STEPS in backend/workers/research/pipeline.py (Sprint 2).
-const STEP_NAMES = ["retrieve", "write", "verify_citations"];
+// Match the full pipeline on main; these mock timings are not benchmark evidence.
+const STEP_NAMES = ["plan", "retrieve", "extract", "write", "verify_citations"];
 
 const PASSAGES = [
   {
@@ -441,6 +464,7 @@ function advanceJob(job: MockJob): void {
     }
     // Claiming an attempt resets progress, error and results (ERA-44 Part B).
     job.status = "running";
+    job.started_at ??= now();
     job.attempts += 1;
     job.steps = [];
     job.error = null;
@@ -453,6 +477,7 @@ function advanceJob(job: MockJob): void {
   if (next === "retrieve" && (readyDocs.length === 0 || job.question.toLowerCase().includes("fail"))) {
     job.steps.push({ name: next, status: "failed", duration_ms: 120 });
     job.status = "failed";
+    job.finished_at = now();
     job.error =
       readyDocs.length === 0
         ? "No ready documents in this collection. Wait for processing to finish and try again."
@@ -471,6 +496,7 @@ function advanceJob(job: MockJob): void {
   if (job.steps.length === STEP_NAMES.length) {
     buildReport(job);
     job.status = "succeeded";
+    job.finished_at = now();
   }
 }
 
@@ -485,5 +511,8 @@ function toJob(job: MockJob): ResearchJob {
     error: job.error,
     created_at: job.created_at,
     updated_at: job.updated_at,
+    started_at: job.started_at ?? null,
+    finished_at: job.finished_at ?? null,
+    processing_ms: job.processing_ms ?? 0,
   };
 }
