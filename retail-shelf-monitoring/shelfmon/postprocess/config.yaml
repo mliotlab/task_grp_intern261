@@ -1,5 +1,5 @@
 # Post-Processing v2 - single source of truth for every parameter.
-# Sections follow execution order (top -> bottom). Stage 1 = ADR-0005.
+# Sections follow execution order (top -> bottom). Stage 1 = ADR-0005, Stage 2 = ADR-0006.
 # Loaded by shelfmon.postprocess.types.PostprocessConfig (PostprocessConfig() == this file).
 
 # ---------------------------------------------------------------------------
@@ -176,6 +176,50 @@ stage1_gaps:
   deduplicate_gaps: true
   dedup_v_overlap: 0.50
   dedup_iou_x: 0.50
+
+# ---------------------------------------------------------------------------
+# [5] Stage 2A - low-confidence 2D suppressor (stage2_lowconf.py, bbox only)
+# ---------------------------------------------------------------------------
+stage2a_lowconf:
+  enabled: true
+  low_conf_min: 0.12                  # low-conf boxes: low_conf_min <= conf < stage1 conf_threshold
+  gate_box_v_overlap: 0.50            # inter_y / box height >= this
+  gate_gap_v_overlap: 0.25            # inter_y / gap height >= this
+  max_union_area_cov: 0.30            # drop gap when union area coverage >= this
+
+# ---------------------------------------------------------------------------
+# [6] Stage 2B - zero-shot SigLIP2 context judge (stage2_verifier.py)
+# ---------------------------------------------------------------------------
+stage2b_verifier:
+  enabled: true
+  model_id: "google/siglip2-base-patch16-384"
+  device: "auto"                      # auto | cuda | cpu
+  crop_mode: "visual_prompt"          # visual_prompt (context + red box) | tight
+  context_pad_ratio: 0.45             # context padding (x gap width / height)
+  context_min_pad_ratio: 0.15         # min padding (x max(gap w, h))
+  context_min_pad_px: 24.0            # min padding (px)
+  visual_prompt_color_rgb: [255, 0, 0]
+  visual_prompt_thickness_divisor: 120  # thickness = max(2, round(max(crop w, h) / divisor))
+  max_text_length: 64
+  score_mode: "margin_A_vs_BC_mean"   # mean(A) - max(mean(B), mean(C))
+  threshold_mode: "global"            # global | split
+  threshold_global: 2.3887
+  threshold_interior: 2.209           # split mode: interior gaps
+  threshold_edge: 4.445               # split mode: gaps touching the shelf edge (left/right)
+  prompts:
+    group_a_empty_gap:                # positive: empty shelf gap
+      - "an empty space between products on a retail store shelf"
+      - "an empty retail shelf slot showing the back panel or pegboard"
+      - "a missing product gap on a supermarket shelf"
+      - "an empty shelf section next to stocked merchandise"
+    group_b_non_shelf:                # negative: background / fixtures
+      - "a store wall, pillar, or aisle outside the retail shelf"
+      - "a promotional poster, sign, or advertisement banner"
+      - "a shelf beam, divider, price tag rail, or metal rack edge"
+      - "a closed cabinet, drawer, storage box, or floor next to a shelf"
+    group_c_products:                 # negative: stocked products
+      - "retail products, bottles, boxes, or packages stocked on a shelf"
+      - "merchandise items tightly packed on a supermarket shelf"
 
 # ---------------------------------------------------------------------------
 # [7] Fill rate and alert (fill_rate.py, runner.py) - ADR-0002 section 3

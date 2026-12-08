@@ -1,4 +1,4 @@
-"""Post-processing v2 Stage 1 orchestrator (ADR-0005)."""
+"""Post-processing v2 orchestrator: Stage 1 (ADR-0005) -> Stage 2A -> Stage 2B (ADR-0006)."""
 
 from __future__ import annotations
 
@@ -21,12 +21,20 @@ from shelfmon.postprocess.gaps import (
 )
 from shelfmon.postprocess.roi import StoreROI
 from shelfmon.postprocess.rows import estimate_shelf_rows
+from shelfmon.postprocess.stage2_lowconf import select_low_conf_boxes, suppress_lowconf_gaps
+from shelfmon.postprocess.stage2_verifier import (
+    GapVerifier,
+    gap_position_type,
+    get_shared_verifier,
+    judge_gaps,
+)
 from shelfmon.postprocess.types import (
     PostprocessConfig,
     PostprocessOutput,
     ShelfGeometry,
+    Stage2BScore,
 )
-from shelfmon.schemas import BoundingBox
+from shelfmon.schemas import BoundingBox, Gap
 
 
 def _stage1(
@@ -81,6 +89,12 @@ def _stage1(
     return geometry, active_boxes
 
 
+def _retain_gaps(geometry: ShelfGeometry, kept: list[Gap]) -> None:
+    keep_ids = {id(g) for g in kept}
+    for row in geometry.rows:
+        row.gaps = [g for g in row.gaps if id(g) in keep_ids]
+
+
 def run_postprocess(
     boxes: list[BoundingBox],
     image_width: float,
@@ -88,17 +102,66 @@ def run_postprocess(
     *,
     config: PostprocessConfig | None = None,
     roi: StoreROI | None = None,
+    image: np.ndarray | None = None,
+    verifier: GapVerifier | None = None,
 ) -> PostprocessOutput:
-    """Run Stage 1 post-processing on original-image product boxes (ADR-0005)."""
+    """Run Stage 1 -> Stage 2A -> Stage 2B on original-image boxes.
+
+    Args:
+        boxes: Detections in original-image pixels, including low-confidence ones
+            (``stage2a_lowconf.low_conf_min <= conf < stage1_filtering.conf_threshold``).
+        image: Optional BGR ``uint8`` image. Stage 2B only runs when it is provided.
+        verifier: Stage 2B verifier; defaults to a lazily created, cached SigLIP2 verifier.
+
+    Stage 1 (pure bbox) uses boxes ``>= conf_threshold``. Stage 2A (pure bbox) suppresses gaps
+    covered by low-confidence boxes. Stage 2B (zero-shot SigLIP2) is skipped silently when
+    ``image is None``. Performs no file or network I/O besides the optional model load.
+    """
     cfg = config or PostprocessConfig()
     timings: dict[str, float] = {}
 
     t0 = time.perf_counter()
     geometry, active_boxes = _stage1(boxes, image_width, image_height, cfg, roi)
     stage1_gaps = [g for row in geometry.rows for g in row.gaps]
-    stage1_ms = (time.perf_counter() - t0) * 1000.0
-    timings["stage1_ms"] = stage1_ms
-    timings["total_ms"] = stage1_ms
+    timings["stage1_ms"] = (time.perf_counter() - t0) * 1000.0
+
+    # Stage 2A: low-confidence 2D suppressor
+    t0 = time.perf_counter()
+    stage2a_dropped: list[Gap] = []
+    kept = list(stage1_gaps)
+    if cfg.stage2a_lowconf.enabled and kept:
+        low_boxes = select_low_conf_boxes(
+            boxes,
+            stage1_conf_threshold=cfg.stage1_filtering.conf_threshold,
+            cfg=cfg.stage2a_lowconf,
+        )
+        kept, stage2a_dropped = suppress_lowconf_gaps(kept, low_boxes, cfg.stage2a_lowconf)
+        _retain_gaps(geometry, kept)
+    timings["stage2a_ms"] = (time.perf_counter() - t0) * 1000.0
+
+    # Stage 2B: zero-shot SigLIP2 context judge (needs the image)
+    t0 = time.perf_counter()
+    stage2b_dropped: list[Gap] = []
+    stage2b_scores: list[Stage2BScore] = []
+    if cfg.stage2b_verifier.enabled and image is not None and kept:
+        judge = verifier or get_shared_verifier(cfg.stage2b_verifier)
+        region_by_row = {reg.row.index: reg for reg in geometry.regions}
+        positions = [
+            gap_position_type(g, region_by_row[g.row_index].x1, region_by_row[g.row_index].x2)
+            for g in kept
+        ]
+        verdicts = judge.verify(image, kept, positions)
+        last_t = getattr(judge, "last_timing", None)
+        if isinstance(last_t, dict):
+            timings["stage2b_crop_ms"] = float(last_t.get("crop_ms", 0.0))
+            timings["stage2b_gpu_ms"] = float(last_t.get("gpu_ms", 0.0))
+        stage2b_scores = judge_gaps(kept, verdicts, positions, cfg.stage2b_verifier)
+        survivors = [s.gap for s in stage2b_scores if s.keep]
+        stage2b_dropped = [s.gap for s in stage2b_scores if not s.keep]
+        _retain_gaps(geometry, survivors)
+        kept = survivors
+    timings["stage2b_ms"] = (time.perf_counter() - t0) * 1000.0
+    timings["total_ms"] = timings["stage1_ms"] + timings["stage2a_ms"] + timings["stage2b_ms"]
 
     rows = geometry.rows
     overall_fill = image_fill_rate(rows)
@@ -111,11 +174,14 @@ def run_postprocess(
     return PostprocessOutput(
         boxes=active_boxes,
         rows=rows,
-        gaps=stage1_gaps,
+        gaps=[gap for row in rows for gap in row.gaps],
         fill_rate=overall_fill,
         alert=is_alert,
         alert_reason=reason,
         geometry=geometry,
         stage1_gaps=stage1_gaps,
+        stage2a_dropped=stage2a_dropped,
+        stage2b_dropped=stage2b_dropped,
+        stage2b_scores=stage2b_scores,
         timings_ms=timings,
     )
