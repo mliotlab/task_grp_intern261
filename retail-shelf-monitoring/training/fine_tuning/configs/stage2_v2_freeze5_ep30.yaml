@@ -1,0 +1,81 @@
+# Stage 2 v2 (Issue #207): Warm-start from Stage 1 v2 stripped EMA best_map50 (ep30, resume=False),
+# freeze P1..P3 (0..4), open P4+P5..Head with LLRD + Decoupled L2-SP + small-dataset EMA.
+# Rationale: docs/adr/0007-yolo26s-finetuning-v2-strategy.md
+# Note: Actual run executed on Google Colab (NVIDIA L4); this config drives local reproduction.
+schema_version: 1
+stage: stage2
+experiment_id: rsm-stage2-v2-yolo26s-1920-f5-ep30
+dataset:
+  dataset_version: sku110k-shelf-v2
+  source_manifest_sha256: "c18daf36f20b59c210c5a6265c65f024af26dd80ba80ce8215da01dc80fcf22d"
+  max_side: 1920
+  interpolation: cv2.INTER_AREA
+  class_names: [product]
+initialization:
+  mode: fresh
+  init_weights_source: experiment
+  parent_experiment_id: rsm-stage1-v2-yolo26s-1920-f11-ep30
+  parent_weight_key: best_map50
+  parent_weight_sha256: "f34bad9130e26306c86fba16406b884c71959087cd0ce6b0c8141f9848dc5a30"
+runtime:
+  ultralytics_version: "8.4.216"
+  actual_hardware: "Google Colab NVIDIA L4 (24 GB)"
+train:
+  imgsz: 1920
+  batch: 4
+  nbs: 16
+  cache: false
+  workers: 4
+  max_det: 1000
+  val: true
+  amp: true
+  seed: 2026
+  deterministic: true
+  save: true
+  plots: false
+  freeze: 5
+  optimizer: AdamW
+  lr0: 0.00015
+  lrf: 0.02
+  momentum: 0.9
+  weight_decay: 0.005
+  warmup_epochs: 2.0
+  warmup_bias_lr: 0.0
+  layer_lr_multipliers:
+    - layers: [5, 6]
+      lr_mult: 0.5
+    - layers: [7, 8, 9, 10]
+      lr_mult: 0.8
+  l2_sp:
+    alpha: 1.0
+    layers: [5, 6, 7, 8, 9, 10]
+  ema_decay: 0.99
+  ema_tau: 150
+  cos_lr: true
+  epochs: 30
+  patience: 0
+  close_mosaic: 6
+  box: 7.5
+  cls: 0.5
+  dfl: 1.5
+  mosaic: 1.0
+  fliplr: 0.5
+  flipud: 0.0
+  scale: 0.5
+  translate: 0.1
+  hsv_h: 0.015
+  hsv_s: 0.6
+  hsv_v: 0.4
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  mixup: 0.0
+  cutmix: 0.0
+  copy_paste: 0.0
+  erasing: 0.0
+wise_ft:
+  alpha: 0.50
+  stage1_weight: best_map50
+  stage2_epoch: 10
+  output_filename: wiseft_s1ep30_s2ep10_a50.pt
+  reference_sha256: "16a7fc9f82e17b4317055a5698f3ed1f248a86155ddde9a511ea5e22d6aba376"

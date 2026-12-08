@@ -1,0 +1,64 @@
+# Stage 1 v2 (Issue #207): Freeze backbone 0..10 (incl. C2PSA), warm-up Neck (11..22) + Dual-Head (23)
+# to full convergence over 30 epochs (close_mosaic=6, lrf=0.02, batch=4, nbs=16).
+# Rationale: docs/adr/0007-yolo26s-finetuning-v2-strategy.md
+# Note: Actual run executed on Google Colab (NVIDIA L4); this config drives local reproduction.
+schema_version: 1
+stage: stage1
+experiment_id: rsm-stage1-v2-yolo26s-1920-f11-ep30
+dataset:
+  dataset_version: sku110k-shelf-v2
+  source_manifest_sha256: "c18daf36f20b59c210c5a6265c65f024af26dd80ba80ce8215da01dc80fcf22d"
+  max_side: 1920
+  interpolation: cv2.INTER_AREA
+  class_names: [product]
+initialization:
+  mode: fresh
+  init_weights_source: pretrained
+  base_weights: yolo26s.pt
+  base_weights_sha256: "646f8bc3fe0a656803d95c294f7852321748cb29d13466a1af8862e2db384a1b"
+runtime:
+  ultralytics_version: "8.4.216"
+  actual_hardware: "Google Colab NVIDIA L4 (24 GB)"
+train:
+  imgsz: 1920
+  batch: 4
+  nbs: 16
+  cache: false
+  workers: 4
+  max_det: 1000
+  val: true
+  amp: true
+  seed: 2026
+  deterministic: true
+  save: true
+  plots: false
+  freeze: 11
+  optimizer: AdamW
+  lr0: 0.001
+  lrf: 0.02
+  momentum: 0.9
+  weight_decay: 0.001
+  warmup_epochs: 1.0
+  warmup_bias_lr: 0.0
+  cos_lr: true
+  epochs: 30
+  patience: 0
+  close_mosaic: 6
+  box: 7.5
+  cls: 0.5
+  dfl: 1.5
+  mosaic: 1.0
+  fliplr: 0.5
+  flipud: 0.0
+  scale: 0.5
+  translate: 0.1
+  hsv_h: 0.015
+  hsv_s: 0.6
+  hsv_v: 0.4
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  mixup: 0.0
+  cutmix: 0.0
+  copy_paste: 0.0
+  erasing: 0.0
