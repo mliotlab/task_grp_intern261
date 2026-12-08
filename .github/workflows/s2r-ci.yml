@@ -27,7 +27,7 @@ jobs:
       # push / workflow_dispatch always run everything; PRs only when this project changed.
       relevant: ${{ github.event_name != 'pull_request' || steps.filter.outputs.relevant == 'true' }}
     steps:
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@v4
         if: github.event_name == 'pull_request'
         id: filter
         with:
