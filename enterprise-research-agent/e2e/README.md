@@ -71,5 +71,12 @@ automatically. From the PR's Checks tab, open `ERA E2E - Browser golden path` to
 Open the run summary and download `era-e2e-report` under Artifacts; its HTML report includes
 the cited-report and source-preview screenshots. Link the run in the PR's testing section.
 
-Follow-up in ERA-71: sign in as another account and verify it cannot access the first user's
-collection, research job or cited source (spec 10.1, step 4 / FR-07).
+ERA-71 extends the same golden path with spec 10.1 step 4 / FR-07: sign in as another account,
+verify the first user's collection/report is unavailable in the UI, and require 404 for its
+job, document list, document and source chunk. No second ingestion/research is needed. A separate
+negative-auth test verifies invalid credentials keep the user signed out. The suite has 4 tests.
+
+The three main flows are: (1) registration/login and protected navigation (FR-01), (2) collection
+creation/PDF upload through Ready (FR-02), (3) research/report/source then account-B isolation
+(FR-03–07, spec 10.1 step 4). They are named `test.step` sections in the golden path in
+`tests/smoke.spec.ts`/`tests/helpers.ts`; separate sign-out/invalid-auth tests cover negative entry.

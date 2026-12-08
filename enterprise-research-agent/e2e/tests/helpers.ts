@@ -35,11 +35,12 @@ export function policyPdf(): Buffer {
   return Buffer.from(pdf);
 }
 
-export async function researchThroughUI(page: Page, testInfo: TestInfo): Promise<void> {
+export async function researchThroughUI(page: Page, testInfo: TestInfo) {
   const id = randomUUID();
   const email = `era-e2e-${id}@example.com`;
   const password = "EraE2E-password-2026";
   const collection = `E2E policies ${id.slice(0, 8)}`;
+  let collectionId = "";
 
   await test.step("register, sign out and sign in through the UI", async () => {
     await page.goto("/");
@@ -83,7 +84,8 @@ export async function researchThroughUI(page: Page, testInfo: TestInfo): Promise
     await page.getByRole("link", { name: "Research", exact: true }).click();
     await expect(page.getByLabel("Collection", { exact: true })).toContainText(collection);
     const collectionOption = page.getByRole("option").filter({ hasText: collection });
-    await page.getByLabel("Collection", { exact: true }).selectOption(await collectionOption.getAttribute("value") ?? "");
+    collectionId = await collectionOption.getAttribute("value") ?? "";
+    await page.getByLabel("Collection", { exact: true }).selectOption(collectionId);
     await page.getByLabel("Research question").fill("What controls are required for privileged accounts?");
     await page.getByRole("button", { name: "Start research", exact: true }).click();
     await expect(page).toHaveURL(/\/research\/[^/]+$/);
@@ -99,6 +101,25 @@ export async function researchThroughUI(page: Page, testInfo: TestInfo): Promise
     await expect(page.getByRole("alert")).toHaveCount(0);
     await testInfo.attach("cited-report", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
   });
+  return { collectionId, collectionName: collection, jobPath: new URL(page.url()).pathname };
+}
+
+export async function signInAsAnotherUser(page: Page) {
+  const email = `era-other-${randomUUID()}@example.com`;
+  const password = "EraE2E-password-2026";
+  await page.getByRole("link", { name: "Collections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("tab", { name: "Create account", exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Collections", exact: true })).toBeVisible();
 }
 
 export async function openFirstCitation(page: Page) {

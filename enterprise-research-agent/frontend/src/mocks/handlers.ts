@@ -348,6 +348,13 @@ export const handlers = [
     return HttpResponse.json(toJob(job));
   }),
 
+  http.get(url("/v1/documents/:documentId"), ({ request, params }) => {
+    const user = currentUser(request);
+    if (!user) return apiError(401, "unauthorized", "Not authenticated");
+    const document = db.documents.find((d) => d.id === params.documentId && d.ownerId === user.id);
+    return document ? HttpResponse.json(toDocument(document)) : apiError(404, "not_found", "Document not found");
+  }),
+
   http.get(url("/v1/chunks/:chunkId"), ({ request, params }) => {
     const user = currentUser(request);
     if (!user) return apiError(401, "unauthorized", "Not authenticated");
