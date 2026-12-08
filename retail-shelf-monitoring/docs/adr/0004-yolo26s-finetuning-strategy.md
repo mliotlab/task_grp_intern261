@@ -2,6 +2,9 @@
 
 **Status:** Proposed · **Date:** 01/12/2026 · **Deciders:** Phạm Minh Phú, Trần Tất Nguyên, Lê Trần Tấn Phát (mentor)
 
+> **Status:** Amended by [ADR-0007](0007-yolo26s-finetuning-v2-strategy.md) (Stage 1 `ep30` convergence schedule, Stage 2 `freeze=5` LLRD/L2-SP/EMA regularization, and post-hoc WiSE-FT). Base `imgsz=1920`, `AdamW`, `nbs=16`, and dense-shelf augmentation choices remain in effect.
+
+
 ## Context
 
 The COCO-pretrained `yolo26s.pt` baseline (`ultralytics==8.4.216`) achieved `mAP@0.5 = 0.3753` (`mAP@0.5:0.95 = 0.1731`) on `val_spike50` ([`baseline_yolo26s.md`](../reports/baseline_yolo26s.md)), far below the **NFR-01** target (`mAP@0.5 >= 0.75` on the 200-image `test` split). Fine-tuning on `sku110k-shelf-v2` (1,000 `train` / 200 `val` / 200 held-out `test`, single class `0: product`, avg `145.5` boxes/image) must also satisfy **NFR-03** (`max_side <= 1920 px`, `p95 <= 2 s` GPU / `<= 5 s` CPU) and **NFR-06** (reproducible configs/seeds within the `<= 10 GPU-hours` budget).
