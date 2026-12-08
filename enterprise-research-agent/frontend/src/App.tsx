@@ -3,7 +3,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes } from "react-router-dom
 import { AuthProvider } from "./auth/AuthProvider";
 import { useAuth } from "./auth/context";
 import { RequireAuth } from "./auth/RequireAuth";
-import { FolderIcon, LogoMark, LogOutIcon, SearchIcon } from "./components/icons";
+import { FolderIcon, HistoryIcon, LogoMark, LogOutIcon, SearchIcon } from "./components/icons";
 import CollectionsPage from "./pages/CollectionsPage";
 import LoginPage from "./pages/LoginPage";
 import HistoryPage from "./pages/HistoryPage";
@@ -35,7 +35,7 @@ function AppShell() {
               <SearchIcon size={16} />
               Research
             </NavLink>
-            <NavLink to="/history" className="nav-link">History</NavLink>
+            <NavLink to="/history" className="nav-link"><HistoryIcon size={16} />History</NavLink>
           </nav>
 
           <div className="site-account">

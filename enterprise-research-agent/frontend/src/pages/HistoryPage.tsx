@@ -1,30 +1,53 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { researchApi } from "../api/research";
 import type { Page, ResearchJob } from "../api/client";
 import { errorMessage } from "../lib/errors";
 import { formatDateTime } from "../lib/format";
+import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 
 const PAGE_SIZE = 20;
 const STATUS_LABELS: Record<ResearchJob["status"], string> = {
   queued: "Queued", running: "Running", succeeded: "Completed", failed: "Failed", cancelled: "Cancelled",
 };
+const STATUS_TONES: Record<ResearchJob["status"], StatusTone> = {
+  queued: "neutral", running: "progress", succeeded: "success", failed: "danger", cancelled: "neutral",
+};
 
 export default function HistoryPage() {
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState({ q: "", offset: 0 });
+  const [params, setParams] = useSearchParams();
+  const q = (params.get("q") ?? "").trim().slice(0, 200);
+  const rawOffset = Number(params.get("offset") ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  const [draft, setDraft] = useState(q);
   const [data, setData] = useState<Page<ResearchJob> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
+  useEffect(() => { setDraft(q); }, [q]);
+
+  function pageParams(nextOffset: number) {
+    const next = new URLSearchParams();
+    if (q) next.set("q", q);
+    if (nextOffset) next.set("offset", String(nextOffset));
+    return next;
+  }
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    researchApi.list(query.q, PAGE_SIZE, query.offset).then((page) => {
-      if (!cancelled) setData(page);
+    researchApi.list(q, PAGE_SIZE, offset).then((page) => {
+      if (cancelled) return;
+      if (offset > 0 && offset >= page.total) {
+        const last = Math.max(0, Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE);
+        const next = new URLSearchParams();
+        if (q) next.set("q", q);
+        if (last) next.set("offset", String(last));
+        cancelled = true;
+        setParams(next, { replace: true });
+      } else setData(page);
     }).catch((err: unknown) => {
       if (!cancelled) {
         setData(null);
@@ -34,11 +57,13 @@ export default function HistoryPage() {
       if (!cancelled) setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [query, refresh]);
+  }, [q, offset, refresh, setParams]);
 
   function search(event: FormEvent) {
     event.preventDefault();
-    setQuery({ q: draft.trim(), offset: 0 });
+    const term = draft.trim();
+    setParams(term ? { q: term } : {});
+    if (term === q && offset === 0) setRefresh((n) => n + 1);
   }
 
   return (
@@ -61,25 +86,25 @@ export default function HistoryPage() {
           <button type="button" className="button button-secondary" onClick={() => setRefresh((n) => n + 1)}>Try again</button>
         </div>}
         {!loading && data && <>
-          {data.items.length === 0 ? <p role="status">{query.q ? "No questions match your search." : "No research jobs yet."}</p> : <>
+          {data.items.length === 0 ? <p role="status">{q ? "No questions match your search." : "No research jobs yet."}</p> : <>
             <div className="history-table-wrap">
               <table className="documents-table">
                 <caption>Your research jobs, newest first</caption>
                 <thead><tr><th>Question</th><th>Status</th><th>Created</th></tr></thead>
                 <tbody>{data.items.map((job) => <tr key={job.job_id}>
                   <td><Link to={`/research/${job.job_id}`}>{job.question}</Link></td>
-                  <td>{STATUS_LABELS[job.status]}</td><td>{formatDateTime(job.created_at)}</td>
+                  <td><StatusBadge tone={STATUS_TONES[job.status]} label={STATUS_LABELS[job.status]} /></td><td>{formatDateTime(job.created_at)}</td>
                 </tr>)}</tbody>
               </table>
             </div>
-            <p role="status">{query.offset + 1}–{query.offset + data.items.length} of {data.total}</p>
+            <p role="status">{offset + 1}–{offset + data.items.length} of {data.total}</p>
           </>}
-          <nav className="history-pagination" aria-label="History pages">
-            <button type="button" className="button button-secondary" disabled={query.offset === 0}
-              onClick={() => setQuery({ ...query, offset: Math.max(0, query.offset - PAGE_SIZE) })}>Previous</button>
-            <button type="button" className="button button-secondary" disabled={query.offset + PAGE_SIZE >= data.total}
-              onClick={() => setQuery({ ...query, offset: query.offset + PAGE_SIZE })}>Next</button>
-          </nav>
+          {(data.total > PAGE_SIZE || offset > 0) && <nav className="history-pagination" aria-label="History pages">
+            <button type="button" className="button button-secondary" disabled={offset === 0}
+              onClick={() => setParams(pageParams(Math.max(0, offset - PAGE_SIZE)))}>Previous</button>
+            <button type="button" className="button button-secondary" disabled={offset + PAGE_SIZE >= data.total}
+              onClick={() => setParams(pageParams(offset + PAGE_SIZE))}>Next</button>
+          </nav>}
         </>}
       </section>
     </div>

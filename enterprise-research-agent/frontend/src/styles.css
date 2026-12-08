@@ -1503,12 +1503,14 @@ button.cite-chip:hover,
 }
 
 @media (max-width: 720px) {
-  .site-header-inner { flex-wrap: wrap; height: auto; min-height: var(--header-height); padding-block: var(--space-2); }
   .site-nav { order: 3; width: 100%; justify-content: center; }
 
   .site-header-inner {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--header-height);
     gap: var(--space-3);
-    padding: 0 var(--space-4);
+    padding: var(--space-2) var(--space-4);
   }
 
   .brand span,

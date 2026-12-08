@@ -304,6 +304,7 @@ export const handlers = [
     const user = currentUser(request);
     if (!user) return apiError(401, "unauthorized", "Not authenticated");
     const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toLowerCase();
+    // Literal substring only; SQL wildcard escaping is verified by backend integration tests.
     const jobs = db.jobs.filter((job) => job.ownerId === user.id && job.question.toLowerCase().includes(q))
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.job_id.localeCompare(a.job_id));
     return HttpResponse.json(paginate(jobs.map(toJob), request));

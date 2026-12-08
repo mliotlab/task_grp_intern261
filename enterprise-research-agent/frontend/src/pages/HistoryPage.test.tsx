@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 
 import App from "../App";
 import { API_URL, auth, type ResearchJob } from "../api/client";
@@ -13,9 +13,14 @@ const jobs: ResearchJob[] = Array.from({ length: 21 }, (_, i) => ({
   created_at: "2026-12-03T01:00:00Z", updated_at: "2026-12-03T01:00:00Z",
 }));
 
-function openHistory() {
-  return render(<MemoryRouter initialEntries={["/history"]}
-    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><App /></MemoryRouter>);
+function BackControl() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>Browser back</button>;
+}
+
+function openHistory(path = "/history") {
+  return render(<MemoryRouter initialEntries={[path]}
+    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><App /><BackControl /></MemoryRouter>);
 }
 
 beforeEach(() => { auth.token = mockTokenFor(DEMO_USER.email); });
@@ -39,7 +44,34 @@ it("paginates server results, searches literally and resets the offset", async (
   await screen.findByRole("link", { name: "Policy question 0" });
   expect(calls.at(-1)?.get("q")).toBe("Policy & 100%");
   expect(calls.at(-1)?.get("offset")).toBe("0");
-  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  expect(screen.queryByRole("navigation", { name: "History pages" })).toBeNull();
+});
+
+it("restores search and page when returning from a report", async () => {
+  server.use(http.get(`${API_URL}/v1/research`, ({ request }) => {
+    const offset = Number(new URL(request.url).searchParams.get("offset"));
+    return HttpResponse.json({ items: jobs.slice(offset, offset + 20), total: 21, limit: 20, offset });
+  }));
+  openHistory("/history?q=Policy&offset=20");
+  fireEvent.click(await screen.findByRole("link", { name: "Policy question 20" }));
+  await screen.findByText("Report not found");
+  fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+  expect(await screen.findByRole("link", { name: "Policy question 20" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Search questions")).toHaveValue("Policy");
+});
+
+it.each([0, 1])("moves to a valid page when only %i jobs remain", async (total) => {
+  const offsets: number[] = [];
+  server.use(http.get(`${API_URL}/v1/research`, ({ request }) => {
+    const offset = Number(new URL(request.url).searchParams.get("offset"));
+    offsets.push(offset);
+    return HttpResponse.json({ items: offset || !total ? [] : [jobs[0]], total, limit: 20, offset });
+  }));
+  openHistory("/history?offset=20");
+  if (total) await screen.findByRole("link", { name: "Policy question 0" });
+  else await screen.findByText("No research jobs yet.");
+  expect(offsets).toEqual([20, 0]);
+  expect(screen.queryByRole("navigation", { name: "History pages" })).toBeNull();
 });
 
 it("shows empty history and an empty search result", async () => {
