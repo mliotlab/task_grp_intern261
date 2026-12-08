@@ -6,6 +6,7 @@ eval/results/
 eval/reports/retrieval_*.json
 eval/reports/*-junit.xml
 .env
+backend/loadtest/results/
 eval/datasets/v1/corpus/
 
 eval/benchmarks/ingestion/results/*.log
