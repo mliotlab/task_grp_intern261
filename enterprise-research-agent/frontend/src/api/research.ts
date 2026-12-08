@@ -1,4 +1,4 @@
-import { api, type JobStatus, type ResearchJob } from "./client";
+import { api, type JobStatus, type Page, type ResearchJob } from "./client";
 
 export interface ResearchCreate {
   question: string;
@@ -26,6 +26,10 @@ export const QUESTION_MIN = 10;
 export const QUESTION_MAX = 2000;
 
 export const researchApi = {
+  list: (q = "", limit = 20, offset = 0) => {
+    const params = new URLSearchParams({ q, limit: String(limit), offset: String(offset) });
+    return api<Page<ResearchJob>>(`/v1/research?${params}`);
+  },
   create: (body: ResearchCreate) =>
     api<ResearchAccepted>("/v1/research", { method: "POST", body: JSON.stringify(body) }),
   get: (jobId: string) => api<ResearchJob>(`/v1/research/${jobId}`),
