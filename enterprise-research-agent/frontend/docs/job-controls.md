@@ -11,6 +11,8 @@ Backend dependency: ERA-58 / PR #154 implements `POST /v1/research/{id}/cancel` 
 #154 is merged on main. Validate this frontend against that deployed version; local mock success
 is not integration acceptance. ERA-81 timing fields distinguish creation, worker start/finish
 and recorded worker time; the UI never uses `updated_at` as completion time.
+Worker time is shown only when `finished_at` exists. Queued/running jobs hide it, including
+after manual retry when `processing_ms` still contains previous attempts.
 A running worker may stop at a step boundary after cancellation; the API status is authoritative.
 
 Run `npm run test -- --run src/components/JobActions.test.tsx` from `frontend` for focused checks.

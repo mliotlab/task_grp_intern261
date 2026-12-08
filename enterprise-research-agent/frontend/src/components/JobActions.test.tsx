@@ -52,16 +52,19 @@ it("confirms cancellation, prevents duplicate POSTs and loads cancelled state", 
 it("retries a failed job and returns to active polling", async () => {
   let status: JobStatus = "failed";
   server.use(
-    http.get(`${API_URL}/v1/research/j1`, () => HttpResponse.json(job(status))),
+    http.get(`${API_URL}/v1/research/j1`, () => HttpResponse.json({ ...job(status), processing_ms: 2500,
+      finished_at: status === "failed" ? "2026-12-03T01:00:04Z" : null })),
     http.post(`${API_URL}/v1/research/j1/retry`, () => {
       status = "queued";
       return HttpResponse.json({ job_id: "j1", status }, { status: 202 });
     }),
   );
   openJob();
+  expect(await screen.findByText("Worker time 2.5 s")).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Retry job" }));
   expect(await screen.findByRole("button", { name: "Cancel job" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Retry job" })).toBeNull();
+  expect(screen.queryByText(/Worker time/)).toBeNull();
 });
 
 it("refreshes after a conflict and never automatically retries the POST", async () => {
@@ -93,4 +96,13 @@ it("shows the API's job timing without deriving it from updated_at", async () =>
   openJob();
   expect(await screen.findByText("Worker time 2.5 s")).toBeInTheDocument();
   expect(screen.queryByText(/2099/)).toBeNull();
+});
+
+it.each(["queued", "running"] as const)("hides unfinalized worker timing for %s", async (status) => {
+  server.use(http.get(`${API_URL}/v1/research/j1`, () => HttpResponse.json({
+    ...job(status), processing_ms: 0, finished_at: null,
+  })));
+  openJob();
+  await screen.findByRole("button", { name: "Cancel job" });
+  expect(screen.queryByText(/Worker time/)).toBeNull();
 });
