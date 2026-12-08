@@ -81,7 +81,7 @@ def rescale_boxes(
 
 
 def filter_geometric_outliers(
-    boxes: list[BoundingBox], cfg: Stage1FilteringConfig
+    boxes: list[BoundingBox], cfg: Stage1FilteringConfig | None = None
 ) -> list[BoundingBox]:
     """Remove degenerate boxes and extreme size outliers (e.g. price tags) before Stage 1 rows.
 

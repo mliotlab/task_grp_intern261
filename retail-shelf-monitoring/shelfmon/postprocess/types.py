@@ -11,6 +11,7 @@ import copy
 import math
 from dataclasses import dataclass, field
 from functools import lru_cache
+from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -232,7 +233,8 @@ class EvaluationConfig(_Section):
 
 @lru_cache(maxsize=1)
 def _default_config_dict() -> dict[str, Any]:
-    with DEFAULT_CONFIG_PATH.open(encoding="utf-8") as fh:
+    config_resource = resources.files("shelfmon.postprocess").joinpath("config.yaml")
+    with config_resource.open(encoding="utf-8") as fh:
         return yaml.safe_load(fh)
 
 
