@@ -72,4 +72,4 @@ source = ["app", "workers", "eval"]
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 0   # raise to 70 by Sprint 4 (NFR-07)
+fail_under = 70  # Sprint 3 exit criterion (NFR-07, DESIGN R6)

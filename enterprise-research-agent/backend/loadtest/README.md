@@ -2,6 +2,12 @@
 
 Run only against a development/test stack. Each Locust user creates a synthetic account and
 reads its own `/v1/auth/me`, `/v1/collections`, `/v1/research`; credentials are not saved.
+Before timing, each account seeds 3 collections and 50 synthetic research jobs and waits for
+terminal job states. Measured lists use nonzero offsets (collections: limit 2/offset 1;
+research: limit 20/offset 20); empty/underfilled pages fail. JSON `dataset` records seeded
+account/collection/job counts and per-account volumes. Setup is excluded from latency gates.
+Use a disposable mock-LLM test stack: seed jobs contain no documents and do not certify report
+quality or realistic report sizes. Collections/jobs are deleted on stop; synthetic accounts remain.
 Install `pip install -e ".[dev,load]"` from `backend`. Create `loadtest/results` first.
 
 ```powershell

@@ -14,8 +14,8 @@ from locust import HttpUser, between, events
 from locust.exception import StopUser
 
 
-def summarize(stats, mode: str, minimum: int = 20) -> dict:
-    rows = [
+def metric_rows(stats):
+    return [
         {
             "type": entry.method,
             "name": entry.name,
@@ -25,33 +25,28 @@ def summarize(stats, mode: str, minimum: int = 20) -> dict:
         }
         for entry in stats.entries.values()
     ]
+
+
+def summarize(stats, minimum: int = 20) -> dict:
+    rows = metric_rows(stats)
     api = [
         r
         for r in rows
         if r["type"] in {"GET", "POST"} and not r["name"].startswith(("setup/", "cleanup/"))
     ]
-    jobs = [r for r in rows if r["type"] == "JOB" and r["name"] == "research total"]
-    expected = 3 if mode == "api" else 2
-    api_ok = len(api) == expected and all(
+    api_ok = len(api) == 3 and all(
         r["count"] >= minimum and r["p95_ms"] is not None and r["p95_ms"] <= 300 for r in api
     )
-    jobs_ok = mode == "api" or (
-        bool(jobs)
-        and all(
-            r["count"] >= minimum and r["p95_ms"] is not None and r["p95_ms"] <= 180_000
-            for r in jobs
-        )
-    )
     return {
-        "mode": mode,
+        "mode": "api",
         "minimum_samples_per_endpoint": minimum,
         "metrics": rows,
-        "passed": mode in {"api", "research"}
-        and api_ok
-        and jobs_ok
-        and not any(r["failures"] for r in rows),
-        "not_measured": ["ingestion"] + (["research"] if mode == "api" else []),
+        "passed": api_ok and not any(r["failures"] for r in rows),
+        "not_measured": ["ingestion", "research"],
     }
+
+
+SUMMARIZERS = {"api": summarize}
 
 
 class AuthenticatedUser(HttpUser):
@@ -95,8 +90,11 @@ class AuthenticatedUser(HttpUser):
 @events.quitting.add_listener
 def write_report(environment, **kwargs):
     mode = os.getenv("ERA_LOAD_MODE", "api")
-    report = summarize(
-        environment.stats, mode, max(20, int(os.getenv("ERA_LOAD_MIN_SAMPLES", "20")))
+    factory = SUMMARIZERS.get(mode)
+    report = (
+        factory(environment.stats, max(20, int(os.getenv("ERA_LOAD_MIN_SAMPLES", "20"))))
+        if factory
+        else {"mode": mode, "passed": False, "metrics": [], "error": "Unknown workload mode"}
     )
     target = urlsplit(environment.host or "")
     port = target.port or (443 if target.scheme == "https" else 80)
@@ -116,6 +114,7 @@ def write_report(environment, **kwargs):
             "duration_seconds": getattr(environment.parsed_options, "run_time", None),
             "target_commit": os.getenv("ERA_LOAD_TARGET_COMMIT", "unspecified"),
             "tool_commit": os.getenv("GITHUB_SHA", "unspecified"),
+            "dataset": getattr(environment, "era_dataset", {}),
         }
     )
     path = Path(os.getenv("ERA_LOAD_REPORT", "loadtest/results/summary.json"))
