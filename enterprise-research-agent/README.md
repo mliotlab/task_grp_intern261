@@ -120,6 +120,8 @@ make test           # pytest (unit) + vitest
 make openapi        # regenerate the API contract after changing endpoints, then commit it
 ```
 
+Coverage note: `make test` runs backend unit tests only; CI also runs integration tests. Both apply the 70% gate, so their percentages can differ. A unit-only run below 70% must be fixed even if the last full CI run passed.
+
 ## Requirements traceability
 
 | ID | Requirement | Priority | Where | Status |
