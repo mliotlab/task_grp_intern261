@@ -112,6 +112,12 @@ Verifies the backend-only Walking Skeleton inside Docker via REST API (does not 
    docker compose stop    # keep DB data (use `docker compose down -v` only to wipe volumes)
    ```
 
+### Frontend end-to-end tests (ERA-52 Part B)
+
+Playwright drives registration/login, collection creation, PDF upload/ingestion, research and
+citation display and source-passage retrieval against the Docker stack. See
+[`e2e/README.md`](e2e/README.md) for real-stack and frontend-only local commands and CI artifacts.
+
 Quality gates:
 
 ```bash
@@ -119,6 +125,8 @@ make lint           # ruff + eslint + tsc
 make test           # pytest (unit) + vitest
 make openapi        # regenerate the API contract after changing endpoints, then commit it
 ```
+
+Coverage note: `make test` runs backend unit tests only; CI also runs integration tests. Both apply the 70% gate, so their percentages can differ. A unit-only run below 70% must be fixed even if the last full CI run passed.
 
 ## Requirements traceability
 
@@ -154,8 +162,8 @@ make openapi        # regenerate the API contract after changing endpoints, then
 |---|---|---|
 | 1 | Discovery & Design | PRD, Design Doc v0, corpus chosen, 30-question eval set, ADRs (queue, LLM) |
 | 2 | Walking Skeleton | auth + upload + ingestion + one research job end-to-end in Docker, Design Doc v1 |
-| 3 | Feature Complete & Evaluation | full pipeline, UI, history, cancel/retry, E2E, load test, Test Plan, Eval Report |
-| 4 | Hardening & Release | coverage ≥ 70%, perf fixes, `era-v1.0.0`, Runbook, Postmortem |
+| 3 | Feature Complete & Evaluation | full pipeline, UI, history, cancel/retry, E2E, load test, coverage ≥ 70%, Test Plan, Eval Report |
+| 4 | Hardening & Release | maintain coverage ≥ 70%, perf fixes, `era-v1.0.0`, Runbook, Postmortem |
 
 ## Licenses
 
