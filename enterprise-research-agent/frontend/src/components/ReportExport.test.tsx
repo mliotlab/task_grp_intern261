@@ -59,6 +59,29 @@ it("opens printing with a useful filename and restores the page title", () => {
   render(<ReportExport job={job} />);
   fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
   expect(print).toHaveBeenCalledTimes(1);
+  expect(document.title).toBe("research-j1");
+  expect(screen.getByRole("button", { name: "Export PDF" })).toBeDisabled();
+  fireEvent(window, new Event("afterprint"));
+  expect(document.title).toBe(title);
+});
+
+it("exports an abstention report without an empty Sources section", () => {
+  const withoutSources = { ...job, citations: [], report_markdown: "No supporting evidence.\n\n" };
+  expect(reportMarkdown(withoutSources)).toBe("# Chính sách tài khoản?\n\nNo supporting evidence.\n");
+  render(<ReportExport job={withoutSources} />);
+  expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "Exported sources" })).toBeNull();
+});
+
+it("cleans up an asynchronous print session on unmount", () => {
+  const title = document.title;
+  const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+  const view = render(<ReportExport job={job} />);
+  const button = screen.getByRole("button", { name: "Export PDF" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(print).toHaveBeenCalledTimes(1);
+  view.unmount();
   expect(document.title).toBe(title);
 });
 

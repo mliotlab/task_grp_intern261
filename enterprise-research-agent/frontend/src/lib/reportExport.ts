@@ -11,5 +11,6 @@ function escapeMarkdown(text: string): string {
 
 export function reportMarkdown(job: ResearchJob): string {
   const sources = job.citations.map((citation) => `- ${escapeMarkdown(sourceLabel(citation))}`).join("\n");
-  return `# ${escapeMarkdown(job.question)}\n\n${job.report_markdown ?? ""}\n\n## Sources\n\n${sources}\n`;
+  const report = `# ${escapeMarkdown(job.question)}\n\n${(job.report_markdown ?? "").trimEnd()}`;
+  return `${report}${sources ? `\n\n## Sources\n\n${sources}` : ""}\n`;
 }

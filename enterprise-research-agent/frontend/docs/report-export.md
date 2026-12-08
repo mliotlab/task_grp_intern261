@@ -6,7 +6,9 @@ Open a completed research report and scroll to its export controls.
   Markdown and a reference list with source filenames and page/section metadata.
 - **Export PDF** opens browser printing. Choose **Save as PDF**, choose a destination and save.
   Print styles hide navigation, controls and the interactive source panel. The PDF includes
-  the question, rendered report and a source list; long reports paginate on A4.
+  the question, rendered report and a source list; long reports paginate on A4, including long
+  reference lists. Reports without citations omit the source section. The download filename
+  stays active until `afterprint`, including browsers with an asynchronous print dialog.
 
 Only successful jobs with a nonempty report are exportable. Export runs in the browser and
 does not send the report to an external service. Printing can be restricted by browser policy;
