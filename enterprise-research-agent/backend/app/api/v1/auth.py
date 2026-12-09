@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.api.errors import error_responses
+from app.api.rate_limit import limit_by_client
 from app.core.config import get_settings
 from app.core.security import (
     create_access_token,
@@ -35,7 +36,8 @@ def _normalize(email: str) -> str:
     "/register",
     response_model=UserOut,
     status_code=status.HTTP_201_CREATED,
-    responses=error_responses(409, 422, messages={409: EMAIL_TAKEN}),
+    responses=error_responses(409, 422, 429, messages={409: EMAIL_TAKEN}),
+    dependencies=[Depends(limit_by_client("register"))],
 )
 def register(body: RegisterRequest, db: Session = Depends(get_db)) -> UserOut:
     """Create an account. The password is stored only as a bcrypt hash (NFR-05)."""
@@ -56,7 +58,8 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> UserOut:
 @router.post(
     "/login",
     response_model=TokenResponse,
-    responses=error_responses(401, 422, messages={401: INVALID_CREDENTIALS}),
+    responses=error_responses(401, 422, 429, messages={401: INVALID_CREDENTIALS}),
+    dependencies=[Depends(limit_by_client("login"))],
 )
 def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     """Return a JWT that expires after `JWT_EXPIRE_MINUTES`.

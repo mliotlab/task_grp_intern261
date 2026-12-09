@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     jwt_expire_minutes: int = 60
 
+    rate_limit_enabled: bool = True
+    rate_limit_auth_per_minute: int = Field(default=10, ge=1)
+    rate_limit_write_per_minute: int = Field(default=60, ge=1)
+
     # Uploads (FR-02)
     upload_dir: Path = Path("var/uploads")
     max_upload_mb: int = 20

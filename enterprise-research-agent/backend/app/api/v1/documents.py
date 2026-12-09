@@ -17,6 +17,7 @@ from app.api.deps import (
     page_params,
 )
 from app.api.errors import error_responses
+from app.api.rate_limit import limit_by_user
 from app.api.upload import cleanup_file, promote_staged_file, stage_upload
 from app.core.config import get_settings
 from app.db.session import get_db
@@ -114,7 +115,8 @@ def _verify_committed_document(db: Session, doc_id: uuid.UUID, dest_path: Path) 
     "/collections/{collection_id}/documents",
     response_model=DocumentOut,
     status_code=status.HTTP_202_ACCEPTED,
-    responses=error_responses(413, 415),
+    responses=error_responses(413, 415, 429),
+    dependencies=[Depends(limit_by_user("write"))],
 )
 def upload_document(
     collection_id: uuid.UUID,

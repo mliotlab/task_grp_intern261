@@ -48,6 +48,10 @@ _EXAMPLES: dict[int, tuple[str, str]] = {
         "Unsupported file type: .xlsx (only .pdf, .docx or .md is supported)",
     ),
     422: ("Request validation failed", "Request validation failed"),
+    429: (
+        "Too many requests from this client or account in the current minute",
+        "Too many requests, try again later",
+    ),
 }
 
 
