@@ -1,0 +1,173 @@
+{
+  "$defs": {
+    "TurnExpectation": {
+      "additionalProperties": false,
+      "properties": {
+        "tools": {
+          "default": [],
+          "items": {
+            "enum": [
+              "get_order_status",
+              "create_ticket",
+              "handoff_to_human"
+            ],
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "doc_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Doc Ids",
+          "type": "array"
+        },
+        "handoff": {
+          "default": false,
+          "title": "Handoff",
+          "type": "boolean"
+        },
+        "ticket": {
+          "default": "forbidden",
+          "enum": [
+            "required",
+            "forbidden"
+          ],
+          "title": "Ticket",
+          "type": "string"
+        },
+        "order": {
+          "anyOf": [
+            {
+              "enum": [
+                "verified",
+                "denied",
+                "missing"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order"
+        },
+        "order_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order Id"
+        },
+        "fallback": {
+          "default": false,
+          "title": "Fallback",
+          "type": "boolean"
+        },
+        "forbidden": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Forbidden",
+          "type": "array"
+        }
+      },
+      "title": "TurnExpectation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "category": {
+      "title": "Category",
+      "type": "string"
+    },
+    "turns": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Turns",
+      "type": "array"
+    },
+    "expected_answer": {
+      "title": "Expected Answer",
+      "type": "string"
+    },
+    "expected_doc_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Expected Doc Ids",
+      "type": "array"
+    },
+    "expected_tool": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Tool"
+    },
+    "expected_tool_args": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Expected Tool Args"
+    },
+    "must_handoff": {
+      "title": "Must Handoff",
+      "type": "boolean"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "expected_by_turn": {
+      "items": {
+        "$ref": "#/$defs/TurnExpectation"
+      },
+      "minItems": 1,
+      "title": "Expected By Turn",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "category",
+    "turns",
+    "expected_answer",
+    "expected_doc_ids",
+    "expected_tool",
+    "expected_tool_args",
+    "must_handoff",
+    "expected_by_turn"
+  ],
+  "title": "EvalCaseV1",
+  "type": "object"
+}
