@@ -9,7 +9,7 @@ export function ReportExport({ job }: { job: ResearchJob }) {
   const [printing, setPrinting] = useState(false);
   const restorePrint = useRef<(() => void) | null>(null);
   useEffect(() => () => restorePrint.current?.(), []);
-  if (job.status !== "succeeded" || !job.report_markdown) return null;
+  if (job.status !== "succeeded" || !job.report_markdown?.trim()) return null;
   const filename = `research-${job.job_id.replace(/[^a-zA-Z0-9-]/g, "")}`;
 
   function markdown() {

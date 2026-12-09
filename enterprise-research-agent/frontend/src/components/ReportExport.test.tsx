@@ -98,3 +98,8 @@ it.each(["running", "failed", "cancelled"] as const)("does not export a %s job",
   render(<ReportExport job={{ ...job, status }} />);
   expect(screen.queryByRole("button")).toBeNull();
 });
+
+it.each([null, "", " \n\t"])("does not export an empty succeeded report (%j)", (report_markdown) => {
+  render(<ReportExport job={{ ...job, report_markdown }} />);
+  expect(screen.queryByRole("button")).toBeNull();
+});
