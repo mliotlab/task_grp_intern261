@@ -94,7 +94,7 @@ def test_retryable_error_with_retries_left_requeues_and_raises(
     assert _row(factory, doc_id) == (
         DocumentStatus.QUEUED,
         1,
-        "ConnectionError: embedding service down",
+        "Processing failed temporarily and will be retried.",
     )
 
 
@@ -106,7 +106,7 @@ def test_last_attempt_marks_failed_without_raising(factory, make_document, monke
     assert _row(factory, doc_id) == (
         DocumentStatus.FAILED,
         3,
-        "ConnectionError: embedding service down",
+        "Processing failed because of an internal error.",
     )
 
 
@@ -120,17 +120,30 @@ def test_no_rq_retry_left_marks_failed(factory, make_document, monkeypatch, retr
 
 
 @pytest.mark.parametrize(
-    "error",
-    [ValueError("No extractable text found in the document."), FileNotFoundError("gone")],
+    ("error", "expected"),
+    [
+        (
+            tasks.UnprocessableDocumentError("No extractable text found in the document."),
+            "No extractable text found in the document.",
+        ),
+        (
+            FileNotFoundError("Document file not found: /srv/era/uploads/9f2c.pdf"),
+            "The uploaded file is no longer available.",
+        ),
+        (
+            ValueError("xref table at offset 18213 is broken"),
+            "The document could not be processed.",
+        ),
+    ],
 )
-def test_permanent_error_fails_on_first_attempt(factory, make_document, monkeypatch, error) -> None:
+def test_permanent_error_fails_on_first_attempt_with_a_safe_message(
+    factory, make_document, monkeypatch, error, expected
+) -> None:
     doc_id = make_document()
     _rq(monkeypatch, retries_left=2)
     _fail_with(monkeypatch, error)
     process_document(doc_id)
-    status, attempts, message = _row(factory, doc_id)
-    assert (status, attempts) == (DocumentStatus.FAILED, 1)
-    assert message is not None and type(error).__name__ in message
+    assert _row(factory, doc_id) == (DocumentStatus.FAILED, 1, expected)
 
 
 def test_retry_after_requeue_succeeds_and_clears_error(factory, make_document, monkeypatch) -> None:
