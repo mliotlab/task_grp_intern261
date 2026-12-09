@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -218,3 +219,50 @@ def test_default_embedding_provider_is_local(monkeypatch):
     settings = Settings(_env_file=None)
 
     assert settings.embedding_provider == "local"
+
+
+def test_local_model_prefers_local_cache_without_network(monkeypatch):
+    settings = configure_embedding(monkeypatch, provider="local")
+    settings.local_embedding_model = "intfloat/multilingual-e5-small"
+    calls = []
+    sentinel = object()
+
+    def fake_loader(model_name, **kwargs):
+        calls.append((model_name, kwargs))
+        return sentinel
+
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=fake_loader)
+    )
+    embedding_module._local_model.cache_clear()
+    try:
+        assert embedding_module._local_model() is sentinel
+        assert calls == [("intfloat/multilingual-e5-small", {"local_files_only": True})]
+    finally:
+        embedding_module._local_model.cache_clear()
+
+
+def test_local_model_falls_back_to_download_when_cache_missing(monkeypatch):
+    settings = configure_embedding(monkeypatch, provider="local")
+    settings.local_embedding_model = "intfloat/multilingual-e5-small"
+    calls = []
+    sentinel = object()
+
+    def fake_loader(model_name, **kwargs):
+        calls.append((model_name, kwargs))
+        if kwargs.get("local_files_only"):
+            raise OSError("not cached")
+        return sentinel
+
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=fake_loader)
+    )
+    embedding_module._local_model.cache_clear()
+    try:
+        assert embedding_module._local_model() is sentinel
+        assert calls == [
+            ("intfloat/multilingual-e5-small", {"local_files_only": True}),
+            ("intfloat/multilingual-e5-small", {}),
+        ]
+    finally:
+        embedding_module._local_model.cache_clear()

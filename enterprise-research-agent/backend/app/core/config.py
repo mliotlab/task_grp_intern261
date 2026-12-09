@@ -70,8 +70,8 @@ class Settings(BaseSettings):
     retrieval_candidate_k: int = Field(default=20, gt=0)
     retrieval_rrf_k: int = Field(default=60, gt=0)
 
-    # Limit Evidence (ERA-61)
-    research_max_evidence: int = Field(default=10, ge=5)
+    # Limit Evidence (ERA-61, raised from 10 to 15 in ERA-90)
+    research_max_evidence: int = Field(default=15, ge=5)
 
 
 @lru_cache
