@@ -51,7 +51,7 @@ class TicketRepository:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -107,6 +107,79 @@ class TicketRepository:
                 ),
             )
         return record
+
+    def create_atomic(
+        self,
+        *,
+        session_id: str,
+        category: TicketCategory,
+        summary: str,
+        priority: TicketPriority,
+        status: TicketStatus,
+        is_handoff: bool,
+        conversation_summary: str | None,
+        idempotency_key: str | None,
+        created_at: str,
+        updated_at: str,
+    ) -> TicketRecord:
+        """Atomically deduplicate by idempotency_key, allocate next TK-XXXXXX, and insert."""
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if idempotency_key:
+                existing = conn.execute(
+                    "SELECT * FROM tickets WHERE idempotency_key = ?",
+                    (idempotency_key,),
+                ).fetchone()
+                if existing is not None:
+                    conn.execute("COMMIT")
+                    return self._to_record(existing)
+
+            row = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 AS nxt FROM tickets").fetchone()
+            ticket_id = f"TK-{int(row['nxt']):06d}"
+
+            conn.execute(
+                """
+                INSERT INTO tickets (
+                    ticket_id, session_id, category, summary, priority, status,
+                    is_handoff, conversation_summary, idempotency_key, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticket_id,
+                    session_id,
+                    category.value,
+                    summary,
+                    priority.value,
+                    status.value,
+                    int(is_handoff),
+                    conversation_summary,
+                    idempotency_key,
+                    created_at,
+                    updated_at,
+                ),
+            )
+            conn.execute("COMMIT")
+            return TicketRecord(
+                ticket_id=ticket_id,
+                session_id=session_id,
+                category=category,
+                summary=summary,
+                priority=priority,
+                status=status,
+                is_handoff=is_handoff,
+                conversation_summary=conversation_summary,
+                idempotency_key=idempotency_key,
+                created_at=created_at,
+                updated_at=updated_at,
+            )
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
 
     def find_by_idempotency_key(self, idempotency_key: str) -> TicketRecord | None:
         with self._connect() as conn:
