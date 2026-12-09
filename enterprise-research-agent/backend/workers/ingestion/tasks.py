@@ -25,7 +25,7 @@ from sqlalchemy import delete, select, update
 
 from app.core.config import get_settings
 from app.core.limits import MAX_DOCX_UNCOMPRESSED_BYTES
-from app.core.logging import job_id_var
+from app.core.logging import job_id_var, request_id_var
 from app.db.session import get_sessionmaker
 from app.models.document import Chunk, Document, DocumentStatus
 from workers.embedding import embed_chunks
@@ -434,11 +434,22 @@ def process_document(
 ) -> None:
     """Execute the complete ingestion pipeline for one document."""
 
-    token = job_id_var.set(document_id)
+    rq_job = get_current_job()
+    job_meta = rq_job.meta if rq_job is not None else {}
+
+    request_id = job_meta.get("request_id") if isinstance(job_meta, dict) else None
+
+    if not isinstance(request_id, str) or not request_id.strip():
+        request_id = None
+
+    request_token = request_id_var.set(request_id)
+    job_token = job_id_var.set(document_id)
+
     try:
         _process_document(document_id, timings)
     finally:
-        job_id_var.reset(token)
+        job_id_var.reset(job_token)
+        request_id_var.reset(request_token)
 
 
 def _process_document(
