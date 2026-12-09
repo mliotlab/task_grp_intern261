@@ -4,7 +4,7 @@
 
 ## 1. TL;DR
 
-Sprint 2 delivered the walking skeleton (analyze/alert API, PostgreSQL persistence, post-processing v1, Docker Compose + CI smoke test, Design Doc v1) and a fine-tuned YOLO26s (`val` mAP@0.5 0.9335 vs 0.3753 pretrained baseline). Not finished: post-processing v2 (#139) is researched and awaiting team/mentor feedback, and the real YOLO weights are not yet wired into the API (#144). Needed: feedback on ADR-0005/0006 and the post-processing v2 approach.
+Sprint 2 delivered the walking skeleton (analyze/alert API, PostgreSQL persistence, post-processing v1, Docker Compose + CI smoke test, Design Doc v1) and a fine-tuned YOLO26s (`val_spike50` mAP@0.5: 0.3753 pretrained baseline → 0.9250; full `val` mAP@0.5: 0.9335). Not finished: post-processing v2 (#139) is researched and awaiting team/mentor feedback, and the real YOLO weights are not yet wired into the API (#144). Needed: feedback on ADR-0005/0006 and the post-processing v2 approach.
 
 ## 2. Sprint goal and outcome
 
@@ -39,7 +39,7 @@ Sprint 2 delivered the walking skeleton (analyze/alert API, PostgreSQL persisten
     |---|---|---|
     | Pretrained YOLO26s (Sprint 1 baseline) | 0.3753 / 0.1731 | – |
     | Fine-tuned Stage 2 ep20 o2m | **0.9250 / 0.5976** | **0.9335 / 0.6002** |
-    - `val` F1 = 0.8958, duplicate rate 0.15%, GPU p95 ≈ 142–145 ms (target NFR-03 met on GPU); GPU budget used 3.77 / 10.0 h. Late-epoch overfitting observed (ep80 lower than ep20), so ep20 was selected. The 200-image `test` split is not used for training or selection.
+    - `val` F1 = 0.8958, duplicate rate 0.15%, detector-only GPU p95 ≈ 142–145 ms (`142.2 ms` on `val_spike50`, `145.3 ms` on `val`; end-to-end API latency belongs to #180); GPU budget used 3.77 / 10.0 h. Late-epoch overfitting observed (ep80 lower than ep20), so ep20 was selected. The 200-image `test` split is not used for training or selection.
   - **Post-processing v2 (NFR-02) on Roboflow v4 `valid`** (30 images, 161 GT gaps), default `config.yaml`, matching `v_overlap ≥ 0.50`, `IoU_x ≥ 0.50`:
     | Stage | TP | FP | FN | Precision | Recall | F1 |
     |---|---:|---:|---:|---:|---:|---:|
@@ -68,8 +68,8 @@ Sprint 2 delivered the walking skeleton (analyze/alert API, PostgreSQL persisten
 
 | ID | Description | Impact (H/M/L) | Likelihood (H/M/L) | Mitigation | Owner | Status |
 |---|---|---:|---:|---|---|---|
-| R1 | CPU latency measured on images larger than the NFR-03 limit. | H | L | Fine-tuned model evaluated at single-pass `imgsz=1920`; GPU p95 ≈ 143 ms. Re-check end-to-end API latency in #180. | Nguyên / Phú | Mitigated |
-| R2 | Pretrained COCO semantics do not match the single-class product definition. | H | H | Fine-tuned YOLO26s: `val` mAP@0.5 0.9335 vs 0.3753 baseline. | Phú | Closed |
+| R1 | CPU latency measured on images larger than the NFR-03 limit; end-to-end API latency not yet measured. | H | L | Fine-tuned model evaluated at single-pass `imgsz=1920`; GPU p95 ≈ 142–145 ms measures detector inference only. End-to-end API and CPU latency will be measured in #180. | Nguyên / Phú | Open |
+| R2 | Pretrained COCO semantics do not match the single-class product definition. | H | H | Fine-tuned YOLO26s on `val_spike50`: mAP@0.5 0.3753 → 0.9250 (full `val`: 0.9335). | Phú | Closed |
 | R3 | Row-grouping heuristics fail on stacked/oblique displays. | M | M | Post-processing v2 (tilted tier tracking, stack consolidation) under review in #139. | Phú | Open |
 | R4 | PostgreSQL runtime integration not implemented. | H | M | Compose service, health gating, and upload smoke test done in #140; automated CI upload smoke is #177. | Nguyên | Mitigated |
 | R5 | The gap `test` split must remain untouched while tuning. | H | L | Tune only on `valid`; use `test` only for the final report (#181). | Phú / Nguyên | Controlled |
