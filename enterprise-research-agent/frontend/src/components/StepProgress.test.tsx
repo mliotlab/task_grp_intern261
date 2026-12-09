@@ -8,22 +8,28 @@ const labels = () =>
     .map((li) => li.querySelector(".step-label")?.textContent);
 
 describe("StepProgress (FR-04)", () => {
-  it("shows only the Sprint 2 steps and marks the next one as running", () => {
+  it("shows all five stages while extract has not been reported yet", () => {
     render(
       <StepProgress
         jobStatus="running"
-        steps={[{ name: "retrieve", status: "done", duration_ms: 95 }]}
+        steps={[
+          { name: "plan", status: "done" },
+          { name: "retrieve", status: "done", duration_ms: 95 },
+        ]}
       />,
     );
-    expect(labels()).toEqual(["Retrieve passages", "Write report", "Verify citations"]);
+    expect(labels()).toEqual([
+      "Plan sub-questions", "Retrieve passages", "Extract findings", "Write report", "Verify citations",
+    ]);
     const items = screen.getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("completed");
-    expect(items[1]).toHaveTextContent("in progress");
+    expect(items[2]).toHaveTextContent("in progress");
   });
 
   it("marks nothing as running while the job is queued", () => {
     render(<StepProgress jobStatus="queued" steps={[]} />);
     expect(screen.getByRole("list", { name: "Research progress" })).toBeInTheDocument();
+    expect(labels()).toHaveLength(5);
     expect(screen.queryByText("in progress")).toBeNull();
   });
 
@@ -39,7 +45,7 @@ describe("StepProgress (FR-04)", () => {
     );
     const list = screen.getByRole("list", { name: "Previous attempt" });
     expect(list).toHaveClass("steps-previous");
-    expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent("failed");
+    expect(within(list).getByText("Write report").closest("li")).toHaveTextContent("failed");
     expect(screen.queryByText("in progress")).toBeNull();
   });
 
@@ -61,5 +67,12 @@ describe("StepProgress (FR-04)", () => {
       "Write report",
       "Verify citations",
     ]);
+  });
+
+  it("uses the API running stage when earlier stages are absent", () => {
+    render(<StepProgress jobStatus="running" steps={[{ name: "extract", status: "running" }]} />);
+    expect(screen.getByText("Extract findings").closest("li")).toHaveTextContent("in progress");
+    expect(screen.getAllByText("in progress")).toHaveLength(1);
+    expect(screen.getByText("Plan sub-questions").closest("li")).toHaveTextContent("pending");
   });
 });
