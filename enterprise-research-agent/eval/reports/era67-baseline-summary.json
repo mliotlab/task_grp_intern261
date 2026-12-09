@@ -1,0 +1,115 @@
+{
+  "issue": "ERA-67",
+  "run_date_utc": "2026-12-09",
+  "commit_sha": "56045081ecb296561b0c61c8b30533865d20aa93",
+  "harness_fix_commit": "4a6b08c",
+  "dataset": {
+    "version": "v1",
+    "sha256": "c02cf6cdab29bac4235505fafe2b9ddd3e3441b90b318fd8a1d83fe24992936e",
+    "question_count": 30,
+    "corpus_documents": 80,
+    "corpus_chunks": 25490
+  },
+  "pipeline_config": {
+    "llm_provider": "gemini",
+    "model_version": "gemini-3.5-flash-lite",
+    "prompt_version": "v1",
+    "embedding_model": "intfloat/multilingual-e5-small",
+    "retrieval_top_k": 5,
+    "research_max_evidence": 10
+  },
+  "judge_config": {
+    "judge_mode": "gemini",
+    "judge_model": "gemini-3.6-flash",
+    "judge_prompt_version": "v1",
+    "judge_prompt_sha256": "938f6534a8a398796ebbe1aa442f020e8f97d146a6539255074859622e7bc40b",
+    "adr_reference": "ADR-0003 Section 6 (backup Judge model due to gemini-3.8-flash 504 timeout exhausting daily RPD)"
+  },
+  "research_counts": {
+    "succeeded": 30
+  },
+  "judge_counts": {
+    "completed": 12,
+    "rule_scored": 18
+  },
+  "nfr01_citation_audit": {
+    "target": 0.9,
+    "passed": false,
+    "total_exported_citations": 100,
+    "sample_seed": 20261209,
+    "sample_size": 52,
+    "reviewer": "R3-HoangNhan",
+    "supported_count": 42,
+    "unsupported_count": 10,
+    "citation_accuracy": 0.8077,
+    "cross_lingual_issue_count": 0,
+    "single_marker_sample": {
+      "supported": 31,
+      "total": 32,
+      "accuracy": 0.9688
+    },
+    "multi_marker_sample": {
+      "supported": 11,
+      "total": 20,
+      "accuracy": 0.55
+    },
+    "artifact": "eval/reports/era67-nfr01-citation-audit.csv"
+  },
+  "nfr02_coverage": {
+    "target": 0.7,
+    "passed": false,
+    "automated_30q": {
+      "scored_count": 30,
+      "unknown_count": 0,
+      "unverified_excerpt_count": 0,
+      "end_to_end_coverage": 0.1556,
+      "verified_end_to_end_coverage": 0.1556,
+      "answered_reports_count": 12,
+      "answered_reports_mean_coverage": 0.3889,
+      "canonical_abstention_count": 18
+    },
+    "manual_blind_audit_10q": {
+      "sample_seed": 20261209,
+      "reviewer": "R3-HoangNhan",
+      "report_count": 10,
+      "answered_report_count": 6,
+      "abstention_report_count": 4,
+      "key_point_count": 38,
+      "agreement_count": 37,
+      "agreement_rate": 0.9737,
+      "answered_only_agreement_count": 22,
+      "answered_only_key_point_count": 23,
+      "answered_only_agreement_rate": 0.9565,
+      "cohen_kappa": 0.907,
+      "manual_macro_coverage": 0.15,
+      "judge_macro_coverage": 0.1833,
+      "delta_judge_minus_manual": 0.0333,
+      "artifact": "eval/reports/era67-nfr02-manual-vs-judge.csv"
+    }
+  },
+  "nfr03_research_latency_ms": {
+    "client_e2e_ms": {
+      "count": 30,
+      "p95": 169044.797
+    },
+    "server_e2e_ms": {
+      "count": 30,
+      "p95": 166624.867
+    },
+    "queue_wait_ms": {
+      "count": 30,
+      "p95": 9953.474
+    },
+    "server_run_ms": {
+      "count": 30,
+      "p95": 161832.96000000002
+    },
+    "processing_ms": {
+      "count": 30,
+      "p95": 154235.0
+    },
+    "excluded_by_status": {},
+    "target_p95_ms": 180000,
+    "passed": true
+  }
+}
