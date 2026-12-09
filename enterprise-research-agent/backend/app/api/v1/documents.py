@@ -19,6 +19,7 @@ from app.api.deps import (
 from app.api.errors import error_responses
 from app.api.upload import cleanup_file, promote_staged_file, stage_upload
 from app.core.config import get_settings
+from app.core.logging import request_id_var
 from app.db.session import get_db
 from app.models import Chunk, Collection, Document, DocumentStatus, User
 from app.schemas.common import Page
@@ -208,7 +209,13 @@ def upload_document(
         cleanup_file(staged.temp_path)
 
     try:
-        enqueue("ingestion", INGEST_TASK_PATH, str(doc.id), job_id=str(doc.id))
+        enqueue(
+            "ingestion",
+            INGEST_TASK_PATH,
+            str(doc.id),
+            job_id=str(doc.id),
+            meta={"request_id": request_id_var.get()},
+        )
     except Exception:
         # Per DESIGN.md §4.1: keep status=queued, log server-side, and still return 202.
         logger.exception(
