@@ -62,7 +62,14 @@ def make_document(factory: sessionmaker[Session], tmp_path: Path):
 
 
 def _rq(monkeypatch: pytest.MonkeyPatch, retries_left: int | None) -> None:
-    job = None if retries_left is None else SimpleNamespace(should_retry=retries_left > 0)
+    job = (
+        None
+        if retries_left is None
+        else SimpleNamespace(
+            should_retry=retries_left > 0,
+            meta={},
+        )
+    )
     monkeypatch.setattr(tasks, "get_current_job", lambda: job)
 
 
