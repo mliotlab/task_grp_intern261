@@ -64,7 +64,7 @@ jobs:
           path: customer-support-agent/coverage.xml
 
   eval:
-    name: CSA - Eval harness (10 deterministic mock cases)
+    name: CSA - Eval harness (reduced, mock LLM)
     needs: [changes, lint-test]
     if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
