@@ -53,7 +53,8 @@ truyền lại cùng model khi resume. Chạy một tiến trình tại một th
 
 `--max-judges` giới hạn số câu gọi Judge mỗi lượt (mặc định 15 ở live). Mỗi câu có thể dùng tối đa
 hai request khi retry. `--judge-rpm` giới hạn tốc độ tối đa 4 request/phút trong một tiến trình,
-kể cả retry. Khi chạm `--max-judges` hoặc hết hạn mức Judge, các câu còn lại có report được lưu là
+kể cả retry; `--judge-timeout` mặc định 120 giây/request để đáp ứng độ trễ thinking của
+`gemini-3.8-flash`. Khi chạm `--max-judges` hoặc hết hạn mức Judge, các câu còn lại có report được lưu là
 `deferred` (lý do cụ thể ghi ở `judge_error`) và có thể chấm tiếp sau. CLI trả mã `2` khi lượt chạy
 còn dở, kể cả khi đã lưu kết quả của một phần số câu.
 
