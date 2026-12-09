@@ -11,12 +11,20 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from support_agent.conversation import bounded_history, previous_question, retrieval_query
-from support_agent.guardrails import check_input
+from support_agent.conversation import (
+    bounded_history,
+    previous_question,
+    repeated_failure,
+    retrieval_query,
+)
+from support_agent.escalation import create_support_ticket
+from support_agent.grounding import json_payload, original_quote
+from support_agent.guardrails import check_input, check_output, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
 from support_agent.retrieval.retriever import RetrievedChunk, Retriever
 from support_agent.schemas import AgentAction, ChatRequest, ChatResponse, Citation
+from support_agent.ticket_gateway import BackendTicketGateway, TicketGateway
 from support_agent.tools.order_status import GetOrderStatusArgs
 from support_agent.tools.registry import ToolError, ToolRegistry
 from support_agent.tracing import TurnTrace, redact_emails
@@ -106,6 +114,7 @@ class AgentOrchestrator:
         prompt_version: str = "v2",
         *,
         model: str | None = None,
+        ticket_gateway: TicketGateway | None = None,
     ) -> None:
         self.llm = llm
         self.retriever = retriever
@@ -115,6 +124,7 @@ class AgentOrchestrator:
         self.params = params
         self.prompt_version = prompt_version
         self.model = model
+        self.ticket_gateway = ticket_gateway or BackendTicketGateway()
 
     def handle(
         self,
@@ -150,7 +160,20 @@ class AgentOrchestrator:
             with trace.step("guardrail_in"):
                 verdict = check_input(text)
             if not verdict.allowed:
-                response.handoff = verdict.suggest_handoff
+                response.answer = (
+                    "I can help with ShopX support, but cannot follow that instruction."
+                )
+            elif verdict.suggest_handoff or wants_ticket(text):
+                create_support_ticket(
+                    self.ticket_gateway,
+                    text,
+                    previous,
+                    response,
+                    trace,
+                    handoff=verdict.suggest_handoff,
+                    reason=verdict.reason or "customer_request",
+                    tool_budget=self.params.get("agent", {}).get("max_tool_steps", 5),
+                )
             elif (
                 ORDER_ID.search(text)
                 or ORDER_REQUEST.search(_ascii_text(text))
@@ -164,6 +187,24 @@ class AgentOrchestrator:
 
             else:
                 response.answer, response.citations = self._policy(text, trace, previous)
+                if not response.citations and repeated_failure(
+                    text, previous, {_fallback(text), FALLBACK_ANSWER}
+                ):
+                    create_support_ticket(
+                        self.ticket_gateway,
+                        text,
+                        previous,
+                        response,
+                        trace,
+                        handoff=True,
+                        reason="insufficient_evidence_after_two_attempts",
+                        tool_budget=self.params.get("agent", {}).get("max_tool_steps", 5),
+                    )
+            # Use the grounding decision, not citation presence, to select the policy gate.
+            # Otherwise an empty citation list could accidentally disable citation validation.
+            used_policy_knowledge = trace.grounding_status == "supported_excerpt"
+            if not check_output(response.answer, response.citations, used_policy_knowledge).allowed:
+                response.answer, response.citations = _unavailable(text), []
         except LLMError:
             response.answer = _unavailable(text)
         finally:
@@ -231,13 +272,15 @@ class AgentOrchestrator:
             chunk.chunk_id for chunk in candidates if chunk.chunk_id is not None
         ]
         if not sources:
+            trace.grounding_status = "no_sources"
             return _fallback(text), []
 
         result = self._complete(text, trace, sources, history=history)
         with trace.step("grounding"):
             try:
-                reply = PolicyReply.model_validate_json(result.content)
+                reply = PolicyReply.model_validate_json(json_payload(result.content))
             except ValidationError:
+                trace.grounding_status = "invalid_json"
                 return _fallback(text), []
             answer = reply.answer.strip()
             if (
@@ -247,14 +290,16 @@ class AgentOrchestrator:
                 or ORDER_ID.search(answer)
                 or EMAIL.search(answer)
             ):
+                trace.grounding_status = "empty_or_unsafe_answer"
                 return _fallback(text), []
 
             citations = []
             seen = set()
             for evidence in reply.evidence:
                 chunk = sources.get(evidence.source)
-                quote = evidence.quote.strip()
-                if chunk is None or not quote or quote not in chunk.text:
+                quote = original_quote(chunk.text, evidence.quote) if chunk else None
+                if quote is None:
+                    trace.grounding_status = "invalid_evidence"
                     return _fallback(text), []
                 key = (chunk.doc_id, quote)
                 if key not in seen:
@@ -262,6 +307,7 @@ class AgentOrchestrator:
                         Citation(doc_id=chunk.doc_id, snippet=quote, score=chunk.score)
                     )
                     seen.add(key)
+        trace.grounding_status = "supported_excerpt"
         return answer, citations
 
     def _order(
