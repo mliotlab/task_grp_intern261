@@ -6,6 +6,7 @@ from collections import defaultdict
 from typing import Protocol
 
 from support_agent.llm.base import Message
+from support_agent.storage.sessions import SQLiteSessionStore
 
 
 class SessionStore(Protocol):
@@ -32,3 +33,6 @@ class InMemorySessionStore:
 
     def append(self, session_id: str, *messages: Message) -> None:
         self._data[session_id].extend(messages)
+
+
+__all__ = ["InMemorySessionStore", "SQLiteSessionStore", "SessionStore"]

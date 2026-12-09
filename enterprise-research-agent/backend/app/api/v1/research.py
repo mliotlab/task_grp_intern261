@@ -14,13 +14,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import (
     PageParams,
     get_current_user,
-    not_implemented,
     page_params,
 )
 from app.api.errors import error_responses
 from app.core.logging import job_id_var, request_id_var
 from app.db.session import get_db
-from app.models import Collection, Document, ResearchJob, User
+from app.models import Collection, Document, JobStatus, ResearchJob, User
 from app.schemas.common import Page
 from app.schemas.research import (
     CitationOut,
@@ -89,7 +88,37 @@ def _out(db: Session, job: ResearchJob) -> ResearchOut:
         error=job.error,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        started_at=job.started_at,
+        finished_at=job.finished_at,
+        processing_ms=job.processing_ms,
     )
+
+
+def _enqueue_research(job_id: uuid.UUID) -> None:
+    token = job_id_var.set(str(job_id))
+    try:
+        enqueue(
+            "research",
+            RESEARCH_TASK_PATH,
+            str(job_id),
+            job_id=str(job_id),
+            meta={"request_id": request_id_var.get()},
+        )
+    except Exception:
+        logger.exception("Could not enqueue research job", extra={"step": "enqueue"})
+    finally:
+        job_id_var.reset(token)
+
+
+def _lock_owned_job(db: Session, job_id: uuid.UUID, user: User) -> ResearchJob:
+    job = db.scalar(
+        select(ResearchJob)
+        .where(ResearchJob.id == job_id, ResearchJob.owner_id == user.id)
+        .with_for_update()
+    )
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Research job not found")
+    return job
 
 
 @router.post(
@@ -117,19 +146,7 @@ def create_research(
     db.add(job)
     db.commit()
 
-    token = job_id_var.set(str(job.id))
-    try:
-        enqueue(
-            "research",
-            RESEARCH_TASK_PATH,
-            str(job.id),
-            job_id=str(job.id),
-            meta={"request_id": request_id_var.get()},
-        )
-    except Exception:
-        logger.exception("Could not enqueue research job", extra={"step": "enqueue"})
-    finally:
-        job_id_var.reset(token)
+    _enqueue_research(job.id)
     return ResearchAccepted(job_id=job.id, status=job.status)
 
 
@@ -189,9 +206,20 @@ def list_research(
     "/{job_id}/cancel",
     response_model=ResearchOut,
     responses=error_responses(404, 409, messages={409: "Job has already finished"}),
+    description="Cancel a queued or running research job owned by the caller. A running "
+    "worker stops at the next step boundary and never overwrites the cancellation.",
 )
-def cancel_research(job_id: uuid.UUID, user: User = Depends(get_current_user)) -> ResearchOut:
-    raise not_implemented("FR-10")
+def cancel_research(
+    job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResearchOut:
+    job = _lock_owned_job(db, job_id, user)
+    if job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Job has already finished")
+    job.status, job.error, job.finished_at = JobStatus.CANCELLED, None, func.now()
+    db.commit()
+    return _out(db, job)
 
 
 @router.post(
@@ -199,6 +227,20 @@ def cancel_research(job_id: uuid.UUID, user: User = Depends(get_current_user)) -
     response_model=ResearchAccepted,
     status_code=202,
     responses=error_responses(404, 409, messages={409: "Only failed jobs can be retried"}),
+    description="Run a failed research job owned by the caller again with a fresh attempt "
+    "budget. Only one of several concurrent retries is accepted and enqueued.",
 )
-def retry_research(job_id: uuid.UUID, user: User = Depends(get_current_user)) -> ResearchAccepted:
-    raise not_implemented("FR-10")
+def retry_research(
+    job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ResearchAccepted:
+    job = _lock_owned_job(db, job_id, user)
+    if job.status != JobStatus.FAILED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only failed jobs can be retried")
+    job.status, job.attempts, job.finished_at = JobStatus.QUEUED, 0, None
+    job.steps, job.citations, job.report_markdown, job.error = [], [], None, None
+    db.commit()
+
+    _enqueue_research(job.id)
+    return ResearchAccepted(job_id=job.id, status=job.status)

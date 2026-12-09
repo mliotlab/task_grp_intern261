@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import enum
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, ForeignKey, Integer, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, IdMixin, TimestampMixin, enum_column
@@ -38,6 +39,9 @@ class ResearchJob(IdMixin, TimestampMixin, Base):
         enum_column(JobStatus, "job_status"), default=JobStatus.QUEUED, index=True
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_ms: Mapped[int] = mapped_column(Integer, default=0)
     # [{"name": "plan", "status": "done", "duration_ms": 1234}, ...]  (FR-04, NFR-06)
     steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     report_markdown: Mapped[str | None] = mapped_column(Text)

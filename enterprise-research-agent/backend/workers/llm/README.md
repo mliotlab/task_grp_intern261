@@ -70,12 +70,13 @@ kiểm strict 3–5 câu (mỗi câu tối đa 500 ký tự). Không cắt bớt
 Mock tạo ba câu mẫu xác định từ tối đa 400 ký tự đầu, chỉ để kiểm thử hợp đồng.
 
 Output có nội dung nhưng sai hợp đồng ném `LLMOutputValidationError(retryable=False)`;
-phản hồi rỗng ném `LLMAPIError(retryable=False)`. Không fallback hay gọi thêm LLM để sửa.
+phản hồi rỗng ném `LLMAPIError(retryable=False)`. Adapter không fallback hay gọi thêm LLM để sửa;
+pipeline chỉ bắt `LLMOutputValidationError` để quay về câu hỏi gốc (DESIGN Mục 4.2).
 Đây là chính sách bổ sung cho planning của ERA-63. Timeout/429/quota ngày dùng lại
 chính sách adapter bên dưới: tối đa hai request/lượt, RQ có thể chạy lại cả job.
 Log chỉ ghi `schema_error`/`invalid_count`, không ghi payload gốc.
 
-Planning **chưa bật trong worker/web mặc định**. ERA-63B nối `plan(state)` vào runner;
+Planning **chưa bật trong worker/web mặc định**. Runner hỗ trợ `plan(state)` khi truyền steps;
 ERA-64 tích hợp đủ năm bước, cancellation tại ranh giới bước, chưa có checkpoint.
 
 Test từ `backend/`: `python -m pytest -q tests/unit/test_planning_adapter.py tests/unit/test_llm.py`
@@ -85,6 +86,20 @@ Smoke thật từ thư mục project (cần `GEMINI_API_KEY` trong `.env`, tiêu
 ```bash
 python -c "import sys; sys.path.insert(0, 'backend'); from app.core.config import get_settings; from workers.llm import get_llm_adapter; s=get_settings().model_copy(update={'llm_provider': 'gemini'}); r=get_llm_adapter(s).generate_plan('Theo NIST SP 800-207, PDP và PEP khác nhau và phối hợp ra sao?'); print(r)"
 ```
+
+### Extraction Adapter & Findings-aware Generation (ERA-64A)
+
+`extract_findings(question, evidence, sub_questions=())` trả `ExtractResponse(findings, provider, model)`
+bất biến với từng `ExtractedFinding(claim, chunk_id)`. Gemini dùng LangChain `json_schema` + `include_raw=True`;
+`ExtractOutput` kiểm kiểu nghiêm ngặt (`source_index` nguyên `>= 1`, không nhận `bool`/`float`/`str`),
+chuẩn hóa claim (≤ 600 ký tự), dedupe theo `(claim_key, source_index)` và kiểm tối đa 12 ý (`[]` hợp lệ,
+vượt 12 báo `extract_invalid_count`). Nếu bất kỳ `source_index` nào vượt số nguồn, adapter từ chối toàn bộ
+với `reason=invalid_source_index` (`LLMOutputValidationError(retryable=False)`); `evidence` rỗng trả `()`
+không gọi API. `generate_answer(..., findings=())` ánh xạ `chunk_id` sang marker `[n]` vào prompt viết báo cáo
+và giữ nguyên payload cũ khi `findings` rỗng. Nối `extract(state)` và bật pipeline 5 bước thuộc `ERA-64B`.
+
+Test từ `backend/`: `python -m pytest -q tests/unit/test_extraction_adapter.py tests/unit/test_planning_adapter.py tests/unit/test_llm.py`.
+
 Cấu hình trong `.env` (không commit file này):
 
 ```dotenv
@@ -128,5 +143,3 @@ docker run --rm --network none --entrypoint python era-llm-smoke scripts/smoke_l
 ```
 
 Smoke test ép dùng mock và tắt mạng container; không kiểm chứng kết nối Gemini thật.
-
-Tài liệu integration: https://docs.langchain.com/oss/python/integrations/chat/google_generative_ai

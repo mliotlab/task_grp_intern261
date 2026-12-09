@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -22,6 +23,7 @@ from services.api.main import (
 )
 from shelfmon.config import Settings, get_settings
 from shelfmon.persistence.image_storage import ImageStorage
+from shelfmon.persistence.repository import normalize_utc
 from shelfmon.schemas import AlertResponse, AnalysisResult, BoundingBox, ShelfRow
 
 
@@ -58,8 +60,10 @@ class FakeAlert:
 class FakeRepository:
     def __init__(self) -> None:
         self.saved: list[tuple[AnalysisResult, str, str, dict[str, Any]]] = []
+        self.analyses: dict[str, SimpleNamespace] = {}
         self.alerts: list[FakeAlert] = []
         self.requested_limits: list[int] = []
+        self.analysis_queries: list[dict[str, Any]] = []
 
     def save_analysis(
         self,
@@ -69,11 +73,42 @@ class FakeRepository:
         config_snapshot: dict[str, Any],
     ) -> None:
         self.saved.append((result, original_image_path, annotated_image_path, config_snapshot))
+        self.analyses[result.analysis_id] = SimpleNamespace(
+            analysis_id=result.analysis_id,
+            store_id=result.store_id,
+            created_at=result.created_at,
+            result_json=result.model_dump(mode="json"),
+            annotated_image_path=annotated_image_path,
+        )
         if result.alert:
             reason = "no_detection" if not result.rows else "low_fill"
             self.alerts.append(
                 FakeAlert(f"alert-{len(self.alerts) + 1}", result.analysis_id, reason=reason)
             )
+
+    def get_analysis(self, analysis_id: str) -> SimpleNamespace | None:
+        return self.analyses.get(analysis_id)
+
+    def list_analyses(
+        self,
+        store_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+    ) -> list[SimpleNamespace]:
+        self.analysis_queries.append(
+            {"store_id": store_id, "since": since, "until": until, "limit": limit}
+        )
+        s_utc, u_utc = normalize_utc(since), normalize_utc(until)
+        matches = [
+            rec
+            for rec in self.analyses.values()
+            if (store_id is None or rec.store_id == store_id)
+            and (s_utc is None or normalize_utc(rec.created_at) >= s_utc)
+            and (u_utc is None or normalize_utc(rec.created_at) <= u_utc)
+        ]
+        matches.sort(key=lambda r: (normalize_utc(r.created_at), r.analysis_id), reverse=True)
+        return matches[:limit]
 
     def list_unresolved_alerts(self, limit: int = 100) -> list[FakeAlert]:
         self.requested_limits.append(limit)
@@ -119,6 +154,9 @@ class FakeImageStorage:
 
     def remove(self, *relative_paths: str) -> None:
         self.removed.append(relative_paths)
+
+    def resolve_path(self, _relative_path: str) -> Path | None:
+        return None
 
 
 @pytest.fixture
@@ -502,3 +540,96 @@ def test_resolve_unknown_alert_returns_404(
     response = api_client.patch("/v1/alerts/missing", json={"status": "resolved"})
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_list_analyses_filters_orders_and_limits(
+    api_client: TestClient, fake_api_dependencies: tuple[FakeRepository, FakeImageStorage]
+) -> None:
+    repository, _ = fake_api_dependencies
+    for aid, sid, hour in [
+        ("a-1", "S001", 10),
+        ("a-2", "S002", 11),
+        ("a-3", "S001", 12),
+        ("a-4", "S001", 13),
+    ]:
+        dt = datetime(2026, 11, 26, hour, tzinfo=UTC)
+        res = sample_result(analysis_id=aid).model_copy(update={"store_id": sid, "created_at": dt})
+        repository.save_analysis(res, f"{sid}/{aid}_orig.png", "ann.png", {})
+
+    all_resp = api_client.get("/v1/analyses")
+    assert all_resp.status_code == 200
+    assert [item["analysis_id"] for item in all_resp.json()] == ["a-4", "a-3", "a-2", "a-1"]
+    assert repository.analysis_queries[-1]["limit"] == 100
+
+    filtered = api_client.get(
+        "/v1/analyses",
+        params={"store_id": "S001", "since": "2026-11-26T10:30:00Z", "limit": 1},
+    )
+    assert filtered.status_code == 200
+    assert [item["analysis_id"] for item in filtered.json()] == ["a-4"]
+
+    exact = api_client.get(
+        "/v1/analyses", params={"since": "2026-11-26T12:00:00Z", "until": "2026-11-26T12:00:00Z"}
+    )
+    assert exact.status_code == 200 and [item["analysis_id"] for item in exact.json()] == ["a-3"]
+    assert api_client.get("/v1/analyses", params={"store_id": "UNKNOWN"}).json() == []
+
+
+def test_list_analyses_rejects_invalid_filters(
+    api_client: TestClient, fake_api_dependencies: tuple[FakeRepository, FakeImageStorage]
+) -> None:
+    bad_range = "since=2026-11-26T13:00:00Z&until=2026-11-26T12:00:00Z"
+    bad_mixed = "since=2026-11-26T13:00:00&until=2026-11-26T12:00:00Z"
+    queries = ("store_id=../outside", "store_id=", f"store_id={'a' * 65}", "since=not-a-timestamp")
+    queries += ("until=2026-13-45T00:00:00Z", bad_range, bad_mixed, "limit=0", "limit=501")
+    for query in queries:
+        response = api_client.get(f"/v1/analyses?{query}")
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_get_annotated_image_returns_stored_jpeg_and_png(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    tmp_path: Path,
+) -> None:
+    repository, _ = fake_api_dependencies
+    image_dir = tmp_path / "images"
+    storage = ImageStorage(image_dir)
+    app.dependency_overrides[get_image_storage] = lambda: storage
+    for idx, (suffix, expected_mime) in enumerate([(".jpg", "image/jpeg"), (".png", "image/png")]):
+        aid = f"a-img-{idx}"
+        orig_path, ann_path = storage.save(
+            "S001", aid, b"orig", np.zeros((8, 8, 3), dtype=np.uint8), suffix
+        )
+        repository.save_analysis(sample_result(analysis_id=aid), orig_path, ann_path, {})
+        response = api_client.get(f"/v1/analyses/{aid}/image")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(expected_mime)
+        assert response.content == (image_dir / ann_path).read_bytes()
+
+
+def test_get_annotated_image_missing_or_traversal_returns_404(
+    api_client: TestClient,
+    fake_api_dependencies: tuple[FakeRepository, FakeImageStorage],
+    tmp_path: Path,
+) -> None:
+    repository, _ = fake_api_dependencies
+    image_dir = tmp_path / "images"
+    (image_dir / "S001").mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"secret")
+    (image_dir / "S001" / "escape.png").symlink_to(outside)
+    app.dependency_overrides[get_image_storage] = lambda: ImageStorage(image_dir)
+
+    bad_paths = ("S001/missing.png", "../outside.png", str(outside), "S001/escape.png")
+    for idx, bad_path in enumerate(bad_paths):
+        repository.save_analysis(
+            sample_result(analysis_id=f"bad-{idx}"), "S001/o.png", bad_path, {}
+        )
+
+    for target in ("unknown", *(f"bad-{i}" for i in range(len(bad_paths)))):
+        response = api_client.get(f"/v1/analyses/{target}/image")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "NOT_FOUND"
+        assert str(tmp_path) not in response.text and "outside" not in response.text

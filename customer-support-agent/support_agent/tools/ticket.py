@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from support_agent.tools.registry import Tool
 
@@ -26,13 +26,15 @@ class TicketPriority(StrEnum):
 
 
 class CreateTicketArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     category: TicketCategory
     summary: str = Field(min_length=10, max_length=1000)
     priority: TicketPriority = TicketPriority.MEDIUM
 
 
 class HandoffArgs(BaseModel):
-    reason: str = Field(description="Why the conversation is handed off to a human agent")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reason: str = Field(min_length=1, max_length=1000)
     conversation_summary: str = Field(min_length=10, max_length=2000)
 
 

@@ -131,4 +131,8 @@ export interface ResearchJob {
   error?: string | null;
   created_at: string;
   updated_at: string;
+  /** Optional for older responses; ERA-81 exposes authoritative timing fields. */
+  started_at?: string | null;
+  finished_at?: string | null;
+  processing_ms?: number;
 }

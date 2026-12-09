@@ -5,6 +5,7 @@ import { ApiError, type Citation, type JobStatus, type ResearchJob } from "../ap
 import { type Collection, listAllCollections } from "../api/collections";
 import { QUESTION_MAX, QUESTION_MIN, researchApi } from "../api/research";
 import { EmptyState } from "../components/EmptyState";
+import { JobActions } from "../components/JobActions";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
@@ -13,6 +14,7 @@ import {
   SearchIcon,
 } from "../components/icons";
 import { SourcesPanel } from "../components/SourcesPanel";
+import { ReportExport } from "../components/ReportExport";
 import { StatusBadge, type StatusTone } from "../components/StatusBadge";
 import { StepProgress } from "../components/StepProgress";
 import { usePolling } from "../hooks/usePolling";
@@ -271,9 +273,13 @@ function ResearchJobView({ jobId }: { jobId: string }) {
       <header className="job-header">
         <div className="job-header-meta">
           <StatusBadge tone={status.tone} label={status.label} />
-          <span>Started {formatDateTime(job.created_at)}</span>
+          <span>Created {formatDateTime(job.created_at)}</span>
+          {job.started_at && <span>Started {formatDateTime(job.started_at)}</span>}
+          {job.finished_at && <span>Finished {formatDateTime(job.finished_at)}</span>}
+          {job.finished_at && job.processing_ms != null && <span>Worker time {(job.processing_ms / 1000).toFixed(1)} s</span>}
         </div>
         <h1 className="job-question">{job.question}</h1>
+        <JobActions job={job} onRefresh={load} />
       </header>
 
       {!finished && (
@@ -316,6 +322,7 @@ function ResearchJobView({ jobId }: { jobId: string }) {
                 onSelectCitation={setSelected}
               />
             </Suspense>
+            <ReportExport job={job} />
           </article>
           <SourcesPanel citations={job.citations} selected={selected} onSelect={setSelected} />
         </div>

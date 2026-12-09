@@ -7,11 +7,17 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from redis import Redis
+from rq import Queue, SimpleWorker
+from rq.registry import ScheduledJobRegistry
+from rq.timeouts import TimerDeathPenalty
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import get_settings
 from app.models import Collection, Document, DocumentStatus, User
 from app.models.document import EMBEDDING_DIM, Chunk
+from workers import queue as queue_module
 from workers.ingestion import tasks
 from workers.ingestion.tasks import EmbeddedChunk, process_document
 
@@ -61,7 +67,11 @@ def _rq(monkeypatch: pytest.MonkeyPatch, retries_left: int | None) -> None:
 
 
 def _fail_with(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
-    def boom(path: str, content_type: str) -> list[EmbeddedChunk]:
+    def boom(
+        path: str,
+        content_type: str,
+        timings: dict[str, float] | None = None,
+    ) -> list[EmbeddedChunk]:
         raise error
 
     monkeypatch.setattr(tasks, "process_file", boom)
@@ -131,7 +141,11 @@ def test_retry_after_requeue_succeeds_and_clears_error(factory, make_document, m
         process_document(doc_id)
 
     chunk = EmbeddedChunk(0, "AC-2 account management", 1, None, [0.0] * EMBEDDING_DIM)
-    monkeypatch.setattr(tasks, "process_file", lambda path, content_type: [chunk])
+    monkeypatch.setattr(
+        tasks,
+        "process_file",
+        lambda path, content_type, timings=None: [chunk],
+    )
     process_document(doc_id)
     assert _row(factory, doc_id) == (DocumentStatus.READY, 2, None)
     with factory() as db:
@@ -168,7 +182,11 @@ def test_superseded_claim_does_not_overwrite_newer_attempt(
     doc_id = make_document()
     _rq(monkeypatch, retries_left=2)
 
-    def reclaimed_meanwhile(path: str, content_type: str) -> list[EmbeddedChunk]:
+    def reclaimed_meanwhile(
+        path: str,
+        content_type: str,
+        timings: dict[str, float] | None = None,
+    ) -> list[EmbeddedChunk]:
         with factory() as db:
             db.execute(update(Document).where(Document.id == uuid.UUID(doc_id)).values(attempts=2))
             db.commit()
@@ -180,3 +198,46 @@ def test_superseded_claim_does_not_overwrite_newer_attempt(
     with factory() as db:
         count = db.scalar(select(func.count()).where(Chunk.document_id == uuid.UUID(doc_id)))
     assert count == 0
+
+
+@pytest.fixture
+def rq_queue(monkeypatch: pytest.MonkeyPatch):
+    connection = Redis.from_url(get_settings().redis_url)
+    queue = Queue(f"s313-ingestion-{uuid.uuid4().hex}", connection=connection)
+    monkeypatch.setattr(queue_module, "get_redis", lambda: connection)
+    monkeypatch.setattr(queue_module, "Queue", lambda *args, **kwargs: queue)
+    yield queue
+    queue.delete(delete_jobs=True)
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    ("failures", "expected"), [(2, DocumentStatus.READY), (3, DocumentStatus.FAILED)]
+)
+def test_rq_retries_ingestion_at_most_twice(
+    factory, make_document, monkeypatch, rq_queue, failures, expected
+) -> None:
+    doc_id, calls = make_document(), []
+    chunk = EmbeddedChunk(0, "AC-2 account management", 1, None, [0.0] * EMBEDDING_DIM)
+
+    def flaky(path: str, content_type: str, timings=None) -> list[EmbeddedChunk]:
+        calls.append(path)
+        if len(calls) <= failures:
+            raise ConnectionError("embedding service down")
+        return [chunk]
+
+    monkeypatch.setattr(tasks, "process_file", flaky)
+    queue_module.enqueue("ingestion", process_document, doc_id, job_id=doc_id)
+    registry = ScheduledJobRegistry(queue=rq_queue)
+    for _ in range(4):
+        worker = SimpleWorker([rq_queue], connection=rq_queue.connection)
+        worker.death_penalty_class = TimerDeathPenalty
+        worker.work(burst=True, logging_level="WARNING")
+        if doc_id in registry.get_job_ids():
+            registry.remove(doc_id)
+            rq_queue.enqueue_job(rq_queue.fetch_job(doc_id))
+
+    assert len(calls) == 3
+    assert _row(factory, doc_id)[:2] == (expected, 3)
+    assert rq_queue.fetch_job(doc_id).get_status().value == "finished"
+    rq_queue.fetch_job(doc_id).delete()

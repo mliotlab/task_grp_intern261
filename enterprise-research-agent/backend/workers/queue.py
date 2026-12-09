@@ -11,11 +11,18 @@ from typing import Any, Literal
 
 from redis import Redis
 from rq import Queue, Retry
+from rq.job import JobStatus as RQJobStatus
 
 from app.core.config import get_settings
 
 QueueName = Literal["ingestion", "research"]
 JOB_TIMEOUT_SECONDS = 600
+ENDED_RQ_STATUSES = {
+    RQJobStatus.FINISHED,
+    RQJobStatus.FAILED,
+    RQJobStatus.STOPPED,
+    RQJobStatus.CANCELED,
+}
 
 
 @lru_cache
@@ -36,6 +43,9 @@ def enqueue(
     """
     settings = get_settings()
     q = Queue(queue, connection=get_redis())
+    previous = q.fetch_job(job_id) if job_id is not None else None
+    if previous is not None and previous.get_status(refresh=False) in ENDED_RQ_STATUSES:
+        previous.delete()
     job = q.enqueue(
         func,
         *args,

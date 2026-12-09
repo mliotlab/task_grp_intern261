@@ -73,12 +73,32 @@ make run              # http://localhost:8000/docs
 make install-ml       # when you need the detector or training (PyTorch + Ultralytics)
 ```
 
-With Docker (CPU image with Ultralytics):
+With Docker Compose (API, PostgreSQL, and dashboard):
 
 ```bash
 cp .env.example .env
 make up               # API :8000 · dashboard :8501
 ```
+
+If you already have a `.env`, merge in the PostgreSQL settings from `.env.example`
+instead of overwriting it. Keep `DATABASE_URL` in sync with the PostgreSQL credentials;
+the `postgres` hostname is internal to Compose. The example credentials are for local
+development only. For a host-side `make run` using SQLite, set
+`DATABASE_URL=sqlite:///var/shelfmon.db` in your shell.
+
+To verify the API and PostgreSQL without model weights or Ultralytics, start just
+those two services in a separate smoke project:
+
+```bash
+WITH_ML=0 docker compose -p rsm-smoke up -d --build --wait postgres api
+curl -fsS http://localhost:8000/health
+docker compose -p rsm-smoke exec -T api python - < tests/smoke/postgres_upload.py
+docker compose -p rsm-smoke down -v
+```
+
+Run this with port 8000 free. The upload script uses a fake detector with real
+post-processing and verifies the returned analysis ID in PostgreSQL. CI runs only
+the startup and `/health` checks. `down -v` removes the smoke project's test data.
 
 Analyze an image:
 
