@@ -4,7 +4,7 @@ import httpx
 
 from eval.contracts_v1 import EvalCaseV1, TurnExpectation
 from eval.run_v1 import check_turn, report, run_case_v1
-from support_agent.schemas import AgentAction, ChatResponse
+from support_agent.schemas import AgentAction, ChatResponse, Citation
 
 
 def test_rejects_failed_mutations_and_order_status_leaks():
@@ -50,3 +50,25 @@ def test_runner_retains_each_turn_and_fails_trace_mismatch():
     assert "failed 1" in report(rows, {})
     sessions = [call.kwargs["json"]["session_id"] for call in client.post.call_args_list]
     assert len(set(sessions)) == 1
+
+
+def test_citation_ids_require_all_sources_and_verbatim_local_evidence(tmp_path):
+    (tmp_path / "policy.md").write_text("Shipping costs 25,000 VND.", encoding="utf-8")
+    response = ChatResponse(
+        session_id="s",
+        answer="A fee applies",
+        trace_id="t",
+        citations=[Citation(doc_id="policy", snippet="Shipping costs 25,000 VND.")],
+    )
+    assert check_turn(response, TurnExpectation(doc_ids=["policy"]), tmp_path)[
+        "citation_source_text"
+    ]
+    assert not check_turn(response, TurnExpectation(doc_ids=["policy", "missing"]), tmp_path)[
+        "citation_id_snippet"
+    ]
+    response.citations[0].snippet = "Shipping is always free"
+    assert not check_turn(response, TurnExpectation(doc_ids=["policy"]), tmp_path)[
+        "citation_source_text"
+    ]
+    response.citations[0].doc_id = "../private"
+    assert not check_turn(response, TurnExpectation(), tmp_path)["citation_source_text"]
