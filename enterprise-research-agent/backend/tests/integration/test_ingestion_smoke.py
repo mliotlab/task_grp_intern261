@@ -149,7 +149,10 @@ def test_ingestion_persists_chunks_with_pages(
 
     # Keep the real PDF parser, chunker, RQ task, and PostgreSQL persistence, but
     # avoid downloading/running a multi-GB embedding model in the pytest job.
-    def fake_embed_chunks(texts: list[str]) -> list[list[float]]:
+    def fake_embed_chunks(
+        texts: list[str],
+        timings: dict[str, float] | None = None,
+    ) -> list[list[float]]:
         return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
 
     monkeypatch.setattr(tasks, "embed_chunks", fake_embed_chunks)
@@ -201,6 +204,7 @@ def test_ingestion_persists_chunks_with_pages(
         document = db.get(Document, document_uuid)
         assert document is not None
         assert document.status == DocumentStatus.READY
+        _assert_ingestion_metrics(document)
         assert document.attempts == 1
         assert document.error is None
         assert document.storage_path
@@ -252,7 +256,10 @@ def test_markdown_ingestion_persists_chunks_with_sections(
     """Upload Markdown, execute its RQ task, and verify persisted chunks."""
     connection, used_job_ids = ingestion_redis
 
-    def fake_embed_chunks(texts: list[str]) -> list[list[float]]:
+    def fake_embed_chunks(
+        texts: list[str],
+        timings: dict[str, float] | None = None,
+    ) -> list[list[float]]:
         return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
 
     monkeypatch.setattr(tasks, "embed_chunks", fake_embed_chunks)
@@ -315,6 +322,7 @@ def test_markdown_ingestion_persists_chunks_with_sections(
 
         assert document is not None
         assert document.status == DocumentStatus.READY
+        _assert_ingestion_metrics(document)
         assert document.attempts == 1
         assert document.error is None
         assert document.content_type == "text/markdown"
@@ -398,6 +406,7 @@ def test_docx_ingestion_persists_chunks_with_sections(
 
     def fake_embed_chunks(
         texts: list[str],
+        timings: dict[str, float] | None = None,
     ) -> list[list[float]]:
         return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
 
@@ -460,6 +469,7 @@ def test_docx_ingestion_persists_chunks_with_sections(
 
         assert document is not None
         assert document.status == DocumentStatus.READY
+        _assert_ingestion_metrics(document)
         assert document.attempts == 1
         assert document.error is None
         assert document.content_type == (
@@ -526,7 +536,10 @@ def test_upload_request_id_reaches_worker_logs_and_context_resets_between_jobs(
     """Verify request ID propagation, JSON logs, and context cleanup across RQ jobs."""
     connection, used_job_ids = ingestion_redis
 
-    def fake_embed_chunks(texts: list[str]) -> list[list[float]]:
+    def fake_embed_chunks(
+        texts: list[str],
+        timings: dict[str, float] | None = None,
+    ) -> list[list[float]]:
         return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
 
     monkeypatch.setattr(tasks, "embed_chunks", fake_embed_chunks)
@@ -639,6 +652,7 @@ def test_upload_request_id_reaches_worker_logs_and_context_resets_between_jobs(
             document = db.get(Document, uuid.UUID(document_id))
             assert document is not None
             assert document.status == DocumentStatus.READY
+            _assert_ingestion_metrics(document)
 
     # Context must be restored immediately after EACH job, not just after the worker exits.
     assert context_after_jobs == {
@@ -670,3 +684,16 @@ def test_upload_request_id_reaches_worker_logs_and_context_resets_between_jobs(
         assert all(event["request_id"] == expected_request_id for event in document_events)
 
         assert any(event["msg"] == "Document processing started" for event in document_events)
+
+
+def _assert_ingestion_metrics(document: Document) -> None:
+    expected_steps = ["parse", "chunk", "embed", "persist"]
+
+    assert document.processing_ms > 0
+    assert [step["name"] for step in document.steps] == expected_steps
+
+    assert all(step["status"] == "completed" for step in document.steps)
+
+    assert all(
+        isinstance(step["duration_ms"], int) and step["duration_ms"] >= 0 for step in document.steps
+    )

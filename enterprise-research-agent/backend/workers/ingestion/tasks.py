@@ -348,15 +348,29 @@ def process_file(
     strategy = get_settings().chunk_strategy
 
     t0 = time.perf_counter()
-    docs = parse_document(path, content_type)
-    t1 = time.perf_counter()
+    if timings is not None:
+        timings["_current_step"] = 1.0
 
-    chunks = CHUNKERS[strategy](docs)
-    t2 = time.perf_counter()
+    try:
+        docs = parse_document(path, content_type)
+    finally:
+        t1 = time.perf_counter()
+        if timings is not None:
+            timings["parse_seconds"] = t1 - t0
 
     if timings is not None:
-        timings["parse_seconds"] = t1 - t0
-        timings["chunk_seconds"] = t2 - t1
+        timings["_parse_completed"] = 1.0
+        timings["_current_step"] = 2.0
+
+    try:
+        chunks = CHUNKERS[strategy](docs)
+    finally:
+        t2 = time.perf_counter()
+        if timings is not None:
+            timings["chunk_seconds"] = t2 - t1
+
+    if timings is not None:
+        timings["_chunk_completed"] = 1.0
 
     if not chunks:
         if timings is not None:
@@ -365,11 +379,18 @@ def process_file(
 
     texts = [c.page_content for c in chunks]
 
-    embeddings = embed_chunks(texts) if timings is None else embed_chunks(texts, timings)
-    t3 = time.perf_counter()
+    if timings is not None:
+        timings["_current_step"] = 3.0
+
+    try:
+        embeddings = embed_chunks(texts) if timings is None else embed_chunks(texts, timings)
+    finally:
+        t3 = time.perf_counter()
+        if timings is not None:
+            timings["embed_seconds"] = t3 - t2
 
     if timings is not None:
-        timings["embed_seconds"] = t3 - t2
+        timings["_embed_completed"] = 1.0
 
     logger.info(
         "timing parse=%.2fs chunk=%.2fs embed=%.2fs chunks=%d (%.1f chunk/s embed)",
@@ -398,6 +419,44 @@ def process_file(
 
 
 PERMANENT_ERRORS = (FileNotFoundError, LookupError, ValueError)
+_INGESTION_STEP_DEFINITIONS = (
+    ("parse", 1.0, "_parse_completed", "parse_seconds"),
+    ("chunk", 2.0, "_chunk_completed", "chunk_seconds"),
+    ("embed", 3.0, "_embed_completed", "embed_seconds"),
+    ("persist", 4.0, "_persist_completed", "persist_seconds"),
+)
+
+
+def _build_step_metrics(
+    timings: dict[str, float] | None,
+    *,
+    completed_steps: set[str] | None = None,
+) -> list[dict[str, str | int]]:
+    if timings is None:
+        return []
+
+    completed_steps = completed_steps if completed_steps is not None else set()
+    current_step = timings.get("_current_step")
+    steps: list[dict[str, str | int]] = []
+
+    for name, step_id, marker, duration_key in _INGESTION_STEP_DEFINITIONS:
+        completed = timings.get(marker) == 1.0 or name in completed_steps
+        failed = not completed and current_step == step_id
+
+        if not completed and not failed:
+            continue
+
+        duration_seconds = max(0.0, timings.get(duration_key, 0.0))
+
+        steps.append(
+            {
+                "name": name,
+                "status": "completed" if completed else "failed",
+                "duration_ms": round(duration_seconds * 1000),
+            }
+        )
+
+    return steps
 
 
 def _record_failure(
@@ -405,6 +464,9 @@ def _record_failure(
     attempt: int,
     error: Exception,
     retry: bool,
+    *,
+    timings: dict[str, float] | None = None,
+    elapsed_ms: int = 0,
 ) -> bool:
     with get_sessionmaker()() as db:
         result = db.execute(
@@ -417,6 +479,8 @@ def _record_failure(
             .values(
                 status=DocumentStatus.QUEUED if retry else DocumentStatus.FAILED,
                 error=f"{type(error).__name__}: {error}",
+                processing_ms=Document.processing_ms + max(0, elapsed_ms),
+                steps=_build_step_metrics(timings),
             )
         )
         db.commit()
@@ -458,8 +522,13 @@ def _process_document(
 ) -> None:
     rq_job = get_current_job()
     rq_has_retries = rq_job is not None and rq_job.should_retry
-    started_at = time.perf_counter()
+
+    if timings is None:
+        timings = {}
+
     attempt: int | None = None
+    attempt_started_at: float | None = None
+
     settings = get_settings()
     max_attempts = 1 + settings.job_max_retries
     strategy = settings.chunk_strategy
@@ -505,6 +574,7 @@ def _process_document(
 
             db.commit()
             attempt = document.attempts
+            attempt_started_at = time.perf_counter()
 
         logger.info(
             "Document processing started",
@@ -535,8 +605,11 @@ def _process_document(
                 "chunk_count": len(embedded_chunks),
             },
         )
+        timings["_current_step"] = 4.0
         persist_started = time.perf_counter()
-        # Step 4: Persist chunks + mark READY (single transaction)
+
+        assert attempt_started_at is not None
+
         with get_sessionmaker()() as db:
             document = db.execute(
                 select(Document).where(Document.id == document_uuid).with_for_update()
@@ -571,16 +644,23 @@ def _process_document(
             document.status = DocumentStatus.READY
             document.error = None
 
-            db.commit()
-        if timings is not None:
+            db.flush()
+
             timings["persist_seconds"] = time.perf_counter() - persist_started
 
-        elapsed_seconds = time.perf_counter() - started_at
+            elapsed_seconds = time.perf_counter() - attempt_started_at
+            elapsed_ms = round(elapsed_seconds * 1000)
 
-        if timings is not None:
-            timings["total_seconds"] = elapsed_seconds
+            document.processing_ms = (document.processing_ms or 0) + elapsed_ms
 
-        elapsed_ms = round(elapsed_seconds * 1000, 1)
+            document.steps = _build_step_metrics(
+                timings,
+                completed_steps={"persist"},
+            )
+
+            db.commit()
+
+        timings["total_seconds"] = elapsed_seconds
 
         logger.info(
             "Document ingestion succeeded",
@@ -602,13 +682,22 @@ def _process_document(
         )
 
     except Exception as exc:
-        if attempt is None:
+        if attempt is None or attempt_started_at is None:
             logger.exception("Document ingestion failed", extra={"step": "failed"})
             raise
 
         retry = rq_has_retries and attempt < max_attempts and not isinstance(exc, PERMANENT_ERRORS)
         try:
-            recorded = _record_failure(document_uuid, attempt, exc, retry)
+            elapsed_ms = round((time.perf_counter() - attempt_started_at) * 1000)
+
+            recorded = _record_failure(
+                document_uuid,
+                attempt,
+                exc,
+                retry,
+                timings=timings,
+                elapsed_ms=elapsed_ms,
+            )
         except Exception:
             logger.exception(
                 "Failed to update document failure status",

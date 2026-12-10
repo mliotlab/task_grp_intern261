@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,15 +74,92 @@ def _rq(monkeypatch: pytest.MonkeyPatch, retries_left: int | None) -> None:
     monkeypatch.setattr(tasks, "get_current_job", lambda: job)
 
 
+def _set_step_timings(
+    timings: dict[str, float] | None,
+    *,
+    completed: tuple[str, ...],
+    current_step: str | None = None,
+) -> None:
+    if timings is None:
+        return
+
+    step_ids = {
+        "parse": 1.0,
+        "chunk": 2.0,
+        "embed": 3.0,
+        "persist": 4.0,
+    }
+
+    for name in completed:
+        timings[f"_{name}_completed"] = 1.0
+        timings[f"{name}_seconds"] = 0.001
+
+    if current_step is not None:
+        timings["_current_step"] = step_ids[current_step]
+        timings[f"{current_step}_seconds"] = 0.002
+
+
+def _assert_step_metrics(
+    document: Document,
+    expected: list[tuple[str, str]],
+) -> None:
+    actual = [(step["name"], step["status"]) for step in document.steps]
+
+    assert actual == expected
+
+    assert all(
+        isinstance(step["duration_ms"], int) and step["duration_ms"] >= 0 for step in document.steps
+    )
+
+
 def _fail_with(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
     def boom(
         path: str,
         content_type: str,
         timings: dict[str, float] | None = None,
     ) -> list[EmbeddedChunk]:
+        if isinstance(error, FileNotFoundError):
+            _set_step_timings(
+                timings,
+                completed=(),
+                current_step="parse",
+            )
+        elif isinstance(error, ValueError):
+            _set_step_timings(
+                timings,
+                completed=("parse",),
+                current_step="chunk",
+            )
+        else:
+            _set_step_timings(
+                timings,
+                completed=("parse", "chunk"),
+                current_step="embed",
+            )
+
+        time.sleep(0.01)
         raise error
 
     monkeypatch.setattr(tasks, "process_file", boom)
+
+
+def _succeed_with(
+    monkeypatch: pytest.MonkeyPatch,
+    chunks: list[EmbeddedChunk],
+) -> None:
+    def succeed(
+        path: str,
+        content_type: str,
+        timings: dict[str, float] | None = None,
+    ) -> list[EmbeddedChunk]:
+        _set_step_timings(
+            timings,
+            completed=("parse", "chunk", "embed"),
+        )
+        time.sleep(0.01)
+        return chunks
+
+    monkeypatch.setattr(tasks, "process_file", succeed)
 
 
 def _row(factory: sessionmaker[Session], doc_id: str) -> tuple[DocumentStatus, int, str | None]:
@@ -140,23 +218,72 @@ def test_permanent_error_fails_on_first_attempt(factory, make_document, monkeypa
     assert message is not None and type(error).__name__ in message
 
 
-def test_retry_after_requeue_succeeds_and_clears_error(factory, make_document, monkeypatch) -> None:
+def test_retry_after_requeue_succeeds_and_clears_error(
+    factory,
+    make_document,
+    monkeypatch,
+) -> None:
     doc_id = make_document()
     _rq(monkeypatch, retries_left=2)
     _fail_with(monkeypatch, ConnectionError("down"))
+
     with pytest.raises(ConnectionError):
         process_document(doc_id)
 
-    chunk = EmbeddedChunk(0, "AC-2 account management", 1, None, [0.0] * EMBEDDING_DIM)
-    monkeypatch.setattr(
-        tasks,
-        "process_file",
-        lambda path, content_type, timings=None: [chunk],
-    )
-    process_document(doc_id)
-    assert _row(factory, doc_id) == (DocumentStatus.READY, 2, None)
+    # Verify metrics from the failed attempt.
     with factory() as db:
+        document = db.get(Document, uuid.UUID(doc_id))
+        assert document is not None
+
+        assert document.status == DocumentStatus.QUEUED
+        assert document.processing_ms > 0
+
+        first_processing_ms = document.processing_ms
+
+        _assert_step_metrics(
+            document,
+            [
+                ("parse", "completed"),
+                ("chunk", "completed"),
+                ("embed", "failed"),
+            ],
+        )
+
+    # Retry successfully.
+    chunk = EmbeddedChunk(
+        0,
+        "AC-2 account management",
+        1,
+        None,
+        [0.0] * EMBEDDING_DIM,
+    )
+    _succeed_with(monkeypatch, [chunk])
+
+    process_document(doc_id)
+
+    with factory() as db:
+        document = db.get(Document, uuid.UUID(doc_id))
+        assert document is not None
+
+        assert document.status == DocumentStatus.READY
+        assert document.attempts == 2
+        assert document.error is None
+
+        # Processing time must accumulate across both attempts.
+        assert document.processing_ms > first_processing_ms
+
+        _assert_step_metrics(
+            document,
+            [
+                ("parse", "completed"),
+                ("chunk", "completed"),
+                ("embed", "completed"),
+                ("persist", "completed"),
+            ],
+        )
+
         count = db.scalar(select(func.count()).where(Chunk.document_id == uuid.UUID(doc_id)))
+
     assert count == 1
 
 
