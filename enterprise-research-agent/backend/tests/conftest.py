@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("JWT_SECRET", "test-secret-not-for-production-0123456789")
+os.environ.setdefault("RERANKER_ENABLED", "false")
 
 
 @pytest.fixture(scope="session")

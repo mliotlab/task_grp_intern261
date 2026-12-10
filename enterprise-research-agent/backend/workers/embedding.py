@@ -183,7 +183,16 @@ def _gemini_embed(
 def _local_model():
     from sentence_transformers import SentenceTransformer
 
-    return SentenceTransformer(get_settings().local_embedding_model)
+    model_name = get_settings().local_embedding_model
+    try:
+        # Ưu tiên tải từ cache local để mỗi job RQ không chờ kiểm tra HF Hub khi đã cache.
+        return SentenceTransformer(model_name, local_files_only=True)
+    except OSError:
+        logger.info(
+            "Local embedding cache miss for %s; downloading from HuggingFace Hub.",
+            model_name,
+        )
+        return SentenceTransformer(model_name)
 
 
 def _local_chunks(texts: list[str]) -> list[list[float]]:
