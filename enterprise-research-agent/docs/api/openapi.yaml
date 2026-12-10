@@ -979,6 +979,44 @@ paths:
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/ops/metrics:
+    get:
+      tags:
+      - ops
+      summary: Get Operational Metrics
+      description: Return aggregated operational metrics for research and ingestion.
+      operationId: get_operational_metrics_v1_ops_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpsMetricsOut'
+        '401':
+          description: Missing, invalid or expired token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: unauthorized
+                  message: Not authenticated
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
+        '503':
+          description: Operational metrics endpoint is not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: service_unavailable
+                  message: Ops metrics are not configured
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
+      security:
+      - APIKeyHeader: []
 components:
   schemas:
     Body_upload_document_v1_collections__collection_id__documents_post:
@@ -1203,6 +1241,27 @@ components:
       - message
       - request_id
       title: ErrorBody
+    ErrorRateOut:
+      properties:
+        failed:
+          type: integer
+          minimum: 0.0
+          title: Failed
+        terminal_jobs:
+          type: integer
+          minimum: 0.0
+          title: Terminal Jobs
+        percentage:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Percentage
+      type: object
+      required:
+      - failed
+      - terminal_jobs
+      - percentage
+      title: ErrorRateOut
     ErrorResponse:
       properties:
         error:
@@ -1212,6 +1271,48 @@ components:
       - error
       title: ErrorResponse
       description: Every non-2xx response has this shape.
+    IngestionDocumentStatusCounts:
+      properties:
+        queued:
+          type: integer
+          minimum: 0.0
+          title: Queued
+        processing:
+          type: integer
+          minimum: 0.0
+          title: Processing
+        ready:
+          type: integer
+          minimum: 0.0
+          title: Ready
+        failed:
+          type: integer
+          minimum: 0.0
+          title: Failed
+      type: object
+      required:
+      - queued
+      - processing
+      - ready
+      - failed
+      title: IngestionDocumentStatusCounts
+    IngestionOpsMetricsOut:
+      properties:
+        jobs_by_status:
+          $ref: '#/components/schemas/IngestionDocumentStatusCounts'
+        step_durations:
+          additionalProperties:
+            $ref: '#/components/schemas/StepDurationOut'
+          type: object
+          title: Step Durations
+        error_rate:
+          $ref: '#/components/schemas/ErrorRateOut'
+      type: object
+      required:
+      - jobs_by_status
+      - step_durations
+      - error_rate
+      title: IngestionOpsMetricsOut
     JobStatus:
       type: string
       enum:
@@ -1238,6 +1339,17 @@ components:
       examples:
       - email: an.nguyen@example.com
         password: S3cure-pass
+    OpsMetricsOut:
+      properties:
+        research_jobs:
+          $ref: '#/components/schemas/ResearchOpsMetricsOut'
+        ingestion_jobs:
+          $ref: '#/components/schemas/IngestionOpsMetricsOut'
+      type: object
+      required:
+      - research_jobs
+      - ingestion_jobs
+      title: OpsMetricsOut
     Page_CollectionOut_:
       properties:
         items:
@@ -1385,6 +1497,53 @@ components:
       - collection_id: 5d1e7f20-3b4a-4c8d-8e9f-0a1b2c3d4e5f
         question: NIST SP 800-53 yêu cầu gì về quản lý tài khoản người dùng?
         web_search: false
+    ResearchJobStatusCounts:
+      properties:
+        queued:
+          type: integer
+          minimum: 0.0
+          title: Queued
+        running:
+          type: integer
+          minimum: 0.0
+          title: Running
+        succeeded:
+          type: integer
+          minimum: 0.0
+          title: Succeeded
+        failed:
+          type: integer
+          minimum: 0.0
+          title: Failed
+        cancelled:
+          type: integer
+          minimum: 0.0
+          title: Cancelled
+      type: object
+      required:
+      - queued
+      - running
+      - succeeded
+      - failed
+      - cancelled
+      title: ResearchJobStatusCounts
+    ResearchOpsMetricsOut:
+      properties:
+        jobs_by_status:
+          $ref: '#/components/schemas/ResearchJobStatusCounts'
+        step_durations:
+          additionalProperties:
+            $ref: '#/components/schemas/StepDurationOut'
+          type: object
+          title: Step Durations
+        error_rate:
+          $ref: '#/components/schemas/ErrorRateOut'
+      type: object
+      required:
+      - jobs_by_status
+      - step_durations
+      - error_rate
+      title: ResearchOpsMetricsOut
     ResearchOut:
       properties:
         job_id:
@@ -1477,6 +1636,26 @@ components:
           name: retrieve
           status: done
         updated_at: '2026-11-20T09:16:42Z'
+    StepDurationOut:
+      properties:
+        count:
+          type: integer
+          minimum: 0.0
+          title: Count
+        avg_ms:
+          type: number
+          minimum: 0.0
+          title: Avg Ms
+        p95_ms:
+          type: number
+          minimum: 0.0
+          title: P95 Ms
+      type: object
+      required:
+      - count
+      - avg_ms
+      - p95_ms
+      title: StepDurationOut
     StepOut:
       properties:
         name:
@@ -1539,3 +1718,7 @@ components:
     HTTPBearer:
       type: http
       scheme: bearer
+    APIKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Ops-Token

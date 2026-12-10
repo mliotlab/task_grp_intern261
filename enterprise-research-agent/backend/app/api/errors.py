@@ -48,6 +48,10 @@ _EXAMPLES: dict[int, tuple[str, str]] = {
         "Unsupported file type: .xlsx (only .pdf, .docx or .md is supported)",
     ),
     422: ("Request validation failed", "Request validation failed"),
+    503: (
+        "Operational metrics endpoint is not configured",
+        "Ops metrics are not configured",
+    ),
 }
 
 

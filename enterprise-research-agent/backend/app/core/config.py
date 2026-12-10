@@ -72,6 +72,8 @@ class Settings(BaseSettings):
 
     # Limit Evidence (ERA-61)
     research_max_evidence: int = Field(default=10, ge=5)
+    # Observability
+    ops_api_token: SecretStr | None = None
 
 
 @lru_cache
