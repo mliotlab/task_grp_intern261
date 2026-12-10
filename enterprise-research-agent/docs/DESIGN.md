@@ -633,6 +633,8 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 
 ## 9. Vận hành
 
+- **Đo tải thủ công (ERA-72):** workflow `.github/workflows/era-load.yml` dựng stack Docker riêng, E5/DB/Redis thật và mock LLM; thời lượng API/research chọn 5 hoặc 10 phút, tối thiểu 20 mẫu và không lỗi mới qua gate. Lưu JSON/CSV/HTML/log 14 ngày; hướng dẫn ở `LOAD_TESTING.md`. Merge research scenario trước workflow; kết quả mock không thay số đo Gemini/production hoặc chất lượng report.
+
 - **Khởi chạy:** `make up` (tức `docker compose up -d --build`) gồm `postgres`, `redis` (bật AOF), `api` (:8000), `worker-ingestion`, `worker-research`, `frontend` (:5173). API tự chạy `alembic upgrade head` khi khởi động; hai worker chờ `api` healthy rồi mới chạy, để chắc migration đã xong. Máy có GPU NVIDIA thêm `-f docker-compose.cuda.yml` để worker dùng PyTorch bản CUDA. Lần chạy đầu, worker tải model E5 vào volume `hf_cache`.
 - **Cấu hình:** biến môi trường trong `.env` (mẫu ở `.env.example`), `docker-compose.yml` ghi đè host của DB và Redis.
   - Hệ thống: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, `JWT_EXPIRE_MINUTES=60`, `MAX_UPLOAD_MB=20`, `JOB_MAX_RETRIES=2`.
