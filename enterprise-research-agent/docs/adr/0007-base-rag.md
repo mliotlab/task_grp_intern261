@@ -1,11 +1,11 @@
 # ADR-0007: Lựa chọn RAG Baseline cho Research Pipeline
 
-**Status:** Accepted
+**Status:** Accepted — Partially superseded by [ADR-0011](0011-cross-encoder-reranker.md) (tầng Cross-Encoder Reranking sau RRF — Proposed)
 **Date:** 23/11/2026
-**Last Updated:** 01/12/2026
+**Last Updated:** 10/12/2026
 **Owner:** R2 – Data & Retrieval
 **Deciders:** Nhóm SE-AI-02
-**Related Documents:** Requirement Specification v1.0, PRD.md, Design Doc v0, ADR-0003, ADR-0004
+**Related Documents:** Requirement Specification v1.0, PRD.md, Design Doc v0, ADR-0003, ADR-0004, ADR-0011
 
 ## 1. Context
 
@@ -179,3 +179,4 @@ Các NFR này phải được đánh giá bằng những evaluation procedures r
 6. Design Doc v0.
 7. ADR-0003 – Lựa chọn LLM Provider.
 8. ADR-0004 – Lựa chọn Embedding Model và Dimensionality.
+9. [ADR-0011 – Bổ sung Cross-Encoder Reranker cho Research Retrieval Pipeline](0011-cross-encoder-reranker.md).
