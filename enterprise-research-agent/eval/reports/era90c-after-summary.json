@@ -1,0 +1,143 @@
+{
+  "issue": "ERA-90C",
+  "run_date_utc": "2026-12-10",
+  "related_commits": {
+    "era90a_adr": "937dc5d",
+    "era90b_code": "2c07d50",
+    "eval_run_base_commit": "98b8c1eda0c70105ec3a19be94acb61203a50b02"
+  },
+  "dataset": {
+    "version": "v1",
+    "sha256": "c02cf6cdab29bac4235505fafe2b9ddd3e3441b90b318fd8a1d83fe24992936e",
+    "question_count": 30,
+    "corpus_documents": 80,
+    "corpus_chunks": 25490,
+    "db_total_chunks_at_run": 25496
+  },
+  "pipeline_config": {
+    "llm_provider": "gemini",
+    "model_version": "gemini-3.5-flash-lite",
+    "prompt_version": "v2",
+    "embedding_model": "intfloat/multilingual-e5-small",
+    "reranker_enabled": true,
+    "reranker_model": "BAAI/bge-reranker-v2-m3",
+    "retrieval_top_k": 5,
+    "research_max_evidence": 15,
+    "hardware": "CUDA RTX 4050 6 GB"
+  },
+  "judge_config": {
+    "judge_mode": "gemini",
+    "judge_model": "gemini-3.6-flash",
+    "judge_prompt_version": "v1",
+    "judge_prompt_sha256": "938f6534a8a398796ebbe1aa442f020e8f97d146a6539255074859622e7bc40b",
+    "adr_reference": "ADR-0003 Section 6",
+    "calibration_reference": "ERA-67 PR #220 blind audit (16 reports >= 15 per ADR-0003 Section 4; primary 12/12 answered: 43/44 = 97.73%, kappa = 0.9502)"
+  },
+  "research_counts": {
+    "succeeded": 30
+  },
+  "judge_counts": {
+    "completed": 27,
+    "rule_scored": 3
+  },
+  "nfr01_citation_audit": {
+    "target": 0.9,
+    "total_exported_citations": 286,
+    "sample_seed": 20261210,
+    "sample_size": 54,
+    "reviewer": "R3-HoangNhan",
+    "cross_lingual_issue_count": 0,
+    "strict_single_chunk": {
+      "supported_count": 45,
+      "unsupported_count": 9,
+      "accuracy": 0.8333,
+      "passed": false,
+      "single_marker_accuracy": "45/48 (93.75%)",
+      "multi_marker_accuracy": "0/6 (0.00%)",
+      "baseline_era67": "42/52 (80.77%)"
+    },
+    "joint_no_hallucination": {
+      "supported_count": 49,
+      "unsupported_count": 5,
+      "accuracy": 0.9074,
+      "passed": true,
+      "parametric_memory_completion_errors": [
+        8,
+        26,
+        30
+      ],
+      "toc_overclaim_errors": [
+        13,
+        14
+      ],
+      "baseline_era67": "48/52 (92.31%)"
+    }
+  },
+  "nfr02_coverage": {
+    "target": 0.7,
+    "passed": false,
+    "coverage": 0.4489,
+    "answered_questions": 27,
+    "answered_avg_coverage": 0.4988,
+    "abstained_questions": [
+      "q13",
+      "q17",
+      "q25"
+    ],
+    "unverified_excerpt_count": 0,
+    "baseline_coverage": 0.1556,
+    "delta_pp": 29.33,
+    "multiplier_vs_baseline": 2.89,
+    "question_deltas": {
+      "improved": 14,
+      "regressed": 3,
+      "same": 13
+    },
+    "per_question_coverage": {
+      "q01": 0.3333,
+      "q02": 0.3333,
+      "q03": 0.5,
+      "q04": 0.5,
+      "q05": 0.75,
+      "q06": 1.0,
+      "q07": 1.0,
+      "q08": 1.0,
+      "q09": 0.5,
+      "q10": 0.5,
+      "q11": 0.5,
+      "q12": 1.0,
+      "q13": 0.0,
+      "q14": 1.0,
+      "q15": 1.0,
+      "q16": 0.8,
+      "q17": 0.0,
+      "q18": 0.75,
+      "q19": 0.0,
+      "q20": 0.75,
+      "q21": 0.25,
+      "q22": 0.0,
+      "q23": 0.75,
+      "q24": 0.0,
+      "q25": 0.0,
+      "q26": 0.0,
+      "q27": 0.25,
+      "q28": 0.0,
+      "q29": 0.0,
+      "q30": 0.0
+    }
+  },
+  "nfr03_latency_ms": {
+    "target_server_e2e_p95_ms": 180000,
+    "passed": true,
+    "after_reranker": {
+      "client_e2e_ms": 128768.939,
+      "server_e2e_ms": 129012.494,
+      "queue_wait_ms": 4942.914,
+      "server_run_ms": 126457.878,
+      "processing_ms": 109101.0
+    },
+    "after_no_reranker_server_e2e_p95_ms": 85701.802,
+    "baseline_era67_server_e2e_p95_ms": 166624.867,
+    "measurement_scope": "30 sequential jobs in one single-stream eval run; does not replace ERA-72 concurrent load test gate"
+  }
+}

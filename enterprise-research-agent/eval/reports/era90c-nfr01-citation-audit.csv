@@ -1,0 +1,55 @@
+﻿sample_no,reviewer,question_id,occurrence_index,marker,marker_scope,filename,page,supported_strict_single,supported_joint_no_hallucination,cross_lingual_issue,reviewer_notes,job_id,chunk_id
+1,R3-HoangNhan,q01,5,[2],single,NIST-SP-800-207.pdf,19,yes,yes,no,,bb8751e6-e31b-47c7-bdc2-eb41aacf226b,631c5306-ba4f-4dff-8cec-4f10ff3c0adc
+2,R3-HoangNhan,q01,9,[3],multi,NIST-SP-800-207.pdf,18,no,yes,no,"Strict 1-chunk: no (chunk [3] chỉ nêu PDP/ZTA, thiếu PEP); Joint [1]+[2]+[3]: yes (0% bịa, ghép đủ ý từ 3 nguồn).",bb8751e6-e31b-47c7-bdc2-eb41aacf226b,217c2a4f-308f-4026-a3e5-5f5fd44c048a
+3,R3-HoangNhan,q02,4,[12],single,NIST-SP-800-207A.pdf,13,yes,yes,no,,ca484108-56a0-47f2-90d9-1c5daafa3a4b,6981a683-1f28-4053-b14e-b0427c2a97f5
+4,R3-HoangNhan,q02,8,[12],single,NIST-SP-800-207A.pdf,13,yes,yes,no,,ca484108-56a0-47f2-90d9-1c5daafa3a4b,6981a683-1f28-4053-b14e-b0427c2a97f5
+5,R3-HoangNhan,q03,2,[2],single,NIST-SP-800-218.pdf,13,yes,yes,no,,bdf989c1-4b95-4612-a5b1-d3a9f2bdef3c,274d30c3-422e-48aa-9b89-4f659ace272b
+6,R3-HoangNhan,q03,3,[2],single,NIST-SP-800-218.pdf,13,yes,yes,no,,bdf989c1-4b95-4612-a5b1-d3a9f2bdef3c,274d30c3-422e-48aa-9b89-4f659ace272b
+7,R3-HoangNhan,q04,3,[4],single,NIST-SP-800-218A.pdf,5,yes,yes,no,,74290ff9-88e8-404a-8b94-538c7743273f,3636a783-192b-46f5-9a29-28a6d8735385
+8,R3-HoangNhan,q04,7,[9],single,NIST-SP-800-218A.pdf,20,no,no,no,"Parametric memory completion: chunk [9] bị cắt sau 'PS.1.3: Protect all model weights and', LLM tự điền 'thông tin xác minh' từ trí nhớ ngoài.",74290ff9-88e8-404a-8b94-538c7743273f,f17b0e49-7ec5-42dc-bfd4-54daee2edb91
+9,R3-HoangNhan,q05,5,[6],single,NIST-SP-800-61r3.pdf,9,yes,yes,no,,7adce531-585d-4d3c-bb37-b2ef2b67c522,dcf1a1c8-925c-4b09-8e2e-efb909e66b9a
+10,R3-HoangNhan,q05,11,[4],single,NIST-SP-800-61r3.pdf,5,yes,yes,no,,7adce531-585d-4d3c-bb37-b2ef2b67c522,34397685-4b42-4ab8-84ba-859597350604
+11,R3-HoangNhan,q06,4,[12],single,NIST-SP-800-30r1.pdf,38,yes,yes,no,,4823ba79-64b8-4ebd-ad12-12871bc8cfc5,54df85ec-3257-4a60-b935-3ff780010842
+12,R3-HoangNhan,q06,12,[11],single,NIST-SP-800-30r1.pdf,47,yes,yes,no,,4823ba79-64b8-4ebd-ad12-12871bc8cfc5,e8dc7c6d-5216-49da-88f0-8e72db6ceeb3
+13,R3-HoangNhan,q07,9,[3],multi,NIST-SP-800-190.pdf,42,no,no,no,"Overclaim / TOC citation: cụm dẫn [3],[5],[7],[9],[12] nêu ví dụ cho cả 5 nhóm nhưng nhóm Host OS dẫn tới trang mục lục [9] p.10.",e96142ee-ce12-4503-86fa-f6acc583236e,51993a24-5dfc-44db-bc38-10a1b67d8c41
+14,R3-HoangNhan,q07,12,[9],multi,NIST-SP-800-190.pdf,10,no,no,no,"Overclaim / TOC citation: chunk [9] là trang mục lục 3.4.2–3.5.3 (Host OS Risks), không chứa ví dụ cụ thể.",e96142ee-ce12-4503-86fa-f6acc583236e,6b03bdd6-7b69-4c66-9c9c-b1171acfa379
+15,R3-HoangNhan,q08,2,[4],single,NIST-SP-800-122.pdf,8,yes,yes,no,,5cde9473-70f2-467e-b57e-c2632e49a19d,7d0d82bc-3d00-469b-8116-61d27dcb0f09
+16,R3-HoangNhan,q08,6,[4],single,NIST-SP-800-122.pdf,8,yes,yes,no,,5cde9473-70f2-467e-b57e-c2632e49a19d,7d0d82bc-3d00-469b-8116-61d27dcb0f09
+17,R3-HoangNhan,q09,1,[1],single,NIST-SP-800-204A.pdf,25,yes,yes,no,,f0f12748-ac8e-40d5-ae9e-c45a1f1f84fd,5fae2ba9-dea0-4a63-b3bf-dbee0d1eac71
+18,R3-HoangNhan,q09,8,[2],single,NIST-SP-800-207A.pdf,11,yes,yes,no,,f0f12748-ac8e-40d5-ae9e-c45a1f1f84fd,4d1e3ef5-9d80-4645-b624-b21c1952755b
+19,R3-HoangNhan,q10,9,[4],multi,NIST-SP-800-207.pdf,13,no,yes,no,"Strict 1-chunk: no (chunk [4] chỉ nêu Zero Trust Basics); Joint [1]+[4]: yes (0% bịa, [1] p.11 nêu đủ mô hình triển khai/use case).",5ef7090e-d5cf-425f-8916-05d2d8bc81cc,d15b3a44-f106-4152-92b7-580200bc9960
+20,R3-HoangNhan,q10,11,[8],multi,NIST-SP-800-207A.pdf,10,no,yes,no,"Strict 1-chunk: no (chunk [8] thiếu ý nhiều vị trí); Joint [1]+[8]: yes (0% bịa, [1] p.11 nêu rõ on-premises and multiple clouds).",5ef7090e-d5cf-425f-8916-05d2d8bc81cc,20225571-c02a-493d-a0c3-622ffd70d4ea
+21,R3-HoangNhan,q11,2,[4],single,NIST-SP-800-218.pdf,12,yes,yes,no,,82503c5c-04c4-4506-97d9-fbbaf2a28e89,5727b83e-5e89-495b-83b6-1a5fc5f2f1fe
+22,R3-HoangNhan,q11,11,[5],single,NIST-SP-800-218A.pdf,6,yes,yes,no,,82503c5c-04c4-4506-97d9-fbbaf2a28e89,9108396f-2dbc-4883-a64e-1affbd484b70
+23,R3-HoangNhan,q12,4,[7],single,NIST-SP-800-204.pdf,29,yes,yes,no,,e4a255f6-379a-4cc6-adf9-a1bc35cf6a30,779c905a-e3e2-4b5d-9ca6-2f6122190e01
+24,R3-HoangNhan,q12,8,[6],single,NIST-SP-800-204.pdf,45,yes,yes,no,,e4a255f6-379a-4cc6-adf9-a1bc35cf6a30,d0f5515e-9309-4c6f-8738-79b92d248b5d
+25,R3-HoangNhan,q14,1,[3],single,NIST-SP-800-204B.pdf,9,yes,yes,no,,886aa143-03f1-4984-a934-b044a7a0690b,aab5f70c-61d3-4900-9966-e7fbebeab916
+26,R3-HoangNhan,q14,3,[9],single,NIST-SP-800-207.pdf,19,no,no,no,Parametric memory completion: chunk [9] p.19 bị cắt đầu đoạn nên không có tên PDP/PE; LLM tự điền từ trí nhớ ngoài.,886aa143-03f1-4984-a934-b044a7a0690b,631c5306-ba4f-4dff-8cec-4f10ff3c0adc
+27,R3-HoangNhan,q15,4,[7],single,NIST-SP-800-218A.pdf,23,yes,yes,no,,aa5c4ef0-9746-421b-8269-9cd39f69b9ce,936821f1-034d-495c-b2a3-115aafc64cc7
+28,R3-HoangNhan,q15,5,[7],single,NIST-SP-800-218A.pdf,23,yes,yes,no,,aa5c4ef0-9746-421b-8269-9cd39f69b9ce,936821f1-034d-495c-b2a3-115aafc64cc7
+29,R3-HoangNhan,q16,1,[4],single,NIST-SP-800-37r2.pdf,27,yes,yes,no,,8cb1273a-a0a6-4443-b7b4-edd0a9acab47,9e2c638f-3b93-4df9-ab64-5f03a2d4b6b8
+30,R3-HoangNhan,q16,7,[12],single,NIST-SP-800-37r2.pdf,28,no,no,no,Parametric memory completion: chunk [12] p.28 chỉ tới Assess; LLM tự viết định nghĩa bước Authorize từ trí nhớ ngoài.,8cb1273a-a0a6-4443-b7b4-edd0a9acab47,b146d8a4-5b12-47ea-95c2-bb8a64a64b38
+31,R3-HoangNhan,q18,4,[2],single,NIST-SP-800-162-upd2.pdf,17,yes,yes,no,,dc326c90-ca78-485e-9e99-a541e874c2aa,47aa0a6a-88d4-4ea6-b4ff-6bba7d96399f
+32,R3-HoangNhan,q18,5,[8],single,NIST-SP-800-162-upd2.pdf,9,yes,yes,no,,dc326c90-ca78-485e-9e99-a541e874c2aa,2ad7f941-b5b7-4f76-8547-5f4c1db0f45f
+33,R3-HoangNhan,q19,3,[5],single,NIST-SP-800-137A.pdf,19,yes,yes,no,,18e1cde5-f503-4ac2-95cf-ea009fab27ab,bc0234a4-7792-46a7-adac-5bb1085e3907
+34,R3-HoangNhan,q19,4,[7],single,NIST-SP-800-137.pdf,52,yes,yes,no,,18e1cde5-f503-4ac2-95cf-ea009fab27ab,71ebe14c-a1e9-455f-b563-90bd865f9bbf
+35,R3-HoangNhan,q20,5,[1],single,NIST-SP-800-92.pdf,27,yes,yes,no,,ee882ac2-f48b-49c3-87db-fffabe949af5,ba207f50-fa8d-44ad-99c9-b909ad11422a
+36,R3-HoangNhan,q20,7,[4],single,NIST-SP-800-92.pdf,37,yes,yes,no,,ee882ac2-f48b-49c3-87db-fffabe949af5,e4015952-3d58-4c59-b5e2-a0c183df96f1
+37,R3-HoangNhan,q21,6,[12],single,NIST-SP-800-94.pdf,111,yes,yes,no,,9d1bbc5c-4de8-464e-bc34-c150a1f25486,a45ef19c-de5c-4e7c-acbc-9db01180760d
+38,R3-HoangNhan,q21,10,[2],single,NIST-SP-800-94.pdf,17,yes,yes,no,,9d1bbc5c-4de8-464e-bc34-c150a1f25486,f936978d-ad6b-4519-9654-613ae8d6f629
+39,R3-HoangNhan,q22,2,[2],single,NIST-SP-800-172r3.pdf,104,yes,yes,no,,f8f3ac37-68ef-40ee-9709-f6d6adf860e3,052dd611-53cf-4caf-bdee-f3694eeb8cbd
+40,R3-HoangNhan,q22,13,[8],single,NIST-SP-800-150.pdf,11,yes,yes,no,,f8f3ac37-68ef-40ee-9709-f6d6adf860e3,f77f2bcc-4313-4191-9f7f-62cd3f32baf0
+41,R3-HoangNhan,q23,12,[5],single,NIST-SP-800-82r3.pdf,48,yes,yes,no,,e7e0ce16-c433-4d97-95f6-1629be5e6c41,6fd33bc2-f424-4593-a4b5-3f48d09873a4
+42,R3-HoangNhan,q23,13,[6],single,NIST-SP-800-82r3.pdf,57,yes,yes,no,,e7e0ce16-c433-4d97-95f6-1629be5e6c41,d1c12cca-0892-4adf-8e60-b41ea2243950
+43,R3-HoangNhan,q24,7,[8],single,NIST-SP-800-161r1-upd1.pdf,28,yes,yes,no,,293321cc-aa47-46bd-af47-f6df6790bf13,3dbbfdc0-9255-4ee1-aca8-76a497d3913b
+44,R3-HoangNhan,q24,8,[8],single,NIST-SP-800-161r1-upd1.pdf,28,yes,yes,no,,293321cc-aa47-46bd-af47-f6df6790bf13,3dbbfdc0-9255-4ee1-aca8-76a497d3913b
+45,R3-HoangNhan,q26,2,[1],single,NIST-SP-800-207A.pdf,11,yes,yes,no,,3d63acc3-90fc-4b10-b934-55e8bb6d1493,e313ef19-1748-46fb-92e3-61e3265d65b6
+46,R3-HoangNhan,q26,8,[9],multi,NIST-SP-800-204B.pdf,35,no,yes,no,"Strict 1-chunk: no (chunk [9] thiếu SP 800-204A/độc lập mã); Joint [3]+[9]: yes (0% bịa, [3] 204A p.25 + [9] 204B p.35 khớp đủ).",3d63acc3-90fc-4b10-b934-55e8bb6d1493,3cf71925-bc84-4635-b971-cfe96dde02b9
+47,R3-HoangNhan,q27,5,[4],single,NIST-SP-800-204D.pdf,27,yes,yes,no,,07b968a3-390d-46e7-837c-63f42f685aca,6744406c-5e05-4fa3-b7fb-15bffd007be0
+48,R3-HoangNhan,q27,6,[4],single,NIST-SP-800-204D.pdf,27,yes,yes,no,,07b968a3-390d-46e7-837c-63f42f685aca,6744406c-5e05-4fa3-b7fb-15bffd007be0
+49,R3-HoangNhan,q28,2,[1],single,NIST-SP-800-53r5-upd1.pdf,12,yes,yes,no,,ebc0f04e-44c4-403f-98a5-e3ffcb09c642,77dad26f-afaf-4311-ad0f-5b34a8f46707
+50,R3-HoangNhan,q28,5,[3],single,NIST-SP-800-53B-upd1.pdf,12,yes,yes,no,,ebc0f04e-44c4-403f-98a5-e3ffcb09c642,02d48650-7373-4652-b544-7fd674eed6de
+51,R3-HoangNhan,q29,3,[11],single,NIST-SP-800-144.pdf,22,yes,yes,no,,b31f4b01-19b1-40ae-8d48-99431abfa1c8,deb66771-777b-4f14-bde0-e2b58d648304
+52,R3-HoangNhan,q29,8,[11],single,NIST-SP-800-144.pdf,22,yes,yes,no,,b31f4b01-19b1-40ae-8d48-99431abfa1c8,deb66771-777b-4f14-bde0-e2b58d648304
+53,R3-HoangNhan,q30,1,[1],single,NIST-SP-800-122.pdf,32,yes,yes,no,,95978050-c85f-49e3-86f1-e23a63d25dce,2541ac7b-ec5b-41e7-84c8-341038e2a5f6
+54,R3-HoangNhan,q30,4,[10],single,NIST-SP-800-122.pdf,10,yes,yes,no,,95978050-c85f-49e3-86f1-e23a63d25dce,e159345b-1b61-4370-9cd2-cbdc3f80ba91
