@@ -68,22 +68,35 @@
       "answered_reports_mean_coverage": 0.3889,
       "canonical_abstention_count": 18
     },
-    "manual_blind_audit_10q": {
+    "manual_blind_audit_16q": {
+      "adr0003_min_samples_required": 15,
       "sample_seed": 20261209,
+      "expansion_note": "Audited all 12/12 answered reports + 4 randomly sampled abstentions (16 >= 15 per ADR-0003 Section 4)",
       "reviewer": "R3-HoangNhan",
-      "report_count": 10,
-      "answered_report_count": 6,
+      "report_count": 16,
+      "answered_report_count": 12,
       "abstention_report_count": 4,
-      "key_point_count": 38,
-      "agreement_count": 37,
-      "agreement_rate": 0.9737,
-      "answered_only_agreement_count": 22,
-      "answered_only_key_point_count": 23,
-      "answered_only_agreement_rate": 0.9565,
-      "cohen_kappa": 0.907,
-      "manual_macro_coverage": 0.15,
-      "judge_macro_coverage": 0.1833,
-      "delta_judge_minus_manual": 0.0333,
+      "key_point_count": 59,
+      "primary_answered_only": {
+        "report_count": 12,
+        "key_point_count": 44,
+        "agreement_count": 43,
+        "agreement_rate": 0.9773,
+        "cohen_kappa": 0.9502,
+        "manual_macro_coverage": 0.3611,
+        "judge_macro_coverage": 0.3889,
+        "delta_judge_minus_manual": 0.0278
+      },
+      "secondary_all_16_reports": {
+        "report_count": 16,
+        "key_point_count": 59,
+        "agreement_count": 58,
+        "agreement_rate": 0.9831,
+        "cohen_kappa": 0.9563,
+        "manual_macro_coverage": 0.2708,
+        "judge_macro_coverage": 0.2917,
+        "delta_judge_minus_manual": 0.0209
+      },
       "artifact": "eval/reports/era67-nfr02-manual-vs-judge.csv"
     }
   },
@@ -110,6 +123,7 @@
     },
     "excluded_by_status": {},
     "target_p95_ms": 180000,
-    "passed": true
+    "passed": true,
+    "measurement_scope": "30 sequential jobs in one single-stream eval run; does not replace ERA-72 concurrent load test gate"
   }
 }
