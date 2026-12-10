@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.config import get_settings
+from workers.llm.base import ExtractedFinding
 from workers.llm.errors import LLMOutputValidationError
 from workers.llm.factory import get_llm_adapter
 from workers.llm.prompts import CANONICAL_NO_EVIDENCE_REPORT, NO_EVIDENCE
@@ -74,7 +75,7 @@ class ResearchState:
     owner_id: uuid.UUID
     sub_questions: list[str] = field(default_factory=list)
     evidence: list[Evidence] = field(default_factory=list)
-    findings: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[ExtractedFinding] = field(default_factory=list)
     report_markdown: str = ""
     citations: list[dict[str, Any]] = field(default_factory=list)
 
@@ -294,8 +295,29 @@ def retrieve(state: ResearchState) -> ResearchState:
 
 
 def extract(state: ResearchState) -> ResearchState:
-    """TODO: extract key points from evidence, each tied to a chunk_id."""
-    raise NotImplementedError
+    """Rút trích phát hiện gắn chunk_id; chỉ fallback khi output sai hợp đồng."""
+    if not state.question.strip():
+        raise ValueError("Question must not be blank.")
+    sources = deduplicate_evidence(state.evidence)
+    if not sources:
+        state.findings = []
+        return state
+    try:
+        response = get_llm_adapter().extract_findings(
+            state.question,
+            to_llm_evidence(sources),
+            sub_questions=state.sub_questions,
+        )
+    except LLMOutputValidationError:
+        # Bỏ toàn bộ findings lỗi để write tự tổng hợp từ evidence gốc; không nuốt lỗi hạ tầng.
+        logger.warning(
+            "Research extraction fallback: reason=invalid_output", extra={"step": "extract"}
+        )
+        findings: list[ExtractedFinding] = []
+    else:
+        findings = list(response.findings)
+    state.findings = findings
+    return state
 
 
 def write(state: ResearchState) -> ResearchState:
@@ -304,7 +326,11 @@ def write(state: ResearchState) -> ResearchState:
     if not sources:
         state.report_markdown = CANONICAL_NO_EVIDENCE_REPORT
     else:
-        response = get_llm_adapter().generate_answer(state.question, to_llm_evidence(sources))
+        response = get_llm_adapter().generate_answer(
+            state.question,
+            to_llm_evidence(sources),
+            findings=state.findings,
+        )
         answer = response.report_markdown.strip()
         state.report_markdown = CANONICAL_NO_EVIDENCE_REPORT if answer == NO_EVIDENCE else answer
     state.citations = []
@@ -321,7 +347,7 @@ def verify_citations(state: ResearchState) -> ResearchState:
     return state
 
 
-# Plan đã sẵn sàng; extract còn chờ ERA-64 nên chưa bật danh sách này mặc định.
+# Luồng đầy đủ 5 bước (bật mặc định từ ERA-64B).
 STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("plan", plan),
     ("retrieve", retrieve),
@@ -330,12 +356,26 @@ STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("verify_citations", verify_citations),
 ]
 
-# Luồng mặc định vẫn dùng câu hỏi gốc một lần cho tới khi ghép đủ pipeline ở ERA-64.
+# Giữ lại luồng 3 bước của Sprint 2 cho các test/caller truyền `steps` tường minh.
 WALKING_SKELETON_STEPS: list[tuple[str, Callable[[ResearchState], ResearchState]]] = [
     ("retrieve", retrieve),
     ("write", write),
     ("verify_citations", verify_citations),
 ]
+
+
+def make_research_state(
+    question: str,
+    collection_id: uuid.UUID,
+    owner_id: uuid.UUID,
+) -> ResearchState:
+    if not question.strip():
+        raise ValueError("Question must not be blank.")
+    return ResearchState(
+        question=question.strip(),
+        collection_id=collection_id,
+        owner_id=owner_id,
+    )
 
 
 def make_walking_skeleton_state(
@@ -362,9 +402,9 @@ def run_pipeline(
     steps: list[tuple[str, Callable[[ResearchState], ResearchState]]] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> ResearchState:
-    """Run Sprint 2's three steps by default; callers may explicitly supply other steps."""
+    """Run the 5-step research pipeline by default; callers may explicitly supply other steps."""
     if steps is None:
-        steps = WALKING_SKELETON_STEPS
+        steps = STEPS
     for name, step in steps:
         if is_cancelled():
             on_progress(name, "cancelled", None)

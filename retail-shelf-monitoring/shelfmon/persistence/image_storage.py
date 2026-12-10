@@ -11,6 +11,11 @@ import numpy as np
 
 STORE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ANALYSIS_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MEDIA_TYPES_BY_EXTENSION: dict[str, str] = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
 
 
 class ArtifactAlreadyExistsError(FileExistsError):
@@ -68,6 +73,26 @@ class ImageStorage:
             path = (self.image_dir / relative_path).resolve()
             if path.is_relative_to(self.image_dir):
                 self._remove_owned([path])
+
+    def resolve_path(self, relative_path: str) -> Path | None:
+        if not relative_path:
+            return None
+        candidate = Path(relative_path)
+        if candidate.is_absolute():
+            return None
+        image_dir = self.image_dir.resolve()
+        try:
+            resolved = (image_dir / candidate).resolve()
+        except (OSError, ValueError):
+            return None
+        if not resolved.is_relative_to(image_dir) or resolved == image_dir:
+            return None
+        if resolved.suffix.lower() not in MEDIA_TYPES_BY_EXTENSION:
+            return None
+        try:
+            return resolved if resolved.is_file() else None
+        except OSError:
+            return None
 
     def _exclusive_write(self, path: Path, content: bytes) -> None:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL

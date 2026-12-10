@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -154,15 +154,34 @@ def test_analysis_json_column_compiles_as_postgresql_jsonb() -> None:
 
 def test_list_analyses_filters_store_and_time(session: Session) -> None:
     repository = PersistenceRepository(session)
-    first = make_result("analysis-a")
-    second = make_result("analysis-b").model_copy(update={"store_id": "S002"})
-    persist(repository, first)
-    repository.save_analysis(second, "S002/original.png", "S002/annotated.png", {})
+    for aid, sid, hr in [
+        ("a-old", "S001", 10),
+        ("a-t1", "S001", 12),
+        ("a-t2", "S001", 12),
+        ("b-mid", "S002", 11),
+    ]:
+        res = make_result(aid).model_copy(
+            update={"store_id": sid, "created_at": datetime(2026, 11, 26, hr, tzinfo=UTC)}
+        )
+        repository.save_analysis(res, f"{sid}/{aid}_orig.png", f"{sid}/{aid}_ann.png", {})
 
-    matches = repository.list_analyses(
-        store_id="S001", since=datetime(2026, 11, 26, 11, tzinfo=UTC), limit=10
+    assert [r.analysis_id for r in repository.list_analyses()] == ["a-t2", "a-t1", "b-mid", "a-old"]
+    assert [r.analysis_id for r in repository.list_analyses(store_id="S001", limit=2)] == [
+        "a-t2",
+        "a-t1",
+    ]
+    tz7 = timezone(timedelta(hours=7))
+    window = repository.list_analyses(
+        since=datetime(2026, 11, 26, 10, 0), until=datetime(2026, 11, 26, 18, 0, tzinfo=tz7)
     )
-    assert [analysis.analysis_id for analysis in matches] == ["analysis-a"]
+    assert [r.analysis_id for r in window] == ["b-mid", "a-old"]
+    for bad_limit in (0, 501):
+        with pytest.raises(ValueError, match="limit must be between 1"):
+            repository.list_analyses(limit=bad_limit)
+    with pytest.raises(ValueError, match="since must be less than or equal to until"):
+        repository.list_analyses(
+            since=datetime(2026, 11, 26, 13, 0), until=datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
+        )
 
 
 def test_analysis_and_alert_insert_roll_back_together(session: Session) -> None:
@@ -199,6 +218,25 @@ def test_image_storage_writes_relative_paths_and_rejects_traversal(tmp_path: Pat
             np.zeros((1, 1, 3), dtype=np.uint8),
             ".png",
         )
+
+
+def test_image_storage_resolve_path_enforces_containment_and_existence(tmp_path: Path) -> None:
+    image_dir = tmp_path / "images"
+    storage = ImageStorage(image_dir)
+    blank = np.zeros((4, 4, 3), dtype=np.uint8)
+    _, png_path = storage.save("S001", "a-png", b"src", blank, ".png")
+    _, jpg_path = storage.save("S001", "a-jpg", b"src", blank, ".jpg")
+    assert storage.resolve_path(png_path) == (image_dir / png_path).resolve()
+    assert storage.resolve_path(jpg_path) == (image_dir / jpg_path).resolve()
+
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"secret")
+    (image_dir / "S001" / "note.txt").write_text("not-an-image", encoding="utf-8")
+    (image_dir / "S001" / "escape.png").symlink_to(outside)
+
+    bad = ("", "S001/missing.png", "../outside.png", "S001/../../outside.png", str(outside))
+    bad += ("S001/escape.png", "S001", ".", "S001/note.txt", "bad\x00path.png")
+    assert all(storage.resolve_path(path) is None for path in bad)
 
 
 def test_image_storage_duplicate_id_preserves_existing_artifacts(tmp_path: Path) -> None:

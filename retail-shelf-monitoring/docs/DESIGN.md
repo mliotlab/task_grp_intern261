@@ -1,10 +1,10 @@
 # Design Doc – Retail Shelf Monitoring
 
-**Version:** v0 · **Authors:** Trần Tất Nguyên, Phạm Minh Phú · **Reviewer:** Lê Trần Tấn Phát · **Last updated:** 22/11/2026
+**Version:** v1 · **Authors:** Trần Tất Nguyên, Phạm Minh Phú · **Reviewer:** Lê Trần Tấn Phát · **Last updated:** 03/12/2026
 
 ## 1. Summary
 
-Retail Shelf Monitoring is a service that takes a shelf photo and returns detected products, empty shelf gaps, row-level and overall fill rates, and a low-stock alert when fill rate falls below a threshold (default 80%). FastAPI validates the image and calls a YOLO detector; a shared pure-Python post-processing module groups boxes into shelf rows, finds gaps, and computes fill rates. Results and original/annotated images are persisted for history and visual verification. Offline training produces versioned model weights and evaluation artifacts consumed by the online inference service. The API and dashboard are intended to run through Docker Compose, subject to the repository's `.env` and model-weight prerequisites.
+Retail Shelf Monitoring is a service that takes a shelf photo and returns detected products, empty shelf gaps, row-level and overall fill rates, and a low-stock alert when fill rate falls below a threshold (default 80%). The Sprint 2 walking skeleton validates uploads in FastAPI, runs the shared analysis/post-processing pipeline through a replaceable detector boundary, persists results and images, and runs with PostgreSQL and local image storage in Docker Compose. The current API contract and persistence path are implemented and covered with deterministic tests plus Compose smoke checks. Real YOLO prediction remains a separate follow-up because `YoloDetector.detect()` is not yet implemented; deterministic tests and the current smoke path use `FakeDetector`.
 
 ## 2. Goals / Non-goals
 
@@ -16,12 +16,24 @@ Retail Shelf Monitoring is a service that takes a shelf photo and returns detect
 - G4. Define measurable test/evaluation evidence for NFR-01..NFR-07.
 - G5. Keep inference and pure post-processing independently testable, using a mocked detector where model weights or GPU are not required.
 
-### Non-goals for this v0
+### Non-goals for this v1
 
 - Exact SKU/brand recognition, planogram compliance, live video, authentication/RBAC, or mobile applications.
 - Fine-tuning or evaluating a novel detector architecture from scratch.
 - Cloud production deployment or hosted external storage/database services (e.g., Supabase, MinIO); v0/v1 runs locally on a single host via Docker Compose.
-- Dashboard alert-resolution workflows are included in the expanded FR-07 scope. Batch CLI, outgoing webhooks, and per-camera/store ROI implementation (FR-08..FR-10) remain outside v0 runtime scope, though the post-processing rule specifies the minimal Store ROI contract for FR-10 readiness.
+- Real model inference, held-out accuracy evaluation, load testing, dashboard workflows, batch CLI, outgoing webhooks, and per-camera/store ROI runtime configuration remain outside the completed Sprint 2 walking skeleton. The post-processing rule still specifies the minimal Store ROI contract for FR-10 readiness.
+
+### Sprint 2 implementation status
+
+| Area | Status | Evidence / boundary |
+|---|---|---|
+| Upload validation and `POST /v1/analyze` orchestration | Implemented | `services/api/main.py`, API tests, and the existing pipeline contract |
+| Rows, gaps, fill rate, alerts, and annotation rendering | Implemented as the v1 baseline | `shelfmon/postprocess/`, `shelfmon/alert.py`, and unit/integration tests; v2 tuning remains #139 |
+| Analysis/alert persistence and image storage | Implemented | SQLAlchemy repository, local `IMAGE_DIR`, and persistence tests |
+| PostgreSQL Compose runtime and CI smoke coverage | Implemented for #43/#140 | PostgreSQL healthcheck, persistent `postgres-data`, API dependency ordering; `rsm-ci.yml` runs Compose startup (`postgres` + `api`) and `/health`, while the PostgreSQL upload smoke (`tests/smoke/postgres_upload.py`) is a manual README verification step |
+| Real YOLO inference | Deferred | `YoloDetector.detect()` remains a follow-up in #144; `FakeDetector` keeps tests deterministic |
+| Analysis history and annotated-image retrieval routes | Deferred | Routes remain explicit `501 NOT_IMPLEMENTED` endpoints outside #40 scope |
+| Accuracy, gap-quality, and latency evaluation | Deferred | Follow-up evaluation work; this document does not claim NFR-01/NFR-02/NFR-03 completion |
 
 ## 3. Architecture overview
 
@@ -48,13 +60,13 @@ flowchart LR
 | Component | Responsibility | Repository location | Owner |
 |---|---|---|---|
 | API service | Validate upload, orchestrate inference/post-processing, persist results, return JSON, and expose OpenAPI. | `services/api/` | Nguyên |
-| Inference | Load model by version, resize image, run detector, and return boxes with confidence. | `shelfmon/inference/` | Phú (model), Nguyên (integration) |
+| Inference | Define the versioned detector boundary and return boxes with confidence; real model loading/prediction remains a follow-up. | `shelfmon/inference/` | Phú (model), Nguyên (integration) |
 | Post-processing | Filter detections, estimate shelf/row bounds ([ADR-0003](adr/0003-post-processing-rule.md)) or apply Store ROI, detect gaps and compute fill rates ([ADR-0002](adr/0002-gap-detection-rule.md)), decide alerts, and render the annotated image in memory; performs no persistence or network I/O. | `shelfmon/postprocess/`, `shelfmon/alert.py` | Phú (geometry), Nguyên (alert/persistence integration) |
 | Database and image storage | Persist analysis/alert metadata in local PostgreSQL and store original/annotated image files under `IMAGE_DIR` on the persistent Compose volume. | API persistence layer (`services/api/`) and `IMAGE_DIR` | Nguyên |
-| Dashboard service | Runs with the API in Compose; lists unresolved alerts and provides the mark-as-resolved workflow for FR-07. Other dashboard workflows remain outside this design scope. | `services/dashboard/` | Nguyên |
+| Dashboard service | Runs as a planned API client in Compose; alert listing/resolution UI remains deferred from the completed walking skeleton. | `services/dashboard/` | Nguyên |
 | Training pipeline | Prepare subset, fine-tune/evaluate, and publish weight/version metadata. | `training/`, `models/` | Phú |
 
-The repository already has these module boundaries, but several are not implemented yet: API analysis/history/image routes return 501, YOLO inference and post-processing functions are TODOs, and database persistence is not present. The architecture is viable for the single-host educational MVP; this document specifies intended behavior rather than claiming those paths are complete.
+The repository uses these module boundaries in the Sprint 2 walking skeleton. `POST /v1/analyze`, the baseline post-processing path, alert persistence, image storage, and PostgreSQL Compose wiring are implemented. The analysis-history and annotated-image retrieval routes intentionally remain `501 NOT_IMPLEMENTED`, and `YoloDetector.detect()` remains a separate real-inference follow-up. This document distinguishes verified current behavior from deferred design targets.
 
 ### Key design principles
 
@@ -63,9 +75,9 @@ The repository already has these module boundaries, but several are not implemen
 - **Configuration over hidden constants.** Keep confidence, gap, alert, upload-size, and resize thresholds configurable; record the values used when persisting an analysis where practical.
 - **One explicit coordinate contract.** Return and annotate boxes in original-image pixel coordinates even when inference runs on a resized image.
 
-### ML ↔ backend contract (v0)
+### ML ↔ backend contract (v1)
 
-The existing `shelfmon/schemas.py` Pydantic models define the canonical response fields shared by post-processing and FastAPI. The logical boundary is `boxes + image size + post-processing configuration -> AnalysisResult`; post-processing does not perform I/O. `BoundingBox` coordinates use `xyxy` pixel values. The detector may run on a resized image, so the pipeline must convert coordinates back to the original uploaded image before returning results and drawing annotations. Annotation rendering is a separate in-memory function that takes the decoded image and the resulting `AnalysisResult`; it does not change the geometry contract or perform persistence. Align any implementation changes to this contract and update the schema and tests together.
+The existing `shelfmon/schemas.py` Pydantic models define the canonical response fields shared by post-processing and FastAPI. The logical boundary is `boxes + image size + post-processing configuration -> AnalysisResult`; post-processing does not perform I/O. `BoundingBox` coordinates use `xyxy` pixel values. The API pipeline resizes the decoded BGR image to `MAX_IMAGE_SIDE`, passes the resized image to the detector, then rescales detector coordinates exactly once to the original uploaded-image dimensions before returning results and drawing annotations. `Detector` is the replaceable boundary: `FakeDetector` is used by deterministic tests and smoke checks, while real model loading/inference is tracked by #144. Annotation rendering is a separate in-memory function that does not change the geometry contract or perform persistence. Align implementation changes to this contract and update the schema and tests together if response fields change.
 
 ## 4. Main flows
 
@@ -81,7 +93,7 @@ sequenceDiagram
   participant F as Image storage
   participant DB as Database
   C->>A: POST /v1/analyze (image, store_id)
-  A->>A: Assign request_id, validate size/type, decode image
+  A->>A: Validate size/type/store_id, decode image
   alt Invalid upload
     A-->>C: 4xx error with clear message
   else Valid upload
@@ -100,7 +112,7 @@ sequenceDiagram
   end
 ```
 
-Validate actual upload bytes and decode before inference. Blocking image/model work must not block the async event loop; use a synchronous FastAPI route or explicitly offload work to a bounded worker thread. A request is successful only after its required result and storage operations succeed; clean up temporary files if persistence fails.
+Validate actual upload bytes and decode before inference; per-request `request_id` assignment and structured JSON logging remain a target operational follow-up (see NFR-05 and Section 11). The current route is synchronous, so blocking image work does not run on the async event loop. A request is successful only after its required result and storage operations succeed; temporary image artifacts are removed if persistence fails.
 
 ### 4.2 Retrieve analysis history or annotated image
 
@@ -122,6 +134,8 @@ sequenceDiagram
   A-->>C: 200 annotated image
 ```
 
+The flow above is the target contract, not a completed Sprint 2 route. In the current walking skeleton, `GET /v1/analyses` and `GET /v1/analyses/{analysis_id}/image` return an explicit `501 NOT_IMPLEMENTED` response and remain deferred work.
+
 ### Dashboard alert flow
 
 ```mermaid
@@ -142,7 +156,7 @@ sequenceDiagram
   A-->>D: 200 updated alert
 ```
 
-The dashboard calls `GET /v1/alerts?status=unresolved` to show alerts requiring attention. When a manager acknowledges an alert, it calls `PATCH /v1/alerts/{alert_id}` with `{"status": "resolved"}`. The API updates the database record and sets `resolved_at`; no user identity is recorded because authentication/RBAC is outside the current scope.
+The persistence/API contract supports `GET /v1/alerts?status=unresolved` and `PATCH /v1/alerts/{alert_id}` for unresolved-alert listing and resolution. The dashboard UI is not part of the completed Sprint 2 walking skeleton; authentication/RBAC and user identity are outside the current scope.
 
 ### 4.3 Post-processing baseline
 
@@ -158,16 +172,16 @@ Detailed geometry, edge-case, annotation, and evaluation rules are specified in 
 
 ## 5. API
 
-Base path `/v1`. FastAPI generates OpenAPI from request and response models.
+Base path `/v1`. FastAPI generates OpenAPI from request and response models. The analysis endpoint and alert endpoints below are implemented; the two history/image routes are retained as documented future contracts and currently return `501`.
 
 | Method | Path | Request | Response | Errors |
 |---|---|---|---|---|
-| `POST` | `/v1/analyze` | Multipart `image` (JPG/PNG, ≤10 MB) and `store_id` matching `^[A-Za-z0-9_-]{1,64}$` | `200`: `AnalysisResult` JSON shown below | `413` oversized; `415` unsupported format; `422` corrupt/undecodable image or invalid `store_id`/form; `500` unexpected processing/storage error |
-| `GET` | `/v1/analyses` | Optional `store_id`, `since`, `until`; bounded `limit` | `200`: list of matching `AnalysisResult` records, newest first | `422` invalid time range/filter |
-| `GET` | `/v1/analyses/{analysis_id}/image` | Path `analysis_id` | `200`: annotated image (`image/jpeg` or `image/png` matching stored output) | `404` analysis/image not found |
-| `GET` | `/v1/alerts?status=unresolved` | Optional `status` filter; default `unresolved` for dashboard view | `200`: alert records, newest first | `422` invalid status |
+| `POST` | `/v1/analyze` | Multipart `image` (JPG/PNG, ≤10 MB) and `store_id` matching `^[A-Za-z0-9_-]{1,64}$` | `200`: `AnalysisResult` JSON shown below | `413` oversized; `415` unsupported format; `422` corrupt/undecodable image or invalid `store_id`/form; `409` `ANALYSIS_ID_COLLISION`; `503` `ANALYSIS_NOT_READY` when the model/detector cannot load (default no-weights or `WITH_ML=0` path); `500` `INTERNAL_ERROR` on unexpected processing/storage error (including when weights exist because `YoloDetector.detect()` currently raises `NotImplementedError`) |
+| `GET` | `/v1/analyses` | Optional `store_id`, `since`, `until`; bounded `limit` | **Deferred:** target is a list of matching `AnalysisResult` records, newest first; current route returns `501` | `422` invalid time range/filter when implemented |
+| `GET` | `/v1/analyses/{analysis_id}/image` | Path `analysis_id` | **Deferred:** target is the stored annotated image; current route returns `501` | `404` analysis/image not found when implemented |
+| `GET` | `/v1/alerts` | Optional `status` (`"unresolved"` only, default `"unresolved"`) and `limit` (`1..500`, default `100`) | `200`: unresolved alert records, newest first | `422` invalid `status` or out-of-range `limit` (`VALIDATION_ERROR`) |
 | `PATCH` | `/v1/alerts/{alert_id}` | JSON `{"status": "resolved"}` | `200`: updated alert record with `resolved_at` | `404` alert not found; `422` invalid status or transition |
-| `GET` | `/health` | None | `200`: API status and version; this is a liveness check, not a guarantee that inference dependencies are ready | No dependency-specific `503` in this v0 contract |
+| `GET` | `/health` | None | `200`: API status and version; this is a liveness check, not a guarantee that inference dependencies are ready | No dependency-specific `503` in this v1 contract |
 
 ### `POST /v1/analyze` response contract
 
@@ -216,7 +230,7 @@ All error responses use one body shape (the FastAPI default `detail` is wrapped 
 { "error": { "code": "IMAGE_TOO_LARGE", "message": "Image exceeds the 10 MB limit." } }
 ```
 
-Codes: `IMAGE_TOO_LARGE` (413), `UNSUPPORTED_FORMAT` (415), `INVALID_IMAGE` and `VALIDATION_ERROR` (422), `NOT_FOUND` (404), `INTERNAL_ERROR` (500).
+Codes: `NOT_FOUND` (404), `ANALYSIS_ID_COLLISION` (409), `IMAGE_TOO_LARGE` (413), `UNSUPPORTED_FORMAT` (415), `INVALID_IMAGE` and `VALIDATION_ERROR` (422), `INTERNAL_ERROR` (500), `NOT_IMPLEMENTED` (501), `ANALYSIS_NOT_READY` (503).
 
 ## 6. Data model
 
@@ -254,17 +268,17 @@ erDiagram
 | `Analysis` | `analysis_id` (PK), `store_id`, `created_at` (UTC), `model_version`, `product_count`, `fill_rate`, `alert`, `result_json`, `config_snapshot`, `original_image_path`, `annotated_image_path` | Analysis history and full result in PostgreSQL (`JSON`/`JSONB` payloads, UTC timestamps); composite index on (`store_id`, `created_at`) for filters. `config_snapshot` records the thresholds used, so old results stay interpretable after configuration changes. |
 | `Alert` | `alert_id` (PK), `analysis_id` (FK), `reason` (`low_fill` or `no_detection`), `status` (`unresolved` or `resolved`), `created_at`, `resolved_at` (nullable) | Records the alert required by FR-04. New alerts start as `unresolved`; the FR-07 dashboard can list unresolved alerts and mark them `resolved`, setting `resolved_at`. No `resolved_by` is stored because authentication/RBAC is outside the current scope. |
 
-Metadata lives in a local **PostgreSQL** container (via Docker Compose) while original and annotated image files stay on the local persistent volume under `IMAGE_DIR` (for example `{IMAGE_DIR}/{store_id}/{analysis_id}_original.jpg` and `..._annotated.jpg`). Do not persist absolute host paths or raw image bytes in PostgreSQL. Before constructing paths, validate `store_id` as `^[A-Za-z0-9_-]{1,64}$` and reject invalid values with `422`. Hosted/cloud databases or object storage (such as Supabase or MinIO) are not used for this local single-host deployment; detailed PostgreSQL schema/migration choices remain to be finalized by the backend owner (see section 11).
+Metadata lives in a local **PostgreSQL** container (via Docker Compose) while original and annotated image files stay on the local persistent volume under `IMAGE_DIR` (for example `{IMAGE_DIR}/{store_id}/{analysis_id}_original.jpg` and `..._annotated.jpg`). Do not persist absolute host paths or raw image bytes in PostgreSQL. Before constructing paths, validate `store_id` as `^[A-Za-z0-9_-]{1,64}$` and reject invalid values with `422`. Hosted/cloud databases or object storage (such as Supabase or MinIO) are not used for this local single-host deployment. The application creates missing MVP tables with SQLAlchemy `Base.metadata.create_all()` at startup; this is not a migration system.
 
-**Data lifecycle.** Records and images are kept until manually removed; there is no automatic retention policy in v0, which is a known limitation to document in the Runbook.
+**Data lifecycle.** Records and images are kept until manually removed; there is no automatic retention policy in v1, which is a known limitation to document in the Runbook.
 
 ## 7. Alternatives considered
 
-| Concern | v0 choice | Alternative | Rationale / trade-off |
+| Concern | v1 choice | Alternative | Rationale / trade-off |
 |---|---|---|---|
-| Detector integration | In-process detector behind `Detector` interface | Separate inference service/queue | In-process is simpler and lower-latency for one host; a separate worker is unnecessary at MVP scale. Use a bounded worker thread for blocking inference. |
+| Detector integration | In-process detector behind `Detector` interface | Separate inference service/queue | In-process is simpler and lower-latency for one host; a separate worker is unnecessary at MVP scale. The current `POST /v1/analyze` route is synchronous so blocking image work stays off the async event loop; dedicated concurrency controls are deferred to #144. |
 | Test detector | `FakeDetector` in tests | Load YOLO weights in every unit test | Fake detector makes API and geometry tests deterministic and fast; real-model quality is covered by evaluation, not unit tests. |
-| Database | PostgreSQL (local Docker Compose service) | SQLite or cloud-hosted Postgres (e.g., Supabase) | Local PostgreSQL avoids SQLite file-lock contention between concurrent API requests and the dashboard and supports `JSONB` payloads, while keeping the entire stack self-contained locally without cloud credentials. Detailed DB config/ADR to be completed by backend owner. |
+| Database | PostgreSQL (local Docker Compose service) | SQLite or cloud-hosted Postgres (e.g., Supabase) | Local PostgreSQL avoids SQLite file-lock contention between concurrent API requests and the dashboard and supports `JSONB` payloads, while keeping the entire stack self-contained locally without cloud credentials. SQLite remains useful for in-memory unit tests through SQLAlchemy's JSON/JSONB variant. |
 | Image storage | Local persistent volume (`IMAGE_DIR`) | MinIO / Supabase Storage / cloud object store | Local persistent volume keeps single-host Compose simple and low-latency with no external cloud dependencies. |
 
 ## 8. Testing and evaluation
@@ -272,27 +286,27 @@ Metadata lives in a local **PostgreSQL** container (via Docker Compose) while or
 | Requirement | Verification evidence |
 |---|---|
 | FR-01 | API integration test for valid JPG/PNG, fields, response schema, product count, boxes, gaps, fill rate, and `analysis_id`. |
-| FR-02 | Test annotation rendering and retrieval endpoint for a completed analysis, including unknown analysis ID. |
+| FR-02 | Annotation rendering is covered by API/integration tests; the annotated-image retrieval endpoint remains deferred and currently returns `501`. |
 | FR-03 | Deterministic synthetic-box tests for row clustering, sorted order, overlapping boxes, interior/edge gaps, and threshold boundaries. |
 | FR-04 | Test row/overall fill calculations, no detections, threshold equality, and below-threshold alert creation (including the `reason` value if approved). |
-| FR-05 | Persistence/API tests for saved results and filtering by `store_id`, `since`, and `until`; verify image paths are retained. |
+| FR-05 | Persistence tests verify saved results, JSON payloads, config snapshots, alert records, and retained image paths; history filtering remains deferred with the history route. |
 | FR-06 | Negative API tests for corrupt bytes, unsupported formats, oversize uploads, and valid `/health`; assert 4xx errors do not crash the service and use the standard error body. |
-| FR-07 | Dashboard/API integration tests verify unresolved alerts are listed, marking an alert resolved updates `status` and `resolved_at`, and resolved alerts no longer appear in the default unresolved filter. |
+| FR-07 | API/repository tests verify unresolved alerts are listed and resolving an alert updates `status` and `resolved_at`; the dashboard UI remains deferred. |
 | NFR-01 | Evaluate pretrained baseline and fine-tuned model on fixed 200-image test split; report mAP@0.5 and mAP@0.5:0.95. |
 | NFR-02 | Evaluate gap precision/recall on at least 30 annotated images using the bbox annotation guidelines and Row-Aligned 1D Horizontal IoU (`>= 0.5`) + Vertical Overlap (`>= 0.5`) matching documented in [ADR-0002](adr/0002-gap-detection-rule.md) and `EVAL_REPORT.md`. |
 | NFR-03 | 100-request API load test on images with longest side ≤1920 px; record hardware, warm-up, concurrency, and p95. Check configured detector `max_det` for truncation on dense validation images. |
 | NFR-04 | Run the complete invalid-input suite, defined as: corrupt image, wrong format, over the upload byte or pixel limit, empty file, missing `store_id`, invalid filter parameters. Every invalid request returns a 4xx response and leaves the service available. |
-| NFR-05 | Verify structured request logs include request ID, per-stage timings, detection count, and model version; never log image bytes/secrets. |
-| NFR-06 | Two separate checks. (a) Rebuild dataset manifests with committed config/seed, verify model checksum/metadata, and smoke-test Compose startup plus `/health` in CI (add the dashboard health check once the dashboard exists). (b) The "start within 15 minutes from a clean clone" criterion is verified by a walkthrough of the README by someone outside the team in Sprint 4; CI cannot measure it. |
-| NFR-07 | `pytest --cov` reports coverage for post-processing and API; target ≥60%. PRD defines this as a reported metric, not a CI-enforced threshold; enforcing `--cov-fail-under=60` is a follow-up once real code exists (not in Sprint 1, where tests are nearly empty). |
+| NFR-05 | Request ID and structured logging requirements remain an operational follow-up; current tests verify response timings/model fields but do not claim complete logging compliance. |
+| NFR-06 | Two separate checks. (a) Rebuild dataset manifests with committed config/seed, verify model checksum/metadata, and smoke-test Compose startup (`postgres` + `api`) plus `/health` in CI (a Streamlit dashboard stub exists in `services/dashboard/` and Compose gates it on API health, while CI does not yet health-check the dashboard and full dashboard alert workflows remain deferred). (b) The "start within 15 minutes from a clean clone" criterion is verified by a walkthrough of the README by someone outside the team in Sprint 4; CI cannot measure it. |
+| NFR-07 | `pytest --cov` reports coverage for post-processing and API; the current suite provides regression coverage, while the project target remains ≥60% and is reported separately from this documentation update. |
 
 ## 9. Operations
 
 - API listens on port `8000`; Docker Compose also starts the local PostgreSQL service and the Streamlit dashboard on `8501`. The dashboard is a client of the API; its FR-07 alert workflows are specified in this document, while other dashboard workflows remain outside the current scope.
 - Use persistent Compose volumes for PostgreSQL data and `IMAGE_DIR` in the local single-host deployment. Model files are read-only and versioned under `models/`; weights are not committed to Git.
 - Configure `DATABASE_URL`, `IMAGE_DIR`, `MODEL_DIR`, `MODEL_VERSION`, `DEVICE`, `IMGSZ`, `MAX_UPLOAD_MB`, `MAX_IMAGE_PIXELS`, `MAX_IMAGE_SIDE`, `CONF_THRESHOLD`, `GAP_WIDTH_MULTIPLIER`, and `FILL_RATE_ALERT_THRESHOLD` through environment variables. Keep `.env` private and `.env.example` safe.
-- Load the detector once at startup and warm it up where practical. Bound concurrent inference according to available CPU/GPU memory.
-- Emit structured JSON logs per request with request ID, stage timings, detection count, model version, and status. `/health` reports API liveness and version; dependency readiness can be added separately if operational monitoring needs it.
+- The current API uses a cached detector dependency when a configured model is available and falls back to `503 ANALYSIS_NOT_READY` on `POST /v1/analyze` when model weights or detector dependencies are unavailable (such as the default no-weights or `WITH_ML=0` Compose/CI smoke path); real detector loading, prediction (`YoloDetector.detect()`), warm-up, and concurrency controls are tracked in #144.
+- Target observability (operational follow-up, not yet implemented; see NFR-05 and Section 11): emit structured JSON logs per request with `request_id`, stage timings, detection count, model version, and status. `/health` currently reports API liveness, version, and configured `model_version`; dependency readiness can be added separately if operational monitoring needs it.
 - Compose currently requires `.env` because it declares `env_file: .env`; clean-clone documentation must explain creating it from `.env.example`. A model-weight file may also be needed for real inference. Do not claim `docker compose up` is self-sufficient until these prerequisites are resolved.
 - Local PostgreSQL and local `IMAGE_DIR` volumes are designed for local single-host execution; cloud production deployment and hosted storage services are out of scope.
 
@@ -313,20 +327,22 @@ Metadata lives in a local **PostgreSQL** container (via Docker Compose) while or
 | Empty-gap labels are subjective and 2D IoU penalizes minor vertical variance. | Standardize annotation rules and evaluate with Row-Aligned 1D Horizontal IoU + Vertical Overlap ([ADR-0002](adr/0002-gap-detection-rule.md)). |
 | Dense images may be truncated by detector `max_det`. | Record the setting and verify predictions on dense validation images before publishing model metrics; do not treat ground-truth max box count as a prediction count. |
 | CPU inference may miss p95 target. | Benchmark nano/small and report hardware, warm-up, image size, concurrency, and measured p95. |
-| PostgreSQL migration, test isolation, and health-check behavior are not yet specified in detail. | Backend owner (Nguyên) to finalize implementation details and DB ADR; see Open questions below. |
+| PostgreSQL schema creation, test isolation, and health-check behavior need to remain clear as the MVP evolves. | The current MVP uses `Base.metadata.create_all()` at startup, SQLite in-memory sessions for fast tests, PostgreSQL healthcheck ordering in Compose, and `/health` as liveness only. Add migrations/readiness separately if required. |
 | Gap multiplier (`1.5`) and `Δy` empty-tier multiplier (`k_v`) are not yet empirically tuned. | Keep thresholds configurable and tune on the >= 30-image labeled gap set in Sprint 2–3. |
 | Empty detections can come from a detector failure or a non-shelf image, not an empty shelf. | Confirmed: return `fill_rate = 0.0`, `alert = true`, and persist `reason = "no_detection"` so dashboard users can distinguish it from `"low_fill"`. |
 
 ### Resolved vs. open decisions
 
-- **Resolved (pending mentor ADR review):**
+- **Resolved for the Sprint 2 walking skeleton:**
   1. Local PostgreSQL (Docker Compose) + local `IMAGE_DIR` persistent volume is the single-host storage design; cloud deployment and hosted services (e.g., Supabase, MinIO) are dropped.
   2. Post-processing shelf/row estimation ([ADR-0003](adr/0003-post-processing-rule.md)) uses deskewed parallelogram framing (or Store ROI `shelf_bbox` + `row_lines`), preserves sparse 1–2 box rows, and infers sandwiched empty tiers via `Δy` with sequential `row_index`.
   3. Gap detection ([ADR-0002](adr/0002-gap-detection-rule.md)) uses `1.5 × median` width of 4–5 neighboring original boxes (tunable), handles full-row empty tiers, computes `image_fill_rate` as the arithmetic mean of row fill rates, sets `no_detection` alert reason on zero rows, and evaluates NFR-02 via Row-Aligned 1D Horizontal IoU + Vertical Overlap.
-  4. Standardized error body remains as defined in section 5; request IDs remain in structured logs.
+  4. Standardized error body remains as defined in section 5; request IDs and structured logging remain operational follow-up where not yet verified by tests.
 
-- **Open questions for backend owner (Nguyên) to complete PostgreSQL docs:**
-  1. **Schema management:** Use `Alembic` migrations from Sprint 2, or `SQLAlchemy Base.metadata.create_all()` at startup for MVP?
-  2. **Database driver & test compatibility:** Confirm `psycopg` v3 (`postgresql+psycopg://...`) and whether JSON columns use `JSON().with_variant(JSONB(), "postgresql")` so unit tests can still run on SQLite in-memory without Docker (or run a PostgreSQL service container in CI `lint-test`).
-  3. **Health vs. readiness check:** Keep `GET /health` as pure API liveness (`200`), or add a `SELECT 1` DB check / separate `/ready` endpoint?
-  4. **Compose defaults & ADR:** Document final Postgres env/pool settings in `.env.example` / `docker-compose.yml` and author `docs/adr/0004-database-sqlite-vs-postgres.md`.
+### Deferred follow-up work
+
+1. **#144 real YOLO inference:** implement `YoloDetector.detect()`, register verified weights, and run an opt-in real-model smoke test.
+2. **#139 post-processing v2:** tune row/gap behavior against the agreed validation set without changing the v1 contract retroactively.
+3. **Sprint 3 evaluation:** run the held-out 200-image model comparison, gap precision/recall evaluation, and CPU/API p95 load measurement.
+4. **History and dashboard:** implement analysis history filtering, annotated-image retrieval, and the dashboard workflows when their issues are scheduled.
+5. **Operations hardening:** add migrations, a separate readiness check, complete structured request logging, and retention/runbook details if deployment requirements demand them.

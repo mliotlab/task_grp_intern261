@@ -26,6 +26,10 @@ function Icon({ size = 18, children, ...props }: IconProps & { children: ReactNo
   );
 }
 
+export const HistoryIcon = (p: IconProps) => (
+  <Icon {...p}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Icon>
+);
+
 export const MailIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect width="20" height="16" x="2" y="4" rx="2" />

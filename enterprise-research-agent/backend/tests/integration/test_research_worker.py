@@ -1,5 +1,6 @@
 """Research worker lifecycle with PostgreSQL, hybrid retrieval, and isolated RQ queues."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from threading import Barrier, BrokenBarrierError
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from redis import Redis
 from rq import Queue, SimpleWorker
-from rq.registry import ScheduledJobRegistry
+from rq.registry import FinishedJobRegistry, ScheduledJobRegistry
 from rq.timeouts import JobTimeoutException, TimerDeathPenalty
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.exc import OperationalError
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.core.logging import job_id_var, request_id_var
+from app.core.security import create_access_token
 from app.models import Chunk, Collection, Document, DocumentStatus, ResearchJob, User
 from app.models.document import EMBEDDING_DIM
 from app.models.research import JobStatus
@@ -122,26 +124,37 @@ def test_direct_worker_persists_report_and_progress(data):
     tasks.run_research(str(data.job_id))
     job = load(data)
     assert job.status == JobStatus.SUCCEEDED and job.attempts == 1 and job.error is None
-    assert [StepOut.model_validate(item).status for item in job.steps] == ["done"] * 3
-    assert [item["name"] for item in job.steps] == ["retrieve", "write", "verify_citations"]
+    assert [StepOut.model_validate(item).status for item in job.steps] == ["done"] * 5
+    assert [item["name"] for item in job.steps] == [
+        "plan",
+        "retrieve",
+        "extract",
+        "write",
+        "verify_citations",
+    ]
     assert CitationOut.model_validate(job.citations[0]).chunk_id == data.chunk_id
     assert "## Tóm tắt" in job.report_markdown
+    assert data.embedding.call_count == 3
     tasks.run_research(str(data.job_id))  # Duplicate delivery is harmless.
     assert load(data).attempts == 1
-    data.embedding.assert_called_once()
+    assert data.embedding.call_count == 3
 
 
-def test_worker_persists_abstention_without_embedding_or_llm(data, monkeypatch):
+def test_worker_persists_abstention_without_embedding_extract_or_write_llm(data, monkeypatch):
     with data.factory() as db:
         db.execute(delete(Chunk).where(Chunk.id == data.chunk_id))
         db.commit()
-    monkeypatch.setattr(pipeline, "get_llm_adapter", lambda: pytest.fail("No LLM for no evidence"))
+    adapter = Mock(wraps=data.adapter)
+    monkeypatch.setattr(pipeline, "get_llm_adapter", lambda: adapter)
     tasks.run_research(str(data.job_id))
     saved = load(data)
     assert saved.status == JobStatus.SUCCEEDED and saved.attempts == 1
     assert saved.report_markdown == CANONICAL_NO_EVIDENCE_REPORT
     assert saved.citations == [] and saved.error is None
-    assert [step["status"] for step in saved.steps] == ["done"] * 3
+    assert [step["status"] for step in saved.steps] == ["done"] * 5
+    adapter.generate_plan.assert_called_once()
+    adapter.extract_findings.assert_not_called()
+    adapter.generate_answer.assert_not_called()
     data.embedding.assert_not_called()
 
 
@@ -182,11 +195,44 @@ def test_retry_requires_business_budget_and_rq_context(
 
 def test_permanent_failure_finishes_without_rq_retry(data, monkeypatch):
     rq_context(monkeypatch)
+    change(data, processing_ms=1000)
     monkeypatch.setattr(
         data.adapter, "generate_answer", Mock(side_effect=LLMAPIError("Model rejected."))
     )
     tasks.run_research(str(data.job_id))
-    assert load(data).status == JobStatus.FAILED
+    job = load(data)
+    assert job.status == JobStatus.FAILED
+    assert job.created_at <= job.started_at <= job.finished_at
+    assert job.processing_ms >= 1000
+
+
+def test_timestamps_and_processing_time_span_rq_retries(data, monkeypatch):
+    rq_context(monkeypatch, True)
+    generate = data.adapter.generate_answer
+
+    def slow(outcome):
+        def run(*args, **kwargs):
+            time.sleep(0.05)
+            return outcome(*args, **kwargs)
+
+        return run
+
+    monkeypatch.setattr(
+        data.adapter, "generate_answer", slow(Mock(side_effect=LLMAPIError("x", retryable=True)))
+    )
+    with pytest.raises(tasks.ResearchRetryableError):
+        tasks.run_research(str(data.job_id))
+    first = load(data)
+    assert first.status == JobStatus.QUEUED and first.finished_at is None
+    assert first.started_at >= first.created_at and first.processing_ms >= 50
+
+    monkeypatch.setattr(data.adapter, "generate_answer", slow(generate))
+    tasks.run_research(str(data.job_id))
+    job = load(data)
+    assert job.status == JobStatus.SUCCEEDED and job.attempts == 2
+    assert job.started_at == first.started_at and job.finished_at > job.started_at
+    assert job.processing_ms >= first.processing_ms + 50
+    assert job.processing_ms <= (job.finished_at - job.started_at).total_seconds() * 1000 + 50
 
 
 @pytest.mark.parametrize(
@@ -204,6 +250,8 @@ def test_skips_active_terminal_or_exhausted_jobs(data, status, attempts):
     tasks.run_research(str(data.job_id))
     assert load(data).attempts == attempts
     assert load(data).status == (JobStatus.FAILED if status == JobStatus.QUEUED else status)
+    assert (load(data).finished_at is not None) == (status == JobStatus.QUEUED)
+    assert load(data).started_at is None
     data.embedding.assert_not_called()
 
 
@@ -309,12 +357,12 @@ def test_cancellation_and_new_attempt_win_over_old_result(data, monkeypatch, can
     generate = data.adapter.generate_answer
     newer_steps = [{"name": "retrieve", "status": "running", "duration_ms": None}]
 
-    def interrupted(question, evidence):
+    def interrupted(question, evidence, findings=()):
         if cancel:
             change(data, status=JobStatus.CANCELLED)
         else:
             change(data, attempts=2, steps=newer_steps)
-        return generate(question, evidence)
+        return generate(question, evidence, findings=findings)
 
     monkeypatch.setattr(data.adapter, "generate_answer", interrupted)
     tasks.run_research(str(data.job_id))
@@ -323,12 +371,42 @@ def test_cancellation_and_new_attempt_win_over_old_result(data, monkeypatch, can
     assert job.report_markdown is None and job.citations == []
     if cancel:
         assert [(s["name"], s["status"]) for s in job.steps] == [
+            ("plan", "done"),
             ("retrieve", "done"),
+            ("extract", "done"),
             ("write", "running"),
         ]
     else:
         # Stale worker (attempt=1) must not overwrite attempt=2's steps or run verify_citations.
         assert job.steps == newer_steps
+
+
+def owner_headers(data):
+    return {"Authorization": f"Bearer {create_access_token(str(load(data).owner_id))}"}
+
+
+def test_api_cancel_during_run_is_never_overwritten(data, db_client, monkeypatch):
+    headers, generate, responses = owner_headers(data), data.adapter.generate_answer, []
+
+    def cancelled_mid_write(question, evidence, findings=()):
+        responses.append(db_client.post(f"/v1/research/{data.job_id}/cancel", headers=headers))
+        return generate(question, evidence, findings=findings)
+
+    monkeypatch.setattr(data.adapter, "generate_answer", cancelled_mid_write)
+    tasks.run_research(str(data.job_id))
+
+    assert responses[0].status_code == 200 and responses[0].json()["status"] == "cancelled"
+    job = load(data)
+    assert job.status == JobStatus.CANCELLED and job.attempts == 1
+    assert job.report_markdown is None and job.citations == []
+    assert responses[0].json()["finished_at"] is not None
+    assert job.started_at <= job.finished_at and job.processing_ms == 0
+    assert [(s["name"], s["status"]) for s in job.steps] == [
+        ("plan", "done"),
+        ("retrieve", "done"),
+        ("extract", "done"),
+        ("write", "running"),
+    ]
 
 
 def test_context_is_propagated_and_restored(data, monkeypatch):
@@ -337,10 +415,11 @@ def test_context_is_propagated_and_restored(data, monkeypatch):
     previous_job = job_id_var.set("caller-job")
     generate = data.adapter.generate_answer
 
-    def observed(question, evidence):
+    def observed(question, evidence, findings=()):
         assert request_id_var.get() == "test-request"
         assert job_id_var.get() == str(data.job_id)
-        return generate(question, evidence)
+        assert len(findings) == 1 and findings[0].chunk_id == str(data.chunk_id)
+        return generate(question, evidence, findings=findings)
 
     monkeypatch.setattr(data.adapter, "generate_answer", observed)
     try:
@@ -351,7 +430,7 @@ def test_context_is_propagated_and_restored(data, monkeypatch):
         job_id_var.reset(previous_job)
 
 
-@pytest.mark.parametrize("boundary", [2, 3])
+@pytest.mark.parametrize("boundary", [2, 3, 4, 5])
 @pytest.mark.parametrize("error_type", [OperationalError, JobTimeoutException, httpx.ConnectError])
 def test_inter_step_failure_preserves_completed_progress(data, monkeypatch, boundary, error_type):
     read = tasks._read_job
@@ -374,14 +453,14 @@ def test_inter_step_failure_preserves_completed_progress(data, monkeypatch, boun
     assert saved.status == JobStatus.FAILED  # Direct call has no RQ retry context.
     assert [step["status"] for step in saved.steps] == ["done"] * (boundary - 1)
     assert [step["name"] for step in saved.steps] == [
-        name for name, _ in pipeline.WALKING_SKELETON_STEPS[: boundary - 1]
+        name for name, _ in pipeline.STEPS[: boundary - 1]
     ]
     if error_type is httpx.ConnectError:
         assert saved.error == "Network error during research."
 
 
 @pytest.mark.parametrize("interruption", ["cancel", "supersede"])
-@pytest.mark.parametrize("boundary", [1, 2, 3])
+@pytest.mark.parametrize("boundary", [1, 2, 3, 4, 5])
 def test_pre_step_stop_never_runs_remaining_steps_or_updates_db(
     data, monkeypatch, boundary, interruption
 ):
@@ -389,7 +468,11 @@ def test_pre_step_stop_never_runs_remaining_steps_or_updates_db(
     checks = 0
     stopped = False
     writes_after_stop: list[str] = []
+    plan_spy = Mock(wraps=data.adapter.generate_plan)
+    extract_spy = Mock(wraps=data.adapter.extract_findings)
     generate = Mock(wraps=data.adapter.generate_answer)
+    monkeypatch.setattr(data.adapter, "generate_plan", plan_spy)
+    monkeypatch.setattr(data.adapter, "extract_findings", extract_spy)
     monkeypatch.setattr(data.adapter, "generate_answer", generate)
 
     def record_sql(conn, cursor, statement, parameters, context, executemany):
@@ -422,7 +505,11 @@ def test_pre_step_stop_never_runs_remaining_steps_or_updates_db(
         assert [step["status"] for step in saved.steps] == ["done"] * (boundary - 1)
     else:
         assert saved.steps == []
-    if boundary <= 2:
+    if boundary == 1:
+        plan_spy.assert_not_called()
+    if boundary <= 3:
+        extract_spy.assert_not_called()
+    if boundary <= 4:
         generate.assert_not_called()
     assert job_id_var.get() is None and request_id_var.get() is None
 
@@ -432,7 +519,7 @@ def test_invalid_citation_is_business_failure_without_retry(data, monkeypatch):
     monkeypatch.setattr(
         data.adapter,
         "generate_answer",
-        lambda *args: SimpleNamespace(
+        lambda *args, **kwargs: SimpleNamespace(
             report_markdown="\n\n".join(
                 (
                     "## Tóm tắt",
@@ -587,3 +674,29 @@ def test_rq_exhausts_two_retries_then_persists_terminal_failure(data, rq_queue, 
             assert job.get_status().value == "finished"
             assert job.id not in registry.get_job_ids()
     assert data.adapter.generate_answer.call_count == 3
+
+
+def test_api_retry_reruns_exhausted_job_through_rq(data, db_client, rq_queue, monkeypatch):
+    queue, jobs = rq_queue
+    generate = data.adapter.generate_answer
+    monkeypatch.setattr(data.adapter, "generate_answer", Mock(side_effect=LLMAPIError("Rejected.")))
+    queue_module.enqueue("research", tasks.run_research, str(data.job_id), job_id=str(data.job_id))
+    jobs.append(queue.fetch_job(str(data.job_id)))
+    work(queue)
+    change(data, attempts=3)
+    failed = load(data)
+    assert failed.status == JobStatus.FAILED and failed.finished_at is not None
+
+    monkeypatch.setattr(data.adapter, "generate_answer", generate)
+    resp = db_client.post(f"/v1/research/{data.job_id}/retry", headers=owner_headers(data))
+    assert resp.status_code == 202 and queue.job_ids == [str(data.job_id)]
+    assert queue.connection.ttl(f"rq:job:{data.job_id}") == -1
+    assert str(data.job_id) not in FinishedJobRegistry(queue=queue).get_job_ids()
+    assert load(data).finished_at is None
+    work(queue)
+
+    saved = load(data)
+    assert saved.status == JobStatus.SUCCEEDED and saved.attempts == 1 and saved.error is None
+    assert saved.started_at == failed.started_at and saved.finished_at > failed.finished_at
+    assert saved.processing_ms >= failed.processing_ms
+    assert saved.citations[0]["chunk_id"] == str(data.chunk_id)
