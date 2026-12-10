@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     retrieval_candidate_k: int = Field(default=20, gt=0)
     retrieval_rrf_k: int = Field(default=60, gt=0)
 
+    # Stage-2 Cross-Encoder Reranker (ADR-0011, ERA-90; enabled by default in code & CUDA,
+    # disabled via RERANKER_ENABLED=false on CPU-only Compose/CI hosts).
+    reranker_enabled: bool = True
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+
     # Limit Evidence (ERA-61, raised from 10 to 15 in ERA-90)
     research_max_evidence: int = Field(default=15, ge=5)
 

@@ -19,6 +19,7 @@ from app.models.document import (
     Document,
     DocumentStatus,
 )
+from workers.research.reranker import rerank_candidates
 from workers.research.retrieve import retrieve_top_k
 
 logger = logging.getLogger(__name__)
@@ -437,6 +438,7 @@ def retrieve_hybrid_many(
     bm25_index = _build_bm25_index(authorized_chunks)
 
     # 5. Retrieve independently for each question.
+    reranker_enabled = bool(getattr(get_settings(), "reranker_enabled", False))
     results_by_question: list[list[dict[str, Any]]] = []
 
     for question in normalized_questions:
@@ -459,6 +461,15 @@ def retrieve_hybrid_many(
             rrf_k=rrf_k,
         )
 
-        results_by_question.append(fused_results[:top_k])
+        if reranker_enabled:
+            top_results = rerank_candidates(
+                query=question,
+                candidates=fused_results,
+                top_k=top_k,
+            )
+        else:
+            top_results = fused_results[:top_k]
+
+        results_by_question.append(top_results)
 
     return results_by_question

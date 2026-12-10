@@ -10,6 +10,7 @@ x-backend-env: &backend-env
     LLM_PROVIDER: ${LLM_PROVIDER:-mock}
     EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
     LOCAL_EMBEDDING_MODEL: ${LOCAL_EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
+    RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
 
 # Cấu hình chung cho 2 worker: đợi `api` healthy để chắc chắn Alembic migration đã chạy xong.
 x-worker: &worker
