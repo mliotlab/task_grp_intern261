@@ -64,9 +64,9 @@ Pipeline nghiên cứu chạy cố định 5 bước (`plan → retrieve → ext
 | **NFR-01 — Cách 2 (Joint, 0% bịa)** | `48/52` (`92.31%`) | — | **`49/54` (`90.74%`)** | **PASS `≥ 90%`** · Vẫn chấm `no` `3` ca tự điền tri thức ngoài + `2` ca dính mục lục |
 | **Lỗi chuyển ngữ Việt–Anh** | `0/52` (`0%`) | — | **`0/54` (`0%`)** | Bảo toàn chuẩn xác thuật ngữ chuyên ngành |
 | **NFR-02 Key-point Coverage** | `15.56%` | — *(tối ưu trung gian)* | **`44.89%`** | `≥ 70%` · Tăng **`+29.33 pp` (`2.89×`)**; TB `27` câu trả lời: **`49.88%`** (`6` câu `100%`) |
-| **NFR-03 Research Latency `p95`** | `166.6 s` | `85.7 s` (`-48.6%`) | **`129.0 s`** (`-22.6%`) | **PASS `≤ 180 s`** (`server_e2e_ms`) |
+| **NFR-03 Research Latency `p95`** | `166.6 s` | `85.7 s` (`-48.6%`) | **`129.0 s`** (`-22.6%`) | **PASS `≤ 180 s`** (`server_e2e_ms`, eval tuần tự 30 job đơn luồng — không thay thế gate load test tải đồng thời `ERA-72`) |
 
-**Kiểm chuẩn LLM-as-a-Judge (`ERA-67`):** Chấm mù 10 báo cáo (`38` key points) giữa người chấm (`R3-HoangNhan`) và `gemini-3.6-flash` đạt độ đồng thuận **`37/38 (97.37%)`, Cohen's κ = 0.907** (Macro: Manual `15.00%` vs Judge `18.33%`).
+**Kiểm chuẩn LLM-as-a-Judge (`ERA-67`):** Chấm mù 16 báo cáo (`≥ 15` mẫu theo `ADR-0003` Mục 4) giữa người chấm (`R3-HoangNhan`) và `gemini-3.6-flash`; trên số chính **12/12 báo cáo trả lời (`44` key points, loại trừ `rule_scored`)** đạt đồng thuận **`43/44 (97.73%)`, Cohen's κ = 0.950** (Macro: Manual `36.11%` vs Judge `38.89%`; số phụ tổng 16 mẫu gồm 4 báo cáo từ chối: `58/59 = 98.31%`, κ = 0.956).
 
 ---
 
