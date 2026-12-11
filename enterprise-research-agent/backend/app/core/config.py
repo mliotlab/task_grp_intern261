@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Limit Evidence (ERA-61, raised from 10 to 15 in ERA-90)
     research_max_evidence: int = Field(default=15, ge=5)
 
+    # Neighbor Chunk Expansion (ERA-91): pull consecutive chunks after top hits.
+    research_neighbor_after: int = Field(default=1, ge=0, le=2)
+    research_max_neighbor_chunks: int = Field(default=6, ge=0)
+
 
 @lru_cache
 def get_settings() -> Settings:
