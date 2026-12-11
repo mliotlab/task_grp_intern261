@@ -11,6 +11,7 @@ Templates: [`/docs/templates`](../../docs/templates/).
 | Test Plan | [`TEST_PLAN.md`](TEST_PLAN.md) | Sprint 3 | Merged #162; v1.2 follow-up #210 refreshes main baseline, automation and open PR evidence |
 | Evaluation Report | `EVAL_REPORT.md` | Sprint 3 | ⬜ |
 | Load test results (Locust) | `reports/load-test.md` | Sprint 3 | ⬜ |
+| Release candidate / audit | [`RELEASE_NOTES.md`](RELEASE_NOTES.md), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) | Sprint 4 | ERA-86 candidate; unmet gates remain explicit, not released |
 | Release Notes · Runbook · Postmortem | `RELEASE_NOTES.md` · `RUNBOOK.md` · `POSTMORTEM.md` | Sprint 4 | ⬜ |
 | Weekly Status Reports | `reports/WSR-S<n>.md` | Every Friday | ⬜ |
 
