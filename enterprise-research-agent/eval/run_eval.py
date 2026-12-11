@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-judges", type=int, help="Default: 15 in live mode.")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--judge-rpm", type=float, default=MAX_JUDGE_RPM)
-    parser.add_argument("--judge-timeout", type=float, default=45.0, help="Seconds per request.")
+    parser.add_argument("--judge-timeout", type=float, default=120.0, help="Seconds per request.")
     parser.add_argument("--poll-interval", type=float, default=1.0)
     parser.add_argument("--job-timeout", type=float, default=600.0)
     parser.add_argument("--request-timeout", type=float, default=15.0)

@@ -20,6 +20,14 @@ from eval.schemas import HarnessError, JudgeAssessment, JudgeOutput, Question
 DEFAULT_JUDGE_MODEL = "gemini-3.8-flash"
 MAX_JUDGE_RPM = 4.0
 
+# New google-genai SDK versions may use httpx2. Handle either transport's error classes.
+try:
+    import httpx2
+except ImportError:
+    TRANSPORT_ERRORS: tuple[type[Exception], ...] = (httpx.TransportError,)
+else:
+    TRANSPORT_ERRORS = (httpx.TransportError, httpx2.TransportError)
+
 
 class JudgeError(HarnessError):
     """Safe error to persist alongside a single question's checkpoint."""
@@ -127,7 +135,7 @@ class GeminiJudge:
                     self.next_request_at = max(self.next_request_at, self.clock() + delay)
                 elif attempt or not isinstance(code, int) or not 500 <= code < 600:
                     raise JudgeError("Judge API request failed.") from None
-            except httpx.TransportError:
+            except TRANSPORT_ERRORS:
                 if attempt:
                     raise JudgeError("Judge API connection interrupted.") from None
             else:
