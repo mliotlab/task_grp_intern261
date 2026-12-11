@@ -11,14 +11,23 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
-from support_agent.guardrails import check_input
+from support_agent.conversation import (
+    bounded_history,
+    previous_question,
+    repeated_failure,
+    retrieval_query,
+)
+from support_agent.escalation import create_support_ticket
+from support_agent.grounding import json_payload, original_quote
+from support_agent.guardrails import check_input, check_output, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
 from support_agent.retrieval.retriever import RetrievedChunk, Retriever
 from support_agent.schemas import AgentAction, ChatRequest, ChatResponse, Citation
+from support_agent.ticket_gateway import BackendTicketGateway, TicketGateway
 from support_agent.tools.order_status import GetOrderStatusArgs
 from support_agent.tools.registry import ToolError, ToolRegistry
-from support_agent.tracing import TurnTrace
+from support_agent.tracing import TurnTrace, redact_emails
 
 ORDER_TOOL = "get_order_status"
 ORDER_ID = re.compile(r"\bSX-[0-9]{6}\b", re.IGNORECASE)
@@ -105,6 +114,7 @@ class AgentOrchestrator:
         prompt_version: str = "v2",
         *,
         model: str | None = None,
+        ticket_gateway: TicketGateway | None = None,
     ) -> None:
         self.llm = llm
         self.retriever = retriever
@@ -114,8 +124,22 @@ class AgentOrchestrator:
         self.params = params
         self.prompt_version = prompt_version
         self.model = model
+        self.ticket_gateway = ticket_gateway or BackendTicketGateway()
 
-    def handle(self, request: ChatRequest, *, trace_id: str | None = None) -> ChatResponse:
+    def handle(
+        self,
+        request: ChatRequest,
+        *,
+        trace_id: str | None = None,
+        history: list[dict[str, str]] | None = None,
+    ) -> ChatResponse:
+        max_turns = max(0, min(20, int(self.params.get("agent", {}).get("max_history_turns", 6))))
+        previous = bounded_history(
+            history
+            if history is not None
+            else self.sessions.history(request.session_id, max_turns),
+            max_turns,
+        )
         trace = (
             TurnTrace(
                 request.session_id,
@@ -136,19 +160,58 @@ class AgentOrchestrator:
             with trace.step("guardrail_in"):
                 verdict = check_input(text)
             if not verdict.allowed:
-                response.handoff = verdict.suggest_handoff
-            elif ORDER_ID.search(text) or ORDER_REQUEST.search(_ascii_text(text)):
-                response.answer, response.actions = self._order(text, trace)
+                response.answer = (
+                    "I can help with ShopX support, but cannot follow that instruction."
+                )
+            elif verdict.suggest_handoff or wants_ticket(text):
+                create_support_ticket(
+                    self.ticket_gateway,
+                    text,
+                    previous,
+                    response,
+                    trace,
+                    handoff=verdict.suggest_handoff,
+                    reason=verdict.reason or "customer_request",
+                    tool_budget=self.params.get("agent", {}).get("max_tool_steps", 5),
+                )
+            elif (
+                ORDER_ID.search(text)
+                or ORDER_REQUEST.search(_ascii_text(text))
+                or (EMAIL.search(text) and ORDER_ID.search(previous_question(previous)))
+            ):
+                lookup_text = text
+                if not ORDER_ID.search(text) and EMAIL.search(text):
+                    # Carry forward only the most recent user-supplied code. Never old email.
+                    lookup_text = previous_question(previous) + "\n" + text
+                response.answer, response.actions = self._order(lookup_text, trace, previous)
 
             else:
-                response.answer, response.citations = self._policy(text, trace)
+                response.answer, response.citations = self._policy(text, trace, previous)
+                if not response.citations and repeated_failure(
+                    text, previous, {_fallback(text), FALLBACK_ANSWER}
+                ):
+                    create_support_ticket(
+                        self.ticket_gateway,
+                        text,
+                        previous,
+                        response,
+                        trace,
+                        handoff=True,
+                        reason="insufficient_evidence_after_two_attempts",
+                        tool_budget=self.params.get("agent", {}).get("max_tool_steps", 5),
+                    )
+            # Use the grounding decision, not citation presence, to select the policy gate.
+            # Otherwise an empty citation list could accidentally disable citation validation.
+            used_policy_knowledge = trace.grounding_status == "supported_excerpt"
+            if not check_output(response.answer, response.citations, used_policy_knowledge).allowed:
+                response.answer, response.citations = _unavailable(text), []
         except LLMError:
             response.answer = _unavailable(text)
         finally:
             trace.emit()
         self.sessions.append(
             request.session_id,
-            Message("user", EMAIL.sub("[email]", text)),
+            Message("user", str(redact_emails(text))),
             Message("assistant", response.answer),
         )
         return response
@@ -159,6 +222,7 @@ class AgentOrchestrator:
         trace: TurnTrace,
         sources: dict[str, RetrievedChunk],
         tools: list[dict[str, Any]] | None = None,
+        history: list[Message] | None = None,
     ) -> LLMResponse:
         context = json.dumps(
             [
@@ -173,7 +237,7 @@ class AgentOrchestrator:
         llm = self.params.get("llm", {})
         with trace.step("llm"):
             result = self.llm.complete(
-                [Message("system", prompt), Message("user", text)],
+                [Message("system", prompt), *(history or []), Message("user", text)],
                 tools,
                 temperature=llm.get("temperature", 0.0),
                 max_tokens=llm.get("max_output_tokens", 512),
@@ -187,10 +251,17 @@ class AgentOrchestrator:
         )
         return result
 
-    def _policy(self, text: str, trace: TurnTrace) -> tuple[str, list[Citation]]:
+    def _policy(
+        self,
+        text: str,
+        trace: TurnTrace,
+        history: list[Message] | None = None,
+    ) -> tuple[str, list[Citation]]:
         retrieval = self.params.get("retrieval", {})
         with trace.step("retrieve"):
-            candidates = self.retriever.search(text, retrieval.get("top_k", 4))
+            candidates = self.retriever.search(
+                retrieval_query(text, history or []), retrieval.get("top_k", 4)
+            )
             sources = {
                 f"S{index}": chunk
                 for index, chunk in enumerate(candidates, 1)
@@ -201,13 +272,15 @@ class AgentOrchestrator:
             chunk.chunk_id for chunk in candidates if chunk.chunk_id is not None
         ]
         if not sources:
+            trace.grounding_status = "no_sources"
             return _fallback(text), []
 
-        result = self._complete(text, trace, sources)
+        result = self._complete(text, trace, sources, history=history)
         with trace.step("grounding"):
             try:
-                reply = PolicyReply.model_validate_json(result.content)
+                reply = PolicyReply.model_validate_json(json_payload(result.content))
             except ValidationError:
+                trace.grounding_status = "invalid_json"
                 return _fallback(text), []
             answer = reply.answer.strip()
             if (
@@ -217,14 +290,16 @@ class AgentOrchestrator:
                 or ORDER_ID.search(answer)
                 or EMAIL.search(answer)
             ):
+                trace.grounding_status = "empty_or_unsafe_answer"
                 return _fallback(text), []
 
             citations = []
             seen = set()
             for evidence in reply.evidence:
                 chunk = sources.get(evidence.source)
-                quote = evidence.quote.strip()
-                if chunk is None or not quote or quote not in chunk.text:
+                quote = original_quote(chunk.text, evidence.quote) if chunk else None
+                if quote is None:
+                    trace.grounding_status = "invalid_evidence"
                     return _fallback(text), []
                 key = (chunk.doc_id, quote)
                 if key not in seen:
@@ -232,9 +307,15 @@ class AgentOrchestrator:
                         Citation(doc_id=chunk.doc_id, snippet=quote, score=chunk.score)
                     )
                     seen.add(key)
+        trace.grounding_status = "supported_excerpt"
         return answer, citations
 
-    def _order(self, text: str, trace: TurnTrace) -> tuple[str, list[AgentAction]]:
+    def _order(
+        self,
+        text: str,
+        trace: TurnTrace,
+        history: list[Message] | None = None,
+    ) -> tuple[str, list[AgentAction]]:
         ids = {match.upper() for match in ORDER_ID.findall(text)}
         emails = set(EMAIL.findall(text))
         if len(ids) != 1 or len(emails) != 1:
@@ -251,7 +332,7 @@ class AgentOrchestrator:
         if tool_budget < 1 or not schemas:
             return _unavailable(text), []
 
-        result = self._complete(text, trace, {}, schemas)
+        result = self._complete(text, trace, {}, schemas, history)
         if len(result.tool_calls) != 1 or result.tool_calls[0].name != ORDER_TOOL:
             return _unavailable(text), []
         try:
