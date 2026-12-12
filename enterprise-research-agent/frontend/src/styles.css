@@ -1229,6 +1229,10 @@ select:focus {
   flex-wrap: wrap;
 }
 
+.report-exports .field-hint {
+  text-align: right;
+}
+
 .prose {
   font-size: var(--text-md);
   line-height: 1.7;
@@ -1387,7 +1391,7 @@ button.cite-chip:hover,
 .passage-text {
   min-width: 0;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  white-space: pre-line;
   position: relative;
   margin: 0;
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-7);
