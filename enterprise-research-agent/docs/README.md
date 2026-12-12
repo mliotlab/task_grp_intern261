@@ -12,6 +12,7 @@ Templates: [`/docs/templates`](../../docs/templates/).
 | Security Checklist | [`SECURITY_CHECKLIST.md`](SECURITY_CHECKLIST.md) | Sprint 4 | S4-N01: checklist, test evidence, residual risks |
 | Evaluation Report | `EVAL_REPORT.md` | Sprint 3 | ⬜ |
 | Load test results (Locust) | `reports/load-test.md` | Sprint 3 | ⬜ |
+| Release candidate / audit | [`RELEASE_NOTES.md`](RELEASE_NOTES.md), [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) | Sprint 4 | ERA-86 candidate; unmet gates remain explicit, not released |
 | Release Notes · Runbook · Postmortem | `RELEASE_NOTES.md` · `RUNBOOK.md` · `POSTMORTEM.md` | Sprint 4 | ⬜ |
 | Weekly Status Reports | `reports/WSR-S<n>.md` | Every Friday | ⬜ |
 
