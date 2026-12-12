@@ -1,6 +1,6 @@
 # Enterprise Research Agent v1.0.0 — release candidate notes
 
-**Chưa phát hành.** Snapshot kiểm tra: 11/12/2026, main `563d435`.
+**Chưa phát hành.** Snapshot kiểm tra: 13/12/2026, main `19ed09a`.
 Tag dự kiến `era-v1.0.0` theo CONTRIBUTING; ngày phát hành và release SHA chưa chốt.
 Tài liệu này không tạo tag hay GitHub Release. Chỉ publish sau khi khép [release checklist](RELEASE_CHECKLIST.md).
 
@@ -20,7 +20,7 @@ Delivered ở bảng này nghĩa là code đã merge tại snapshot, không ph�
 | FR-01 Must | Đăng ký/đăng nhập, JWT hết hạn, route guard | #96; auth API và tests trên main |
 | FR-02 Must | Collections, PDF/DOCX/Markdown ≤20MB, async ingestion | #97, ERA-59/60; local E5 384 chiều |
 | FR-03 Must | Gửi câu hỏi → job ID | #98, Research API/worker |
-| FR-04 Must | Poll status, tiến trình và lỗi | #98/#208; UI follow-up #216 đã có frontend/Docker E2E xanh, còn review, chưa merge |
+| FR-04 Must | Poll status, tiến trình và lỗi | #98/#208; UI #216 đã merge; source blank-line/hint alignment có follow-up nhỏ |
 | FR-05 Must | Pipeline5 bước, report Markdown, kiểm citation | ERA-63/64; chất lượng model thật chưa được kết luận |
 | FR-06 Must | Mở chunk nguồn, page/filename và 404 an toàn | #129/#131; Docker E2E yêu cầu200, không chấp nhận501 |
 | FR-07 Must | Cách ly dữ liệu theo người dùng | #194/#213; B không đọc được collection/job/document/chunk của A |
@@ -40,9 +40,9 @@ Không có số đo thì ghi **Pending**. Một CI xanh không thay citation aud
 | NFR-02 | ≥70% key-point coverage/30 câu; kiểm tay10 mẫu | Main có dataset/harness; #220/#225 đã có kết quả dưới70%, EVAL_REPORT #172 chưa merge | Pending |
 | NFR-03 | API p95≤300ms; research p95≤180s; PDF100 trang≤120s | #209/#214 merged; concurrent load #215 chưa chạy nghiệm thu. Eval tuần tự có số đo ở #220/#225. Ingestion23.449s E5 /304.349s Gemini/100 trang | Partial: ingestion local Pass, Gemini Fail; API/concurrent-load Pending; eval tuần tự ghi riêng |
 | NFR-04 | ≤2 retry; không mất job khi restart; upload idempotent | [ERA-68 verification](../eval/reports/ERA-68-reliability-authorization.md):209/209 ởdd4767a; backend CI mới xanh | Pass trong kiểm thử tự động; thử nghiệm execution hết hạn mô phỏng worker chết, chưa phải log kill/restart vận hành |
-| NFR-05 | Bcrypt/JWT/authz, type/size limits, env secrets | Backend authorization/upload tests và A/B Docker E2E xanh; SECURITY_CHECKLIST đang ở #227, chưa merge | Pass phạm vi test; release security review Pending |
+| NFR-05 | Bcrypt/JWT/authz, type/size limits, env secrets | Backend authorization/upload tests và A/B Docker E2E xanh; Hardening/security checklist #226/#227 đã merge; advisory/residual risks vẫn cần sign-off final release | Pass phạm vi test; release security review Pending |
 | NFR-06 | JSON request_id/job_id; số job/status, step duration, error rate | JSON logging và timings có trong code; #219/#221/#228 đề xuất tracing/metrics, chưa merge/khép operational audit | Partial |
-| NFR-07 | Coverage≥70%, lint/typecheck, OpenAPI khớp | Unit baseline450 pass, coverage78.39%; backend CI gồm contract xanh; coverage CI full mới chưa trích số | Pass phạm vi ghi nhận; chạy lại final release SHA |
+| NFR-07 | Coverage≥70%, lint/typecheck, OpenAPI khớp | Local unit 13/12: 462 pass, coverage 78.05%; full CI percentage is a separate scope | Pass phạm vi ghi nhận; chạy lại final release SHA |
 | NFR-08 | Compose đủ FE/API/workers/DB/Redis; CI build/smoke | Docker E2E/backend CI xanh trên ancestor ERA gần nhất; external fresh-clone≤15min chưa có evidence | Pass stack CI; external acceptance Pending |
 
 Nguồn số ingestion: `eval/benchmarks/ingestion/results/20261204T034644Z-local.json` và
@@ -51,11 +51,11 @@ Môi trường đã ghi: macOS arm64, CPU8, RAM8GiB, Python3.13.9, source `b8a07
 Runner gọi trực tiếp ingestion task, **không gồm RQ queue wait**, không phải research p95.
 DESIGN/benchmark README còn số làm tròn khác; cần owner ERA-62/74 đối chiếu raw JSON trước chốt số phát hành.
 
-Recorded runs (không phải run của commit tài liệu/final release mới):
+Recorded runs (lịch sử, không phải run của commit tài liệu/final release mới):
 
 - [Backend CI e477f75](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165430): success, gồm unit/integration/OpenAPI và smoke.
 - [Docker browser e477f75](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165377): success, mock LLM + E5/DB/queues thật; không bật frontend MSW.
-- Local unit trên baseline2642b73, Python3.11/Windows:450 passed,0 failed,0 skipped,1 dependency warning;78.39%. Không gán tỷ lệ unit-only cho full CI.
+- Local unit 09/12 trên baseline 2642b73, Python 3.11/Windows:450 passed,0 failed,0 skipped,1 dependency warning;78.39%. Không gán tỷ lệ unit-only cho full CI.
 
 ## Bằng chứng mới ở PR chưa merge (kiểm tra 11/12/2026)
 
@@ -79,14 +79,14 @@ báo cáo #225 và Prompt Card #229 còn chờ review/merge; không gọi rerank
 ## Known issues and limitations
 
 - EVAL_REPORT #172 và evaluation #220/#225 chưa merge; NFR-02 vẫn dưới ngưỡng. API/concurrent-load p95 chưa nghiệm thu; chưa đủ điều kiện release.
-- Workflow ERA-72-ci đã có PR #215, chưa merge; checks hiện chỉ success/skipped, chưa có manual load run để kết luận p95.
-- UI polish nguồn/export/câu hỏi và luôn hiển thị extract đang ở PR #216 (frontend/Docker E2E xanh, còn review spacing nguồn/hint); chưa gọi là đã phát hành.
+- Workflow #215 đã merge; chưa có manual load run tại audit 13/12 nên API/concurrent p95 chưa nghiệm thu.
+- UI polish nguồn/export/câu hỏi và luôn hiển thị extract đã merge trong #216; follow-up chuẩn hóa dòng trống nguồn/canh hint đang được chuẩn bị riêng.
 - PDF dùng browser Save as PDF, cần thao tác người dùng; không có endpoint sinh PDF server-side.
 - Cancel có hiệu lực ở ranh giới bước; lời gọi model đang chạy có thể chờ timeout. Retry thủ công chỉ cho failed.
 - Reconciler có ngưỡng stale và maintenance interval; restart không đảm bảo mọi job phục hồi tức thì.
 - Dataset guide trên main liệt kê27 PDF; live evaluation #220/#225 dùng80. Cần đồng bộ manifest/source/license/checksum và quyết định corpus, không trộn hai cấu hình khi nghiệm thu50–100 tài liệu.
 - Không có web search/feedback; model mock chỉ kiểm tra plumbing. Chi phí/quota/độ trễ Gemini cần ghi ở mỗi run thật.
-- Runbook ERA-84, Prompt Card #229, security #226/#227, metrics #219/#221/#228 và Test Plan #217 chưa merge; còn POSTMORTEM/WSR-S4/demo, backup/restore/external clone và license sign-off.
+- Runbook #230, Prompt Card #229, metrics #219/#221/#228 và Test Plan #217 chưa merge; WSR-S4 có PR #232. Còn POSTMORTEM/demo, backup/restore/external-clone và đóng gói license/source notices cho final artifact.
 
 ## How to run / upgrade
 
@@ -108,7 +108,7 @@ Không dùng `down -v` để xử lý lỗi vì xóa dữ liệu. Không tự ta
 | FastAPI/Pydantic/SQLAlchemy/Alembic, React/Vite, LangChain | MIT; giữ upstream notices |
 | sentence-transformers/Transformers/Google SDK/bcrypt, TypeScript/Playwright | Apache-2.0 |
 | Uvicorn/PyTorch/lxml; RQ | BSD-3-Clause; RQ BSD-2-Clause |
-| PyMuPDF/MuPDF | [AGPL-3.0 hoặc commercial](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright); lựa chọn deployment/license chưa sign-off |
+| PyMuPDF/MuPDF | [AGPL-3.0 hoặc commercial](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright); v1.0.0 giữ AGPL build theo quyết định mentor ở PR #230; cung cấp source/notices khi phân phối image |
 | PostgreSQL/pgvector | PostgreSQL License |
 | Redis7 image | Theo version thực tế:≤7.2 BSD-3-Clause;7.4 RSALv2/SSPLv1; [upstream](https://redis.io/legal/licenses/), ghi digest trước phát hành |
 | Plus Jakarta Sans | SIL OFL1.1 |
@@ -121,3 +121,16 @@ MIT của repo không tự giải quyết quyền phân phối toàn bộ depend
 Nguyễn Gia Huy, Nguyễn Hoàng Nhân, Nguyễn Huỳnh Gia Bảo, Huỳnh Nguyễn Huy Hoàng.
 Release owner/mentor chốt checklist, final SHA và ngày trước khi tạo `era-v1.0.0`/GitHub Release.
 Snapshot hiện tại: **chưa đủ điều kiện phát hành**, không tự đánh dấu các chỉ tiêu còn thiếu là đạt.
+
+Quyết định v1.0.0 theo [review mentor](https://github.com/mliotlab/task_grp_intern261/pull/230#issuecomment-7644916491): giữ PyMuPDF để không thay parser/chunks đã dùng đo eval và ingestion.
+Mã do nhóm viết giữ MIT; Docker image có PyMuPDF/MuPDF nên khi phân phối phần tương ứng phải
+tuân thủ AGPL-3.0, giữ license/notices và cung cấp mã nguồn tương ứng tại [repo công khai](https://github.com/mliotlab/task_grp_intern261).
+Kèm đúng release SHA và thông tin nguồn/build của dependency trong image; MIT không phủ lên phần AGPL.
+Theo chính sách nhóm, trước khi đưa vào sản phẩm đóng hoặc sản phẩm thương mại phải thay PyMuPDF
+hoặc có license thương mại Artifex. Việc thay parser sau v1.0.0 cần chạy lại ingestion, ERA-62, eval và cập nhật ADR/DESIGN.
+
+Tại snapshot mới, #215/#216/#226/#227/#231 đã merge. Runbook #230 còn blocker runtime proof;
+Test Plan #217 đã approve nhưng đang sửa conflict. Kết quả performance/quality vẫn phải gắn đúng SHA/run/phạm vi.
+
+Kiểm tra local 13/12 trên main19ed09a: 462 unit pass, 0 fail/skip, 1 warning, coverage78.05% qua gate70.
+Không thay thế full integration, operational runbook proof hoặc p95 load bằng unit result.
