@@ -28,11 +28,11 @@ Pipeline nghiên cứu chạy cố định 5 bước (`plan → retrieve → ext
 | Tham số | Giá trị thực tế | Ghi chú kỹ thuật |
 | --- | --- | --- |
 | **Provider / model** | `LLM_PROVIDER=gemini` · `gemini-3.5-flash-lite` | CI và unit/integration tests sử dụng `LLM_PROVIDER=mock` (ADR-0003). |
-| **Temperature / Sampling** | Fixed sampling defaults *(mặc định của provider)* | `langchain_google_genai` ghi nhận `gemini-3.5-flash-lite` bỏ qua tham số `temperature`, tạo dao động nhỏ giữa các lần chạy. |
+| **Temperature / Sampling** | `temperature=0` *(đặt tường minh tại `backend/workers/llm/gemini.py`)* | Code truyền `temperature=0`, nhưng `gemini-3.5-flash-lite` có thể bỏ qua hoặc không đảm bảo tất định tuyệt đối, nên vẫn có dao động nhỏ giữa các lần chạy. |
 | **Max output tokens** | Mặc định của provider *(không đặt trần cứng trên adapter)* | Giới hạn gián tiếp qua schema Pydantic: `plan` 3–5 câu `≤ 500` ký tự; `extract` `≤ 12` findings `≤ 600` ký tự. |
 | **Context window / Lịch sử hội thoại** | Stateless *(không dùng lịch sử hội thoại nhiều lượt)*<br>Ngân sách đầu vào: `RESEARCH_MAX_EVIDENCE=15` chunks (`≤ 1,000` ký tự/chunk), tối đa `12` findings | `CHUNK_STRATEGY=advanced` (`CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`); `RETRIEVAL_TOP_K=5`, `RETRIEVAL_CANDIDATE_K=20`, `RETRIEVAL_RRF_K=60`, tối thiểu `RESEARCH_MAX_EVIDENCE ≥ 5`. |
 | **Timeout & Retry** | `LLM_TIMEOUT_SECONDS=45`, `LLM_MAX_RETRIES=1`, backoff `2 s` | Adapter chỉ thử lại tối đa 1 lần với HTTP 429 ngắn; lỗi timeout/503 chuyển về RQ retry (`JOB_MAX_RETRIES=2`, chờ `10 s / 30 s`). Tối đa `3` lượt gọi LLM/job (`1` lượt nếu retrieval rỗng). |
-| **Embedding & Reranker** | Embedding: `intfloat/multilingual-e5-small` (`vector(384)`, `local_files_only=True` cache-first, ADR-0004)<br>Reranker: `BAAI/bge-reranker-v2-m3` (CUDA FP16, ADR-0011 `#223`) | `reranker_enabled=True` mặc định trong `Settings` và `docker-compose.cuda.yml`; tự đặt `false` ở `docker-compose.yml` và `tests/conftest.py` để giữ CPU-only/CI an toàn. |
+| **Embedding & Reranker** | Embedding: `intfloat/multilingual-e5-small` (`vector(384)`, `local_files_only=True` cache-first, ADR-0004)<br>Reranker: `BAAI/bge-reranker-v2-m3` (CUDA FP16, ADR-0011 `#223`) | **`reranker_enabled=False` mặc định** trong `Settings` (`config.py`) và `docker-compose.yml` (Compose CPU mặc định chỉ chạy Prompt `v2` + `MAX_EVIDENCE=15`, không có reranker: `20/30` câu trả lời được, coverage chưa đo riêng). Chỉ bật mặc định trên stack GPU `docker-compose.cuda.yml`; các số đo có reranker ở Mục 4 thuộc cấu hình CUDA. |
 | **Evaluation Judge** | `gemini-3.6-flash` (`MAX_JUDGE_RPM=4`, timeout `≤ 120 s`, `20 RPD` Free Tier) | Model dự phòng theo ADR-0003 Mục 6 sau khi `gemini-3.8-flash` gặp HTTP 504 vượt 45 s và cạn hạn mức ngày. |
 
 ---
@@ -54,17 +54,17 @@ Pipeline nghiên cứu chạy cố định 5 bước (`plan → retrieve → ext
 
 ## 4. Evaluation results for this version
 
-Đo kiểm trên bộ **30 câu hỏi tiếng Việt `v1`** (`SHA-256: c02cf6cd...2936e`) và **80 tài liệu NIST PDF** (`25,490` chunks gốc đã index, tổng `25,496` chunks toàn DB lúc chạy `v2`), phần cứng **CUDA RTX 4050 6 GB**, Judge **`gemini-3.6-flash`**:
+Đo kiểm trên bộ **30 câu hỏi tiếng Việt `v1`** (`SHA-256: c02cf6cd...2936e`) và **80 tài liệu NIST PDF** (`25,490` chunks trong collection eval; xem `eval/datasets/v1/corpus_manifest.csv` ở `#220`), **cấu hình CUDA RTX 4050 6 GB (FP16) bật reranker**, Judge **`gemini-3.6-flash`** *(lưu ý: Compose mặc định CPU tắt reranker theo ADR-0011)*:
 
-| Chỉ tiêu | Prompt `v1` Baseline (`ERA-67`, `#220`) | Prompt `v2` (không Reranker, `v1-after`) | Prompt `v2` + `bge-reranker-v2-m3` (`ERA-90C`, `#225`) | Ngưỡng NFR / Ghi chú |
+| Chỉ tiêu | Prompt `v1` Baseline (`ERA-67`, `#220`) | Prompt `v2` — Compose CPU mặc định (không Reranker) | Prompt `v2` + `bge-reranker-v2-m3` — Cấu hình CUDA (`ERA-90C`, `#225`) | Ngưỡng NFR / Ghi chú |
 | --- | ---: | ---: | ---: | --- |
 | **Số job thành công / Lỗi** | `30/30` / `0` | `30/30` / `0` | **`30/30` / `0`** | Không mất job, `0` `unverified_excerpt` |
 | **Số câu trả lời được** | `12/30` (`40.0%`) | `20/30` (`66.7%`) | **`27/30` (`90.0%`)** | Tăng `+15` câu (`+125%`) |
-| **NFR-01 — Cách 1 (Strict 1-chunk)** | `42/52` (`80.77%`) | — | **`45/54` (`83.33%`)** | `≥ 90%` · Riêng `single-marker`: **`45/48 (93.75%)`** |
-| **NFR-01 — Cách 2 (Joint, 0% bịa)** | `48/52` (`92.31%`) | — | **`49/54` (`90.74%`)** | **PASS `≥ 90%`** · Vẫn chấm `no` `3` ca tự điền tri thức ngoài + `2` ca dính mục lục |
+| **NFR-01 — Chính thức (`DESIGN.md` Mục 8, Cách 1 – Strict 1-chunk)** | `42/52` (`80.77%`) | — | **`45/54` (`83.33%`)** | **Chưa đạt `≥ 90%`** · Riêng `single-marker`: **`45/48 (93.75%)`** *(lưu ý: phân tầng 2 mẫu/câu vs ngẫu nhiên đơn 52/100)* |
+| *Chỉ số phụ — Cách 2 (Joint Support, không thay NFR-01)* | `48/52` (`92.31%`) | — | `49/54` (`90.74%`) | Số phụ chẩn đoán chống bịa (không dùng để kết luận đạt NFR-01); vẫn chấm `no` `3` ca tự điền tri thức ngoài + `2` ca dính mục lục |
 | **Lỗi chuyển ngữ Việt–Anh** | `0/52` (`0%`) | — | **`0/54` (`0%`)** | Bảo toàn chuẩn xác thuật ngữ chuyên ngành |
-| **NFR-02 Key-point Coverage** | `15.56%` | — *(tối ưu trung gian)* | **`44.89%`** | `≥ 70%` · Tăng **`+29.33 pp` (`2.89×`)**; TB `27` câu trả lời: **`49.88%`** (`6` câu `100%`) |
-| **NFR-03 Research Latency `p95`** | `166.6 s` | `85.7 s` (`-48.6%`) | **`129.0 s`** (`-22.6%`) | **PASS `≤ 180 s`** (`server_e2e_ms`, eval tuần tự 30 job đơn luồng — không thay thế gate load test tải đồng thời `ERA-72`) |
+| **NFR-02 Key-point Coverage** | `15.56%` | — *(chưa đo)* | **`44.89%`** | **Chưa đạt `≥ 70%`** · Tăng **`+29.33 pp` (`2.89×`)**; TB `27` câu trả lời: **`49.88%`** (`6` câu `100%`) |
+| **NFR-03 Research Latency `p95`** | `166.6 s` | `85.7 s` (`-48.6%`) | **`129.0 s`** (`-22.6%`) | **Đạt `≤ 180 s`** trên CUDA (`server_e2e_ms`, eval tuần tự 30 job đơn luồng — không thay thế gate load test tải đồng thời `ERA-72`) |
 
 **Kiểm chuẩn LLM-as-a-Judge (`ERA-67`):** Chấm mù 16 báo cáo (`≥ 15` mẫu theo `ADR-0003` Mục 4) giữa người chấm (`R3-HoangNhan`) và `gemini-3.6-flash`; trên số chính **12/12 báo cáo trả lời (`44` key points, loại trừ `rule_scored`)** đạt đồng thuận **`43/44 (97.73%)`, Cohen's κ = 0.950** (Macro: Manual `36.11%` vs Judge `38.89%`; số phụ tổng 16 mẫu gồm 4 báo cáo từ chối: `58/59 = 98.31%`, κ = 0.956).
 
@@ -77,9 +77,9 @@ Pipeline nghiên cứu chạy cố định 5 bước (`plan → retrieve → ext
    - *Rủi ro & Hướng khắc phục:* Với tài liệu nội bộ chưa từng xuất hiện khi huấn luyện, hành vi này có thể gây sai lệch thông tin. Giải pháp trực tiếp không cần re-ingest là bổ sung **Neighbor Chunk Expansion (`ordinal + 1`)** thành evidence độc lập, nếu chưa tốt có thể nâng cấp lại size chunking và model embedding.
 2. **Truy xuất trúng đoạn giới thiệu nhưng thiếu đoạn giải thích chi tiết (`7` câu có trả lời nhưng `0%` NFR-02):**
    - *Hiện tượng:* Các câu `q19, q22, q24, q26, q28–q30` (như `q22` truy xuất được p.9 và p.11 nhưng bỏ sót p.10 chứa định nghĩa chi tiết; `q19` nêu tên 6 bước ISCM nhưng thiếu phần diễn giải từng bước) nên bị Judge chấm `0%` theo thang nhị phân chặt.
-   - *Hướng khắc phục:* Kết hợp **Neighbor Chunk Expansion (`ordinal + 1`)** trước mắt, và nâng `CHUNK_SIZE` (`1000 → 1800`) cùng embedding `BAAI/bge-m3` (`1024` chiều) nếu chưa tốt
+   - *Hướng khắc phục:* Kết hợp **Neighbor Chunk Expansion (`ordinal + 1`)** trước mắt, và nâng `CHUNK_SIZE` (`1000 → 1800`) cùng embedding `BAAI/bge-m3` (`1024` chiều) nếu chưa tốt.
 3. **Vẫn còn lọt cụm trích dẫn `[a], [b]` ở phần Kết luận (`6/54` mẫu NFR-01) và trích nhầm trang mục lục (`#13, #14` ở `q07`):**
-   - *Hiện tượng:* Tỉ lệ rơi vào cụm `multi-marker` đã giảm mạnh từ `38.5%` xuống `11.1%`, nhưng model nhẹ `gemini-3.5-flash-lite` với `fixed sampling defaults` vẫn đôi lúc gộp cụm ở phần Kết luận hoặc dẫn kèm chunk mục lục khi tóm tắt nhiều nhóm.
+   - *Hiện tượng:* Tỉ lệ rơi vào cụm `multi-marker` đã giảm mạnh từ `38.5%` xuống `11.1%`, nhưng model nhẹ `gemini-3.5-flash-lite` (dù đã đặt `temperature=0`) vẫn đôi lúc gộp cụm ở phần Kết luận hoặc dẫn kèm chunk mục lục khi tóm tắt nhiều nhóm.
 4. **Từ chối bảo thủ trên câu suy diễn cầu nối đa tài liệu & PDF dài (`3/30` abstained):**
    - *Hiện tượng:* `q13` (`SP 800-190` vs `SP 800-204`), `q25` (`SP 800-86` + `SP 800-61r3`) thiếu đoạn văn so sánh/kết nối trực tiếp trong nguồn; `q17` (*needle-in-a-haystack* trong PDF `1,122` chunks).
 5. **Giới hạn vận hành từ nhà cung cấp & hạ tầng:**
@@ -92,4 +92,4 @@ Pipeline nghiên cứu chạy cố định 5 bước (`plan → retrieve → ext
 | Phiên bản | Ngày | PR | Thay đổi chính | Delta thực nghiệm (`30` câu `v1`, `3.6-flash`) |
 | --- | --- | --- | --- | --- |
 | **`v1`** *(Plan v1 + Extract v1 + Write v1)* | 24/11 – 09/12/2026 | `#82`, `#145`, `#153`, `#169`, `#220` (`ERA-67`) | Khởi tạo adapter `plan/extract/write` có structured output & phòng thủ prompt injection; `TOP_K=5`, `MAX_EVIDENCE=10`, RRF 1 tầng (ADR-0007), `Judge v1`. | **Baseline:** `12/30 (40%)` answered · NFR-01: `80.77%` (Cách 1) / `92.31%` (Cách 2) · NFR-02: `15.56%` · NFR-03: `166.6 s` |
-| **`v2`** *(Plan v2 + Write v2 + Reranker + Evidence 15)* | 10/12/2026 | `#223` (`ERA-90A`), `#224` (`ERA-90B`), `#225` (`ERA-90C`) | Kế hoạch song ngữ Việt–Anh & tách đa tài liệu (`Plan v2`); tổng hợp bán phần & quy tắc trích dẫn đơn theo vế (`Write v2`); `MAX_EVIDENCE: 10 → 15`; cache-first `e5-small`; bổ sung Stage-2 `BAAI/bge-reranker-v2-m3` (ADR-0011). | **After (`ERA-90C`):** **`27/30 (90%)`** answered · NFR-01: **`83.33%`** (Cách 1, `single 93.75%`) / **`90.74%`** (Cách 2, PASS) · NFR-02: **`44.89%`** (`2.89×`) · NFR-03: **`129.0 s`** (`-22.6%`, PASS) |
+| **`v2`** *(Plan v2 + Write v2 + Reranker tùy chọn CUDA + Evidence 15)* | 10/12/2026 | `#223` (`ERA-90A`), `#224` (`ERA-90B`), `#225` (`ERA-90C`) | Kế hoạch song ngữ Việt–Anh & tách đa tài liệu (`Plan v2`); tổng hợp bán phần & quy tắc trích dẫn đơn theo vế (`Write v2`); `MAX_EVIDENCE: 10 → 15`; cache-first `e5-small`; bổ sung Stage-2 `BAAI/bge-reranker-v2-m3` mặc định tắt trên CPU và bật trên CUDA (ADR-0011). | **After — CUDA (`ERA-90C`):** **`27/30 (90%)`** answered · NFR-01: **`83.33%`** (chính thức Cách 1, chưa đạt ≥ 90%; số phụ Cách 2: `90.74%`) · NFR-02: **`44.89%`** (`2.89×`, chưa đạt ≥ 70%) · NFR-03: **`129.0 s`** (`-22.6%`, đạt ≤ 180 s) |
