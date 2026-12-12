@@ -4,7 +4,9 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr, ValidationError
 
+from app.core.config import Settings
 from app.core.security import (
     InvalidTokenError,
     create_access_token,
@@ -81,3 +83,22 @@ def test_token_without_expiry_rejected() -> None:
     )
     with pytest.raises(InvalidTokenError):
         decode_access_token(token)
+
+
+@pytest.mark.parametrize(
+    "secret", ["change-me", "short-but-random", "dev-only-change-me-minimum-32-bytes-secret"]
+)
+def test_prod_rejects_default_or_short_jwt_secret(secret: str) -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(app_env="prod", jwt_secret=secret)
+
+
+def test_prod_accepts_random_secret_and_dev_keeps_its_default() -> None:
+    assert Settings(app_env="prod", jwt_secret="Zq3" * 11).app_env == "prod"
+    assert Settings(app_env="dev", jwt_secret=SecretStr("change-me")).app_env == "dev"
+
+
+@pytest.mark.parametrize("algorithm", ["none", "RS256", "HS1"])
+def test_only_hmac_jwt_algorithms_are_allowed(algorithm: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(jwt_algorithm=algorithm)

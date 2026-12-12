@@ -22,8 +22,12 @@ class Settings(BaseSettings):
 
     # Auth (FR-01, NFR-05)
     jwt_secret: SecretStr = SecretStr("change-me")
-    jwt_algorithm: str = "HS256"
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     jwt_expire_minutes: int = 60
+
+    rate_limit_enabled: bool = True
+    rate_limit_auth_per_minute: int = Field(default=10, ge=1)
+    rate_limit_write_per_minute: int = Field(default=60, ge=1)
 
     # Uploads (FR-02)
     upload_dir: Path = Path("var/uploads")
@@ -56,6 +60,13 @@ class Settings(BaseSettings):
     chunk_strategy: Literal["baseline", "advanced"] = "advanced"
     chunk_size: int = 1000
     chunk_overlap: int = 150
+
+    @model_validator(mode="after")
+    def _check_jwt_secret(self) -> Settings:
+        secret = self.jwt_secret.get_secret_value()
+        if self.app_env == "prod" and (len(secret.encode()) < 32 or "change-me" in secret.lower()):
+            raise ValueError("JWT_SECRET must be a random value of at least 32 bytes in prod")
+        return self
 
     @model_validator(mode="after")
     def _check_chunk_params(self) -> Settings:

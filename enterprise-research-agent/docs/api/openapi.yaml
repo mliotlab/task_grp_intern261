@@ -69,6 +69,18 @@ paths:
                     - email
                     msg: value is not a valid email address
                     type: value_error
+        '429':
+          description: Too many requests from this client or account in the current
+            minute
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many requests, try again later
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
   /v1/auth/login:
     post:
       tags:
@@ -121,6 +133,18 @@ paths:
                     - email
                     msg: value is not a valid email address
                     type: value_error
+        '429':
+          description: Too many requests from this client or account in the current
+            minute
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many requests, try again later
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
   /v1/auth/me:
     get:
       tags:
@@ -416,6 +440,18 @@ paths:
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests from this client or account in the current
+            minute
+          content:
+            application/json:
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many requests, try again later
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     get:
       tags:
       - documents
@@ -685,6 +721,18 @@ paths:
                 error:
                   code: not_found
                   message: Not found
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests from this client or account in the current
+            minute
+          content:
+            application/json:
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many requests, try again later
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
@@ -976,6 +1024,18 @@ paths:
                 error:
                   code: conflict
                   message: Only failed jobs can be retried
+                  request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests from this client or account in the current
+            minute
+          content:
+            application/json:
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many requests, try again later
                   request_id: 3f2b9c1e8a7d4b0c9e1f2a3b4c5d6e7f
               schema:
                 $ref: '#/components/schemas/ErrorResponse'

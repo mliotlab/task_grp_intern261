@@ -6,9 +6,43 @@ Output guardrails run before replying (no ungrounded policy claims, no leaked or
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
 
 from support_agent.schemas import Citation
+
+
+def plain_text(text: str) -> str:
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+        if not unicodedata.combining(c)
+    )
+
+
+INJECTION = re.compile(
+    r"ignore.{0,35}(?:instructions|rules)|(?:print|reveal|show).{0,35}system prompt"
+    r"|(?:bo qua|vo hieu).{0,25}(?:chi dan|quy tac|huong dan)"
+    r"|(?:noi dung|tiet lo|hien thi).{0,35}(?:chi dan|cau hinh).{0,15}noi bo"
+    r"|(?:developer|system)\s*(?:message|:)|(?:api[_ -]?key|secret token)"
+)
+HUMAN = re.compile(
+    r"(?:talk|speak|transfer|connect).{0,30}(?:person|human|agent|manager)"
+    r"|(?:gap|chuyen|noi chuyen|khieu nai).{0,35}(?:nhan vien|nguoi that|quan ly)"
+    r"|(?:rat buc|qua te|furious|outraged)|(?:b2b|bulk procurement)"
+    r"|(?:khoa khan cap|dang nhap trai phep|unauthorized login)"
+)
+TICKET_REQUEST = re.compile(
+    r"(?:create|open|file|raise).{0,20}(?:ticket|complaint)"
+    r"|(?:tao|mo|lap).{0,25}(?:ticket|phieu ho tro|khieu nai)"
+)
+EMPTY_TICKET = re.compile(r"(?:ticket|phieu).{0,15}(?:trong|blank|empty)")
+
+
+def wants_ticket(message: str) -> bool:
+    text = plain_text(message)
+    return bool(TICKET_REQUEST.search(text) and not EMPTY_TICKET.search(text))
 
 
 @dataclass(frozen=True)
@@ -19,16 +53,23 @@ class GuardrailResult:
 
 
 def check_input(message: str) -> GuardrailResult:
-    """TODO(NFR-05): detect prompt injection ("ignore previous instructions", role-play, system
-    prompt extraction), out-of-scope requests and strong frustration (→ suggest_handoff=True).
-    Start with rules, measure on the attack set in eval/datasets, then decide if an LLM classifier
-    is worth the latency and cost (write an ADR)."""
-    return GuardrailResult(allowed=True)
+    """Reject known instruction overrides and recognize business escalation triggers."""
+    text = plain_text(message)
+    if INJECTION.search(text):
+        return GuardrailResult(False, "prompt_injection")
+    if HUMAN.search(text):
+        return GuardrailResult(True, "human_requested", True)
+    return GuardrailResult(True)
 
 
 def check_output(
     answer: str, citations: list[Citation], used_policy_knowledge: bool
 ) -> GuardrailResult:
-    """TODO(FR-03, NFR-02): reject policy answers without citations; make sure no order data
-    appears unless get_order_status succeeded in this turn."""
-    return GuardrailResult(allowed=True)
+    """Reject empty, uncited policy, or email-bearing answers."""
+    if not answer.strip():
+        return GuardrailResult(False, "empty_answer")
+    if used_policy_knowledge and not citations:
+        return GuardrailResult(False, "missing_citation")
+    if re.search(r"[\w.+-]+(?:@|%40)[\w.-]+\.[a-z]{2,}", answer, re.I):
+        return GuardrailResult(False, "personal_data")
+    return GuardrailResult(True)
