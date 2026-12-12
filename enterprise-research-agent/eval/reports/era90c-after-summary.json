@@ -2,17 +2,19 @@
   "issue": "ERA-90C",
   "run_date_utc": "2026-12-10",
   "related_commits": {
-    "era90a_adr": "937dc5d",
-    "era90b_code": "2c07d50",
-    "eval_run_base_commit": "98b8c1eda0c70105ec3a19be94acb61203a50b02"
+    "era90a_adr_pr": "#223",
+    "era90b_measured_code_commit": "89e2359",
+    "era90b_pr_head": "cf66c1c"
   },
   "dataset": {
     "version": "v1",
     "sha256": "c02cf6cdab29bac4235505fafe2b9ddd3e3441b90b318fd8a1d83fe24992936e",
     "question_count": 30,
     "corpus_documents": 80,
+    "corpus_manifest_reference": "eval/datasets/v1/corpus_manifest.csv (PR #220; 27 core with answers + 53 NIST SP 800 extension)",
     "corpus_chunks": 25490,
-    "db_total_chunks_at_run": 25496
+    "db_total_chunks_at_run": 25496,
+    "extra_db_chunks_note": "6 extra chunks belonged to a separate non-eval test collection and were excluded by collection_id/owner_id filtering"
   },
   "pipeline_config": {
     "llm_provider": "gemini",
@@ -23,7 +25,8 @@
     "reranker_model": "BAAI/bge-reranker-v2-m3",
     "retrieval_top_k": 5,
     "research_max_evidence": 15,
-    "hardware": "CUDA RTX 4050 6 GB"
+    "hardware": "CUDA RTX 4050 6 GB (FP16)",
+    "runtime_profile_note": "Measured on docker-compose.cuda.yml with RERANKER_ENABLED=true; default CPU Compose and Settings keep reranker_enabled=false per ADR-0011"
   },
   "judge_config": {
     "judge_mode": "gemini",
@@ -42,9 +45,12 @@
   },
   "nfr01_citation_audit": {
     "target": 0.9,
+    "official_metric": "strict_single_chunk",
+    "passed": false,
     "total_exported_citations": 286,
     "sample_seed": 20261210,
     "sample_size": 54,
+    "sampling_method": "stratified (2 occurrences per question across 27 answered questions; differs from ERA-67 simple random 52/100)",
     "reviewer": "R3-HoangNhan",
     "cross_lingual_issue_count": 0,
     "strict_single_chunk": {
@@ -56,11 +62,12 @@
       "multi_marker_accuracy": "0/6 (0.00%)",
       "baseline_era67": "42/52 (80.77%)"
     },
-    "joint_no_hallucination": {
+    "joint_no_hallucination_auxiliary": {
+      "is_official_nfr01": false,
+      "note": "Auxiliary zero-hallucination diagnostic metric only; does not determine NFR-01 pass",
       "supported_count": 49,
       "unsupported_count": 5,
       "accuracy": 0.9074,
-      "passed": true,
       "parametric_memory_completion_errors": [
         8,
         26,
