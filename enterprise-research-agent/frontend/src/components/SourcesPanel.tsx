@@ -69,7 +69,7 @@ function SourcePassage({ citation, onClose }: { citation: Citation; onClose: () 
       {chunk && (
         <blockquote className="passage-text">
           <QuoteIcon size={18} className="passage-quote" />
-          {chunk.text}
+          {chunk.text.replace(/\r\n?/g, "\n").replace(/(?:\n\s*){3,}/g, "\n\n").trim()}
         </blockquote>
       )}
     </section>
