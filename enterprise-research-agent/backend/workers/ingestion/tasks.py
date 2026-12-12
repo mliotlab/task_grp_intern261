@@ -33,6 +33,10 @@ from workers.embedding import embed_chunks
 logger = logging.getLogger(__name__)
 
 
+class UnprocessableDocumentError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class EmbeddedChunk:
     ordinal: int
@@ -170,10 +174,10 @@ def parse_docx(path: str) -> list[LCDocument]:
         with ZipFile(path) as archive:
             uncompressed_size = sum(info.file_size for info in archive.infolist())
     except (BadZipFile, LargeZipFile) as exc:
-        raise ValueError("Unable to parse DOCX file.") from exc
+        raise UnprocessableDocumentError("Unable to parse DOCX file.") from exc
 
     if uncompressed_size > MAX_DOCX_UNCOMPRESSED_BYTES:
-        raise ValueError("DOCX uncompressed content exceeds the 20 MiB limit.")
+        raise UnprocessableDocumentError("DOCX content expands beyond the allowed size.")
 
     try:
         source = DocxDocument(path)
@@ -259,7 +263,7 @@ def parse_docx(path: str) -> list[LCDocument]:
         ValueError,
         zlib.error,
     ) as exc:
-        raise ValueError("Unable to parse DOCX file.") from exc
+        raise UnprocessableDocumentError("Unable to parse DOCX file.") from exc
 
 
 def parse_document(path: str, content_type: str) -> list[LCDocument]:
@@ -276,7 +280,7 @@ def parse_document(path: str, content_type: str) -> list[LCDocument]:
     if normalized == ("application/vnd.openxmlformats-officedocument.wordprocessingml.document"):
         return parse_docx(path)
 
-    raise ValueError(f"Unsupported content type: {content_type}")
+    raise UnprocessableDocumentError("Unsupported document type.")
 
 
 # ============================================================
@@ -400,6 +404,18 @@ def process_file(
 PERMANENT_ERRORS = (FileNotFoundError, LookupError, ValueError)
 
 
+def safe_failure_message(error: Exception, retry: bool) -> str:
+    if isinstance(error, UnprocessableDocumentError):
+        return str(error)
+    if isinstance(error, FileNotFoundError):
+        return "The uploaded file is no longer available."
+    if isinstance(error, PERMANENT_ERRORS):
+        return "The document could not be processed."
+    if retry:
+        return "Processing failed temporarily and will be retried."
+    return "Processing failed because of an internal error."
+
+
 def _record_failure(
     document_id: uuid.UUID,
     attempt: int,
@@ -416,7 +432,7 @@ def _record_failure(
             )
             .values(
                 status=DocumentStatus.QUEUED if retry else DocumentStatus.FAILED,
-                error=f"{type(error).__name__}: {error}",
+                error=safe_failure_message(error, retry),
             )
         )
         db.commit()
@@ -514,7 +530,7 @@ def _process_document(
         )
 
         if not embedded_chunks:
-            raise ValueError("No extractable text found in the document.")
+            raise UnprocessableDocumentError("No extractable text found in the document.")
 
         logger.info(
             "Document processing completed",
