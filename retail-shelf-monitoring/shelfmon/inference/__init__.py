@@ -1,3 +1,9 @@
-from shelfmon.inference.detector import Detector, FakeDetector, load_detector
+from shelfmon.inference.detector import (
+    Detector,
+    FakeDetector,
+    YoloDetector,
+    load_detector,
+    verify_weights_checksum,
+)
 
-__all__ = ["Detector", "FakeDetector", "load_detector"]
+__all__ = ["Detector", "FakeDetector", "YoloDetector", "load_detector", "verify_weights_checksum"]
