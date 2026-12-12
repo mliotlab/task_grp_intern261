@@ -1,7 +1,7 @@
 # Test Plan — Enterprise Research Agent
 
-Version: 1.3 · 09/12/2026 · Owner: R4 (Gia Huy).
-Baseline: `main` at `2642b73` (09/12/2026), including research load #214. Local WIP is not merged acceptance evidence.
+Version: 1.4 · 13/12/2026 · Owner: R4 (Gia Huy).
+Baseline: `main` at `19ed09a` (13/12/2026), including #215/#216/#226/#227/#231. New local fixes still require their own CI.
 Sources: [PRD](PRD.md), [DESIGN](DESIGN.md), [OpenAPI](api/openapi.yaml).
 
 ## 1. Scope
@@ -32,7 +32,7 @@ scope reduction. Should requirements are not silently removed because the deadli
 |---|---|---|
 | Register/login, protected navigation | TC-01, TC-02 | `e2e/tests/smoke.spec.ts`, helpers auth step in #131 (merged) |
 | Create collection, validate/upload PDF, await Ready | TC-03, TC-04 | `e2e/tests/helpers.ts`, golden path in #131 (merged) |
-| Research → report → source; sign in as B and deny A's data | TC-06, TC-08, TC-10, TC-12 | #131 and #213 are merged; main Docker run48249165377 passes the combined golden path including A/B isolation |
+| Research → report → source; sign in as B and deny A's data | TC-06, TC-08, TC-10, TC-12 | #131 and #213 are merged; main Docker run 48249165377 passes the combined golden path including A/B isolation |
 
 #161 enforces coverage; #213 completes the merged A/B browser scenario. Neither proves real-model quality or p95.
 Automation labels indicate tool support; a planned branch/path is not a merged passing test.
@@ -67,7 +67,7 @@ automation, not a claim that the current commit passed. Capture run/commit links
 | TC-09 | FR-05 | Structured plan/extraction obey contracts; invalid model output fails safely | ERA-63/64 merged; `backend/tests/unit/test_planning_adapter.py`, `test_extraction_adapter.py`; pipeline tests | Yes |
 | TC-10 | FR-06 | Click citation; require HTTP 200; response chunk ID, filename, text/page match the panel; close panel | #131 (merged), `e2e/tests/smoke.spec.ts`: one golden path, source requires 200 and matching text/page; no skip/fixme | Yes |
 | TC-11 | FR-06 | Deleted/missing source gives 404; show unavailable source, keep metadata, no crash | #131 (merged): `frontend/src/pages/ResearchPage.test.tsx`; `backend/tests/integration/test_chunks_api.py` | Yes |
-| TC-12 | FR-07, NFR-05 | Sign in as B; A's collection/report unavailable; A's job/document/chunk APIs return indistinguishable 404 | #213 merged: browser B cannot open A's collection/report or job/document/chunk APIs; backend ownership tests | Yes; Docker run in section6 |
+| TC-12 | FR-07, NFR-05 | Sign in as B; A's collection/report unavailable; A's job/document/chunk APIs return indistinguishable 404 | #213 merged: browser B cannot open A's collection/report or job/document/chunk APIs; backend ownership tests | Yes; Docker run in section 6 |
 | TC-13 | FR-08 | List own history newest first, page beyond 20 jobs and open an old report | #159 (merged): `frontend/src/pages/HistoryPage.test.tsx`; `backend/tests/integration/test_research_history_api.py` | Yes |
 | TC-14 | FR-08 | Search literal question text including `%`/`_` (and URL-encoded `&`); new search resets offset; empty/error states allow recovery | #159 (merged): History tests; backend integration checks literal `%`/`_`; `&` is URL-encoded | Yes |
 | TC-15 | FR-09 | Export completed report to `.md`; preserve Vietnamese text, report and source labels | #160 (merged): `frontend/src/components/ReportExport.test.tsx`; downloaded-file inspection | Yes (unit); inspect downloaded output |
@@ -83,7 +83,8 @@ automation, not a claim that the current commit passed. Capture run/commit links
 | TC-25 | NFR-08 | Fresh Compose stack becomes healthy; build images; E5 ingestion + mock-LLM research succeed | Merged backend smoke CI, `../.github/workflows/era-backend-ci.yml`, `backend/scripts/smoke_stack.py`; #131 browser stack workflow is also merged | Yes |
 | TC-26 | NFR-01 | Audit ≥50 randomly sampled citations; ≥90% support associated claims | ERA-67/74 audit sheet, sample IDs, raw counts and reviewer | Partial + manual audit |
 | TC-27 | NFR-02 | Evaluate 30 questions; ≥70% key-point coverage; manually inspect 10 samples | ERA-65/66/74 dataset/results, judge config and manual ratings | Partial + manual audit |
-| TC-28 | NFR-03 | Measure synchronous API p95 ≤300 ms, research-job p95 ≤180 s, 100-page PDF ingestion ≤120 s | ERA-62/#193 timing, #209 API and #214 research tools merged. ERA-72-ci is pushed but not merged; actual API/job p95 evidence pending | Tools yes; API/job measurements Not run |
+| TC-28 | NFR-03 | Measure synchronous API p95 ≤300 ms, research-job p95 ≤180 s, 100-page PDF ingestion ≤120 s | ERA-62/#193 timing, #209 API and #214 research tools merged. Workflow #215 is merged; manual concurrent/API p95 evidence is still pending | Tools yes; API/job measurements Not run |
+| TC-29 | NFR-05 | Exceed auth/write bucket → 429 with Retry-After; foreign/invalid JWT still 401; Redis outage follows documented fail-open policy | #227 merged: `backend/tests/integration/test_rate_limit.py`; `docs/SECURITY_CHECKLIST.md` | Yes; integration evidence scope, not a production DoS audit |
 
 ## 5. Traceability and exit criteria
 
@@ -103,7 +104,7 @@ automation, not a claim that the current commit passed. Capture run/commit links
 | NFR-02 | TC-27 | Evaluation + manual sample; R2/R3 | [ERA-65](https://hoangnhanbkag.atlassian.net/browse/ERA-65), [ERA-66](https://hoangnhanbkag.atlassian.net/browse/ERA-66), [ERA-67](https://hoangnhanbkag.atlassian.net/browse/ERA-67), [ERA-74](https://hoangnhanbkag.atlassian.net/browse/ERA-74) |
 | NFR-03 | TC-28 | Load/ingest reports; R2/R4 | [ERA-62](https://hoangnhanbkag.atlassian.net/browse/ERA-62), [ERA-72](https://hoangnhanbkag.atlassian.net/browse/ERA-72) |
 | NFR-04 | TC-20, TC-21 | Retry/restart/idempotency; R1/R2/R3 | [ERA-55](https://hoangnhanbkag.atlassian.net/browse/ERA-55), [ERA-68](https://hoangnhanbkag.atlassian.net/browse/ERA-68) |
-| NFR-05 | TC-01, TC-04, TC-12, TC-22 | Security negative tests; R1/R4 | [ERA-35](https://hoangnhanbkag.atlassian.net/browse/ERA-35), [ERA-68](https://hoangnhanbkag.atlassian.net/browse/ERA-68) |
+| NFR-05 | TC-01, TC-04, TC-12, TC-22, TC-29 | Security negative tests; R1/R4 | [ERA-35](https://hoangnhanbkag.atlassian.net/browse/ERA-35), [ERA-68](https://hoangnhanbkag.atlassian.net/browse/ERA-68), [ERA-82](https://hoangnhanbkag.atlassian.net/browse/ERA-82) |
 | NFR-06 | TC-23 | Correlated logs and metrics; R1/R2/R3 | [ERA-35](https://hoangnhanbkag.atlassian.net/browse/ERA-35), [ERA-44](https://hoangnhanbkag.atlassian.net/browse/ERA-44), [ERA-81](https://hoangnhanbkag.atlassian.net/browse/ERA-81) |
 | NFR-07 | TC-24 | CI and coverage artifact; R4 | [ERA-16](https://hoangnhanbkag.atlassian.net/browse/ERA-16), [ERA-17](https://hoangnhanbkag.atlassian.net/browse/ERA-17), [ERA-71](https://hoangnhanbkag.atlassian.net/browse/ERA-71) |
 | NFR-08 | TC-25 | Docker smoke + browser CI; R4 | [ERA-52](https://hoangnhanbkag.atlassian.net/browse/ERA-52) |
@@ -123,8 +124,9 @@ mentor agreement and must be recorded in the WSR. Mock LLM cannot establish NFR-
 | Combined local frontend, 03/12/2026 | 71/71 Vitest tests; browser flows verified with MSW; multi-page PDF rendered/inspected | Pre-commit working tree, no SHA: not acceptance evidence; no real-worker/DB/NFR quality claim |
 | Review follow-ups, 08/12/2026 (no feature SHA) | Combined WIP: 77/77 frontend unit, 7/7 Chromium tests with MSW; backend 448/448 unit and 78.39% coverage; Vietnamese PDF with 30 sources rendered/inspected | Local pre-commit checks only; reviewed commit must have its own CI run. No real-stack E2E or backend p95 claim |
 | Merged feature baseline | #131 → `0573fea`; #159 → `0a013c3`; #160 → `5f9fd38`; #161 → `b151172` | Source baseline for this plan; use each reviewed commit's own CI artifacts, not an unrelated prior run |
-| Main `e477f75` (#214) | [Backend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165430), [Docker E2E](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165377), both success | Latest ERA-changing ancestor of baseline2642b73; real Docker/E5 with mock LLM, not quality/load evidence |
-| Local baseline `2642b73`, 09/12/2026 | `pytest tests/unit -q --cov`: **450 passed, 0 failed, 0 skipped**, 1 dependency warning; **78.39%** coverage, gate70 passed | Python3.11 on Windows; unit-only across app/workers/eval, not the full CI percentage; raw log/coverage attached to the documentation PR |
+| Main `e477f75` (#214) | [Backend CI](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165430), [Docker E2E](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165377), both success | Historical ancestor of baseline 2642b73; real Docker/E5 with mock LLM, not quality/load evidence |
+| Local baseline `2642b73`, 09/12/2026 | `pytest tests/unit -q --cov`: **450 passed, 0 failed, 0 skipped**, 1 dependency warning; **78.39%** coverage, gate 70 passed | Python 3.11 on Windows; unit-only across app/workers/eval, not the full CI percentage; local log/coverage recorded; full CI percentages are a separate scope |
+| Local baseline `19ed09a`, 13/12/2026 | `pytest tests/unit -q --cov`: **462 passed, 0 failed, 0 skipped**, 1 dependency warning; **78.05%**, gate 70 passed | Current merged security/rate-limit code; Python 3.11/Windows, unit-only; not full integration coverage |
 | Coverage gate | Actual config rejects a 60% fixture (exit 2), accepts 100% (exit 0) | Threshold fixture verified; #161 CI measured 93.68% at run 47157653502 (not evidence of E2E completion) |
 
 For every new run record: commit SHA, UTC/date, environment/provider/model, command, pass/fail/
@@ -133,9 +135,9 @@ after execution. CI keeps browser artifacts for 7 days; retain required review e
 
 Open gaps at baseline:
 
-- #131/#159/#160/#161/#208/#209/#210/#213/#214 are merged; old 'open' labels are retired.
-- ERA-72-ci commit `a078e26` is pushed; workflow is not on main yet. Publish/review/merge it, then measure API and research on a declared target and attach count/concurrency/errors/p95/config/SHA.
-- UI follow-up ERA-69-ui-polish is WIP: report/export spacing, source containment, question wrapping and showing extract before its first API update. Its own reviewed HEAD CI is still required.
+- #131/#159/#160/#161/#208/#209/#210/#213/#214/#215/#216/#226/#227/#231 are merged; old open/WIP labels are retired.
+- Workflow #215 is merged. Run **ERA load measurement (manual)** on a declared target and attach count/concurrency/errors/p95/config/SHA; no manual workflow run was found at this audit.
+- UI follow-up #216 is merged; its frontend/Docker E2E passed at the reviewed commit. Follow-up source blank-line/hint alignment review is a separate small change, not unmerged #216 code.
 - Keep separate real-provider evaluation and operational metrics audit. ERA-68 verification is in `eval/reports/ERA-68-reliability-authorization.md`; expired RQ execution simulates worker death, not a recorded physical kill/restart experiment.
 - Ingestion evidence is scoped to direct task execution without queue wait; API/research p95 and quality cannot be inferred from it. Reconcile contradictory rounded ingestion figures in DESIGN/benchmark README against raw JSON before release.
 
@@ -146,14 +148,18 @@ recorded commit/scope; they do not claim every manual acceptance criterion passe
 
 | Cases / scope | Latest result | Evidence / remaining check |
 |---|---|---|
-| TC-01–TC-03, TC-06, TC-08, TC-10, TC-12 | Pass (Docker browser scope) | Run48249165377: register/login, upload, research/source and cross-account denial; mock LLM |
-| TC-04, TC-05, TC-07, TC-09, TC-11, TC-13–TC-15, TC-17–TC-22, TC-24 | Pass (automated scope) | Backend run48249165430; frontend tests at merged features; unit-only baseline450/78.39% above. Manual portions retain separate status |
+| TC-01–TC-03, TC-06, TC-08, TC-10, TC-12 | Pass (Docker browser scope) | Run 48249165377: register/login, upload, research/source and cross-account denial; mock LLM |
+| TC-04, TC-05, TC-07, TC-09, TC-11, TC-13–TC-15, TC-17–TC-22, TC-24 | Pass (automated scope) | Backend run48249165430; frontend tests at merged features; unit-only baseline 462/78.05% above. Manual portions retain separate status |
 | TC-16 PDF | Partial | Export tests exist; browser print dialog/manual acceptance and reviewed UI follow-up evidence must be retained |
 | TC-23 observability | Not run (complete operational audit) | JSON request/job IDs and step timings exist; collect per-status counts/error-rate evidence on target |
+| TC-29 rate limiting | Automated evidence exists | #227 security checklist records integration results; no live attack/DoS certification is inferred |
 | TC-25 deployment | Pass (CI stack scope) | Backend/Docker E2E links; external fresh-clone ≤15min remains ERA-84, not inferred from CI |
-| TC-26, TC-27 quality | Not run / not published | Need ≥50 citation audit and30-question judge results plus10 manual checks from ERA-67/74 |
-| TC-28 API/research p95 | Not run / not published | Reproducible tools #209/#214 exist; real target run and report pending |
-| TC-28 ingestion only | Pass local E5; Fail Gemini | Raw total_seconds23.447s /304.345s against120s, 100-page fixture; see ERA-62 JSON. Direct task, not job p95 |
+| TC-26, TC-27 quality | Evidence in PR; release acceptance pending | #220/#225 contain real evaluations: strict citation 80.77%/83.33% and coverage 15.56%/44.89% below targets. They remain open; joint support is a separate criterion requiring agreement |
+| TC-28 API/concurrent research p95 | Not run / not published | #215 workflow is merged; 166.625s/129.012s from #220/#225 are sequential eval p95, not the ERA-72 concurrent load gate |
+| TC-28 ingestion only | Pass local E5; Fail Gemini | Raw total_seconds 23.447s / 304.345s against 120s, 100-page fixture; see ERA-62 JSON. Direct task, not job p95 |
 
 No new test failure is being hidden by a skipped/fixme test. 'Not run' remains a release gap;
 do not convert it to Pass because the implementation or a mock workflow is green.
+
+13/12 audit: security #226/#227 is merged, including rate limits and SECURITY_CHECKLIST.
+Keep its documented advisory/residual-risk decisions separate from a final release sign-off.
