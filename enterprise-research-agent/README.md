@@ -73,8 +73,8 @@ enterprise-research-agent/
 ## Getting started
 
 Prerequisites: Git and running Docker with Linux containers, Compose v2.24+, available host
-ports5432/6379/8000/5173, and network access for image/dependency/E5 downloads. Docker mode
-does not need host Node/Python; local development uses Node22/Python3.11.
+ports 5432/6379/8000/5173, and network access for image/dependency/E5 downloads. Docker mode
+does not need host Node/Python; local development uses Node 22 / Python 3.11.
 
 Clone with `git clone https://github.com/mliotlab/task_grp_intern261.git`, then enter that repo.
 The commands below use Bash; in PowerShell replace `cp .env.example .env` with
@@ -189,7 +189,7 @@ Coverage note: `make test` runs backend unit tests only; CI also runs integratio
 
 ## Licenses
 
-Reviewed 09/12/2026 against the selected corpus/model and dependency declarations (Requirement3.3).
+Reviewed 09/12/2026 against the selected corpus/model and dependency declarations (Requirement 3.3).
 The project's MIT license does not replace the licenses/terms of third-party components.
 The main dataset guide lists 27 PDFs; live evaluation PRs #220/#225 report an 80-PDF corpus.
 Before release, reconcile its complete source/license/checksum manifest with the evaluated corpus;
@@ -207,14 +207,21 @@ the larger experimental corpus and proposed reranker are not assumed to be shipp
 | sentence-transformers, Transformers, Google Gen AI SDK, bcrypt, rank-bm25 | Apache-2.0; preserve notices from the installed distributions |
 | LangChain core/integrations, python-docx, markdown-it-py | MIT; preserve installed distributions' notices |
 | lxml | BSD-3-Clause; [license](https://github.com/lxml/lxml/blob/master/LICENSE.txt); bundled libxml2/libxslt have separate notices |
-| PyMuPDF / MuPDF | [AGPL-3.0 or commercial](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright); deployment/distribution choice needs explicit release review, not a blanket MIT claim |
+| PyMuPDF / MuPDF | [AGPL-3.0 or commercial](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright); v1.0.0 retains the AGPL build under the mentor decision below; not covered by the project MIT license |
 | React, React Router, Vite, react-markdown, rehype-sanitize, Vitest, MSW | MIT; see committed npm lockfile and package LICENSE files |
 | TypeScript, Playwright | Apache-2.0; [TypeScript](https://github.com/microsoft/TypeScript/blob/main/LICENSE.txt), [Playwright](https://github.com/microsoft/playwright/blob/main/LICENSE) |
-| Plus Jakarta Sans font | SIL Open Font License1.1; [upstream](https://github.com/tokotype/PlusJakartaSans/blob/master/OFL.txt) |
+| Plus Jakarta Sans font | SIL Open Font License 1.1; [upstream](https://github.com/tokotype/PlusJakartaSans/blob/master/OFL.txt) |
 | PostgreSQL / pgvector | [PostgreSQL License](https://www.postgresql.org/about/licence/), [pgvector license](https://github.com/pgvector/pgvector/blob/master/LICENSE) |
 | Redis server (`redis:7-alpine`) | Version-dependent: ≤7.2 BSD-3-Clause; 7.4 RSALv2 or SSPLv1. Record the resolved image version/digest and [applicable license](https://redis.io/legal/licenses/) before release |
 
 Backend dependencies include version ranges and the Redis image tag can move. This table lists
 principal components, not a complete transitive SBOM: retain `pip freeze`, `npm ls --all`, image
-digests and bundled notices for the release artifact, then resolve the PyMuPDF/Redis licensing
-decisions with the release reviewer before claiming distribution approval.
+digests and bundled notices for the release artifact; record the resolved Redis terms and the
+PyMuPDF source/notices required by the decision below before distribution.
+
+Quyết định v1.0.0 theo [review mentor](https://github.com/mliotlab/task_grp_intern261/pull/230#issuecomment-7644916491): giữ PyMuPDF để không thay parser/chunks đã dùng đo eval và ingestion.
+Mã do nhóm viết giữ MIT; Docker image có PyMuPDF/MuPDF nên khi phân phối phần tương ứng phải
+tuân thủ AGPL-3.0, giữ license/notices và cung cấp mã nguồn tương ứng tại [repo công khai](https://github.com/mliotlab/task_grp_intern261).
+Kèm đúng release SHA và thông tin nguồn/build của dependency trong image; MIT không phủ lên phần AGPL.
+Theo chính sách nhóm, trước khi đưa vào sản phẩm đóng hoặc sản phẩm thương mại phải thay PyMuPDF
+hoặc có license thương mại Artifex. Việc thay parser sau v1.0.0 cần chạy lại ingestion, ERA-62, eval và cập nhật ADR/DESIGN.

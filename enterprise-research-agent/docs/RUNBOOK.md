@@ -1,6 +1,6 @@
 # Runbook — Enterprise Research Agent (ERA-84)
 
-Cập nhật 11/12/2026 · baseline main `563d435`; các thao tác Docker dưới đây chưa được thực thi trên máy soạn.
+Cập nhật 13/12/2026 · baseline main `19ed09a`; các thao tác Docker dưới đây chưa được thực thi trên máy soạn.
 
 Phạm vi: stack Docker CPU, PostgreSQL/pgvector, Redis, API, hai worker và frontend.
 Các lệnh PowerShell chạy tại `enterprise-research-agent/`, trừ bước clone.
@@ -86,6 +86,8 @@ vào môi trường recovery; không sửa trực tiếp `alembic_version` để
 
 DB chứa metadata/chunk/report nhưng file gốc nằm ở volume uploads; cần cả hai để phục hồi đầy đủ.
 Lên lịch maintenance, ngừng ghi rồi lưu hai snapshot cùng thời điểm. Ví dụ tài khoản DB dev `era`:
+Trước khi ngừng ghi, chạy smoke và tạo một collection/PDF/research hoàn tất qua UI; kiểm tra DB
+có document, chunk và job thực tế để lần restore rehearsal không chỉ kiểm một DB rỗng.
 
 ```powershell
 $backupStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -93,6 +95,9 @@ $backupDirectory = "backups/$backupStamp"
 $backupContainer = "era-backup-$backupStamp"
 New-Item -ItemType Directory -Force -Path $backupDirectory | Out-Null
 docker compose stop api worker-ingestion worker-research
+$countSql = "SELECT 'users',count(*) FROM users UNION ALL SELECT 'collections',count(*) FROM collections UNION ALL SELECT 'documents',count(*) FROM documents UNION ALL SELECT 'chunks',count(*) FROM chunks UNION ALL SELECT 'research_jobs',count(*) FROM research_jobs"
+docker compose exec -T postgres psql -U era -d era -At -c $countSql | Set-Content -Encoding utf8 "$backupDirectory/row-counts.txt"
+if ($LASTEXITCODE -ne 0) { throw "Could not record source row counts." }
 docker compose exec -T postgres pg_dump -U era -d era -Fc -f /tmp/era.dump
 if ($LASTEXITCODE -ne 0) { throw "Database backup failed; keep writers stopped." }
 docker compose cp postgres:/tmp/era.dump "$backupDirectory/era.dump"
@@ -109,19 +114,26 @@ docker compose up -d --wait api worker-ingestion worker-research frontend
 
 Ghi SHA code, Alembic revision, timestamp, checksums và cấu hình provider không chứa key cạnh backup.
 Lưu bản sao ngoài máy, giới hạn quyền đọc. Cất `.env` riêng trong kho secret. Cache E5 có thể tải lại;
-Redis có AOF nhưng không dùng Redis thay backup DB. Không pipe binary dump qua `>` ở Windows PowerShell5.
+Redis có AOF nhưng không dùng Redis thay backup DB. Không pipe binary dump qua `>` ở Windows PowerShell 5.
 
 ## 5. Kiểm tra restore / phục hồi
 
-Thử trên PostgreSQL16/pgvector ở môi trường recovery riêng trước. Dừng API/worker ở target;
-xác nhận đúng Compose project/DB và đã backup target. Đặt file backup đã chọn vào `backups/restore/`.
+Thử trên PostgreSQL 16/pgvector ở môi trường recovery riêng trước. Dừng API/worker ở target;
+xác nhận đúng Compose project/DB và đã backup target. Đặt `era.dump`, `uploads.tar.gz` và `row-counts.txt` của cùng backup vào `backups/restore/`.
 
 ```powershell
 docker compose cp backups/restore/era.dump postgres:/tmp/era-restore.dump
 docker compose exec -T postgres createdb -U era era_restore_check
+if ($LASTEXITCODE -ne 0) { throw "Use a fresh restore-check database; stop here." }
 docker compose exec -T postgres pg_restore -U era -d era_restore_check --exit-on-error /tmp/era-restore.dump
 if ($LASTEXITCODE -ne 0) { throw "Restore rehearsal failed; do not cut over." }
 docker compose exec -T postgres psql -U era -d era_restore_check -c "SELECT * FROM alembic_version;"
+$countSql = "SELECT 'users',count(*) FROM users UNION ALL SELECT 'collections',count(*) FROM collections UNION ALL SELECT 'documents',count(*) FROM documents UNION ALL SELECT 'chunks',count(*) FROM chunks UNION ALL SELECT 'research_jobs',count(*) FROM research_jobs"
+$restoredCounts = @(docker compose exec -T postgres psql -U era -d era_restore_check -At -c $countSql)
+if ($LASTEXITCODE -ne 0) { throw "Could not read restored row counts." }
+$expectedCounts = @(Get-Content -LiteralPath backups/restore/row-counts.txt)
+if (@(Compare-Object $expectedCounts $restoredCounts).Count -gt 0) { throw "Restore row counts do not match the backup." }
+Write-Output "RESTORE CHECK: row counts match the recorded backup."
 ```
 
 DB `era_restore_check` phải là tên mới; so sánh số user/collection/document/chunk/job với nguồn.
@@ -151,7 +163,7 @@ login, nguồn tài liệu và report đã lưu. Chờ reconciler khôi phục j
 | 401 | Đăng nhập lại; kiểm token hết hạn/JWT secret đồng nhất; đổi secret sẽ vô hiệu token cũ |
 | 404 citation/job của B | Đây là cách ẩn tài nguyên không thuộc sở hữu; kiểm đúng tài khoản, không bypass auth |
 | Upload không Ready | Kiểm PDF có text, đúng định dạng/≤20MB; xem worker-ingestion và download E5; không đổi embedding giữa ingest/retrieve |
-| Research queued lâu | Kiểm worker-research, Redis và scheduler; job có thể chờ retry10/30s hoặc download model |
+| Research queued lâu | Kiểm worker-research, Redis và scheduler; job có thể chờ retry 10/30s hoặc download model |
 | Redis/worker restart | `docker compose restart redis worker-ingestion worker-research`; Redis dùng volume AOF, DB giữ trạng thái; quan sát reconciler |
 | Hết quota/model không được cấp | Kiểm provider/model/quota trong dashboard; 401/403 và quota ngày là lỗi cần sửa cấu hình/chờ quota, không spam Retry |
 | 429/timeout/5xx tạm thời | Adapter/RQ có retry giới hạn; xem loại lỗi và thời gian chờ; chỉ Retry thủ công job đã failed khi nguyên nhân đã hết |
@@ -182,11 +194,21 @@ phần cứng/RAM, OS/Docker versions, mạng, SHA, provider/model, pass/fail v�
 PowerShell: dùng `Start-Transcript` với file nằm ngoài repo, `$timer = [Diagnostics.Stopwatch]::StartNew()`
 trước clone; sau luồng web gọi `$timer.Stop(); $timer.Elapsed.TotalMinutes; Stop-Transcript`.
 Đính kèm transcript đã loại secret, `docker compose ps`, ảnh web/citation và kết luận ≤15 phút vào PR ERA-84.
-Nếu vượt15 phút, ghi Fail và nguyên nhân, không bỏ thời gian download khỏi kết quả để làm đẹp số.
+Nếu vượt 15 phút, ghi Fail và nguyên nhân, không bỏ thời gian download khỏi kết quả để làm đẹp số.
 Chạy warm-cache có thể ghi thêm nhưng phải tách khỏi cold-clone acceptance.
 
-Tiến độ 11/12: security/rate limiting (#226/#227), tracing/metrics (#219/#221/#228) và reranker (#223/#224)
-đang ở PR chưa merge. Runbook baseline này chưa giả định các env/endpoint của những PR đó đã hoạt động;
-đối chiếu lại cấu hình, OpenAPI và log sau khi nâng lên bản đã merge.
+Tiến độ 13/12: hardening/rate limit #226/#227 đã merge. Auth mặc định 10 request/phút/IP;
+nhóm upload/create research/retry dùng chung 60 request/phút/user. Khi 429 `rate_limited`, xem
+`Retry-After`; không nhầm với 429 quota LLM. Tracing/metrics #219/#221/#228 và reranker #223/#224
+chưa merge; đối chiếu cấu hình/OpenAPI theo đúng bản đang chạy.
 
 Xem [Test Plan](TEST_PLAN.md), [E2E](../e2e/README.md) và [licenses](../README.md#licenses).
+
+## 8. Kết quả vận hành / điều kiện approve PR #230
+
+Chưa có log thực thi Mục 2–5 được cung cấp tại bản cập nhật này; không đánh dấu Pass.
+Theo review mentor, một thành viên có Docker cần chạy stack local, backup và restore vào
+`era_restore_check`, đối chiếu số dòng bằng lệnh trên. Ghi ngày, SHA, OS/Docker, người chạy,
+health/smoke/migration và bảng source/restored counts thực tế vào mục này, kèm log/ảnh trong PR.
+Bằng chứng đó là blocker hiện tại. Kiểm chứng người ngoài nhóm clone ≤15 phút được phép tách PR riêng;
+việc defer này không có nghĩa tiêu chí external-clone đã đạt.
