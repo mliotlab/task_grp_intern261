@@ -43,8 +43,15 @@ def rerank_candidates(
         return []
 
     pairs = [(query, item["text"]) for item in candidates]
-    raw_scores = _load_cross_encoder().predict(pairs, show_progress_bar=False)
-    scores = [float(score) for score in raw_scores]
+    try:
+        raw_scores = _load_cross_encoder().predict(pairs, show_progress_bar=False)
+        scores = [float(score) for score in raw_scores]
+    except Exception as exc:
+        logger.warning(
+            "Cross-encoder reranking failed (%s); falling back to RRF order.",
+            type(exc).__name__,
+        )
+        return list(candidates[:top_k])
 
     if len(scores) != len(candidates):
         raise ValueError("CrossEncoder returned mismatched score count.")

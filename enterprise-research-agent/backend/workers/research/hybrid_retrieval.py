@@ -438,7 +438,7 @@ def retrieve_hybrid_many(
     bm25_index = _build_bm25_index(authorized_chunks)
 
     # 5. Retrieve independently for each question.
-    reranker_enabled = bool(getattr(get_settings(), "reranker_enabled", False))
+    reranker_enabled = get_settings().reranker_enabled
     results_by_question: list[list[dict[str, Any]]] = []
 
     for question in normalized_questions:
