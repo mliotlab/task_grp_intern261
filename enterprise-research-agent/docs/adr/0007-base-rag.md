@@ -1,8 +1,8 @@
 # ADR-0007: Lựa chọn RAG Baseline cho Research Pipeline
 
-**Status:** Accepted — Partially superseded by [ADR-0011](0011-cross-encoder-reranker.md) (tầng Cross-Encoder Reranking sau RRF — Proposed)
+**Status:** Accepted — Partially superseded by [ADR-0011](0011-cross-encoder-reranker.md) (tầng Cross-Encoder Reranking sau RRF — Accepted 12/12/2026)
 **Date:** 23/11/2026
-**Last Updated:** 10/12/2026
+**Last Updated:** 12/12/2026
 **Owner:** R2 – Data & Retrieval
 **Deciders:** Nhóm SE-AI-02
 **Related Documents:** Requirement Specification v1.0, PRD.md, Design Doc v0, ADR-0003, ADR-0004, ADR-0011
