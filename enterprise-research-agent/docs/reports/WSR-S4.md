@@ -57,9 +57,9 @@ R1: Gia Bảo · R2: Huy Hoàng · R3: Hoàng Nhân · R4: Gia Huy. **Done = đ�
 - **9 PR ERA merge vào `main`** từ 08/12 đến mốc chốt 11:19 ngày 11/12 (`#131, #159, #160, #161, #208, #209, #210, #213, #214`). Thời gian từ lúc mở PR đến review đầu tiên trung bình **3,69 giờ** (giảm so với 6,52 giờ ở Sprint 3).
 - **CI trên `main` từ 08/12:** ERA Backend CI **4/4 lượt thành công (100%)**; [run mới nhất #48249165430](https://github.com/mliotlab/task_grp_intern261/actions/runs/48249165430) (`e477f75`) đạt **658 test đạt, 1 bỏ qua, coverage 93%** (vượt gate ≥70%). ERA E2E (Playwright) **7/7 lượt hoàn tất thành công (100%)** (4 lượt trung gian `cancelled` do merge liên tiếp); [run mới nhất #48501190458](https://github.com/mliotlab/task_grp_intern261/actions/runs/48501190458) (`563d435`).
 - **NFR (số liệu từ các PR đang review `#220` Baseline và `#225` sau tối ưu RAG, chưa merge lên `main`):**
-  - **NFR-01 (Trích dẫn đúng ≥90%):** Baseline `42/52 (80,77%)` → Sau tối ưu: theo tiêu chí chặt 1 chunk đạt `45/54 (83,33%)` (đơn nguồn `45/48 = 93,75%`); theo tiêu chí Joint Support không bịa ngoài nguồn đạt **49/54 (90,74%, đạt ≥90%)**.
-  - **NFR-02 (Độ bao phủ ≥70%):** Baseline `15,56%` (12/30 câu trả lời; đối chiếu mù 16 báo cáo đạt `43/44 = 97,73%`, `κ = 0,950` trên 12 báo cáo trả lời) → Sau tối ưu đạt **44,89%** (`+29,33 pp`, `2,89×`, 27/30 câu trả lời) — **chưa đạt ≥70%**, đang tối ưu tiếp ở `ERA-91`.
-  - **NFR-03 (Độ trễ):** Ingestion PDF 100 trang giữ mốc `34,1 s` (`≤120 s`). Eval tuần tự 30 câu `server_e2e` p95 giảm từ `166,6 s` xuống **129,0 s** (`≤180 s`, không thay thế gate tải đồng thời `ERA-72` đang chờ artifact thật ở `#215`).
+  - **NFR-01 (Trích dẫn đúng ≥90%):** Baseline `42/52 (80,77%)` → Sau tối ưu: theo đúng định nghĩa `DESIGN.md` Mục 8 (tính theo từng lần xuất hiện marker — Cách 1) đạt **`45/54 (83,33%, chưa đạt ≥90%)`** (riêng đơn nguồn `45/48 = 93,75%`); chỉ số phụ chẩn đoán Joint Support không bịa ngoài nguồn: `49/54 (90,74%, không dùng để kết luận đạt NFR-01)`.
+  - **NFR-02 (Độ bao phủ ≥70%):** Baseline `15,56%` (12/30 câu trả lời; đối chiếu mù 16 báo cáo đạt `43/44 = 97,73%`, `κ = 0,950` trên 12 báo cáo trả lời) → Sau tối ưu (cấu hình CUDA bật reranker) đạt **44,89%** (`+29,33 pp`, `2,89×`, 27/30 câu trả lời) — **chưa đạt ≥70%**, đang tối ưu tiếp ở `ERA-91`.
+  - **NFR-03 (Độ trễ):** Ingestion PDF 100 trang theo JSON gốc `ERA-62` (local E5) đạt **`23,447 s`** (`≤120 s`). Eval tuần tự 30 câu `server_e2e` p95 giảm từ `166,6 s` xuống **129,0 s** (`≤180 s`, không thay thế gate tải đồng thời `ERA-72` đang chờ artifact thật ở `#215`).
   - **NFR-04 / NFR-05:** Đã xác minh trên `main` (`#194`, `#213`); hardening bổ sung đang review ở `#226`/`#227`.
 - **Giờ làm của từng thành viên:** R1 **4h30**, R2 **4h30**, R3 **5h**, R4 **6h**, **tổng 20h**.
 
@@ -88,7 +88,7 @@ R1: Gia Bảo · R2: Huy Hoàng · R3: Hoàng Nhân · R4: Gia Huy. **Done = đ�
 
 ## 6. Quyết định kỹ thuật
 
-- **Bổ sung Stage-2 Cross-Encoder Reranker (`BAAI/bge-reranker-v2-m3`)** (`ADR-0011` tại PR `#223`, bổ sung tham chiếu superseding một phần trên [ADR-0007](../adr/0007-base-rag.md)): giữ `RERANKER_ENABLED=true` mặc định trong code & Compose CUDA, tự động tắt trên Compose CPU/CI để bảo đảm tương thích phần cứng.
+- **Bổ sung Stage-2 Cross-Encoder Reranker (`BAAI/bge-reranker-v2-m3`)** (`ADR-0011` tại PR `#223`, bổ sung tham chiếu superseding một phần trên [ADR-0007](../adr/0007-base-rag.md)): tại mốc chốt 11/12, PR đang đề xuất bật mặc định trong code & Compose CUDA và tắt trên Compose CPU/CI. *Cập nhật sau mốc chốt (12/12):* mentor đã chốt duyệt `ADR-0011` với điều kiện **`reranker_enabled=False` mặc định trong `Settings` và Compose CPU**, chỉ bật ở `docker-compose.cuda.yml`.
 - **Tối ưu truy xuất đa ngôn ngữ & tổng hợp bằng chứng (`#224`):** cập nhật prompt `v2` (tạo từ khóa song ngữ Việt–Anh ở bước `plan`, tổng hợp bán phần có trích dẫn ở bước `write`), nâng `RESEARCH_MAX_EVIDENCE` từ `10` lên `15`, nạp model embedding local ưu tiên cache.
 - **Mở rộng ngữ cảnh liền kề không cần ingest lại (`ERA-91`, đang hoàn thiện local):** bổ sung Neighbor Chunk Expansion (`ordinal + 1`, tối đa `6` chunk nối thêm) để khắc phục lỗi cắt cụt danh sách/định nghĩa ở ranh giới `CHUNK_SIZE = 1000` mà vẫn giữ nguyên `chunk_id` gốc cho trích dẫn.
 
@@ -119,4 +119,4 @@ R1: Gia Bảo · R2: Huy Hoàng · R3: Hoàng Nhân · R4: Gia Huy. **Done = đ�
 ## 10. Cần hỗ trợ từ mentor
 
 - Ưu tiên review/merge cụm PR lõi đang mở (trước hết `#220` `ERA-67` đã khép 6/6 nhận xét, `#223`–`#225` `ERA-90`, `#226`–`#227` `ERA-82`, `#219`/`#221`/`#228` `ERA-83`, `#229`–`#231`).
-- Xác nhận tiêu chí nghiệm thu NFR-01 (đối chiếu song song Cách 1 và Cách 2 Joint Support `90,74%`) và hướng chốt nếu NFR-02 sau `ERA-91` vẫn dưới `70%` trước mốc đóng Sprint 4.
+- Xác nhận tiêu chí nghiệm thu NFR-01 và hướng chốt nếu NFR-02 sau `ERA-91` vẫn dưới `70%` trước mốc đóng Sprint 4. *(Đã nhận quyết định chốt của mentor ngày 12/12: NFR-01 chấm theo Cách 1 `45/54 = 83,33%` — chưa đạt; `ERA-91` có hạn tới 12:00 ngày 13/12, sau đó đóng băng `v1.0.0` và ghi nhận trung thực "Không đạt" cho NFR-02 nếu vẫn dưới `70%` kèm phân biệt cấu hình CUDA vs CPU mặc định.)*
