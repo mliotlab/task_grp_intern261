@@ -67,19 +67,33 @@ it("retries a failed job and returns to active polling", async () => {
   expect(screen.queryByText(/Worker time/)).toBeNull();
 });
 
-it("refreshes after a conflict and never automatically retries the POST", async () => {
+it.each([404, 409])("refreshes after HTTP %s and never automatically retries the POST", async (status) => {
   let calls = 0;
   const refresh = vi.fn().mockResolvedValue(undefined);
   server.use(http.post(`${API_URL}/v1/research/j1/retry`, () => {
     calls++;
-    return HttpResponse.json({ error: { code: "conflict", message: "Only failed jobs can be retried" } }, { status: 409 });
+    return HttpResponse.json({ error: { code: "job_changed", message: "This job is no longer retryable" } }, { status });
   }));
   render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
     <JobActions job={job("failed")} onRefresh={refresh} /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: "Retry job" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Only failed jobs can be retried");
+  expect(await screen.findByRole("alert")).toHaveTextContent("This job is no longer retryable");
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
   expect(calls).toBe(1);
+});
+
+it("returns to sign-in when the session expires during cancellation", async () => {
+  server.use(
+    http.get(`${API_URL}/v1/research/j1`, () => HttpResponse.json(job("running"))),
+    http.post(`${API_URL}/v1/research/j1/cancel`, () => HttpResponse.json(
+      { error: { code: "unauthorized", message: "Token expired" } }, { status: 401 },
+    )),
+  );
+  openJob();
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel job" }));
+  expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
+  expect(auth.token).toBeNull();
+  expect(screen.queryByText("Privileged account policy?")).toBeNull();
 });
 
 it.each(["succeeded", "cancelled"] as const)("has no job control for %s", (status) => {
