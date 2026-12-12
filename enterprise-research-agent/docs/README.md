@@ -15,3 +15,6 @@ Templates: [`/docs/templates`](../../docs/templates/).
 | Weekly Status Reports | `reports/WSR-S<n>.md` | Every Friday | ⬜ |
 
 ADR-0003/0004/0005/0007/0009/0010 are already recorded. ADR-0006 (polling vs SSE) remains a possible future decision.
+
+ERA-84: [Runbook](RUNBOOK.md) covers startup, migrations, backup/restore and incident handling.
+External fresh-clone ≤15-minute acceptance and restore execution evidence remain pending.

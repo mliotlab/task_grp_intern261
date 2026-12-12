@@ -10,7 +10,7 @@
 | **Members** | Nguyễn Gia Huy · Nguyễn Hoàng Nhân · Nguyễn Huỳnh Gia Bảo · Huỳnh Nguyễn Huy Hoàng |
 | **Mentor** | Trần Phan Đăng Khôi |
 | **Timeline** | 4 sprints × 1 week · spec v1.0 (14/11/2026) |
-| **Status** | 🚧 Sprint 0 – scaffold |
+| **Status** | Release preparation; v1.0.0 acceptance gates pending |
 
 ## Highlights
 
@@ -32,15 +32,16 @@ flowchart LR
   api --> fs[(File storage<br/>volume / MinIO)]
   api -- enqueue --> q[(Redis queue)]
   q --> iw[Ingestion worker<br/>parse · chunk · embed]
-  q --> rw[Research worker<br/>plan · retrieve · write]
+  q --> rw[Research worker<br/>plan · retrieve · extract · write · verify]
   iw --> db
   rw --> db
   rw --> llm[(LLM API / Ollama)]
   iw --> fs
 ```
 
-Synchronous path (user ↔ API) answers in ≤ 300 ms p95; long work runs on workers. Job state lives in
-PostgreSQL so restarting a worker never loses a job.
+Synchronous API target: ≤300 ms p95; research-job target: ≤180 s p95. Measured API/job
+evidence is still pending. Job state is persisted in PostgreSQL; bounded retries and worker
+reconciliation recover eligible abandoned jobs. See [Test Plan](docs/TEST_PLAN.md).
 
 ## Repository structure
 
@@ -71,6 +72,15 @@ enterprise-research-agent/
 
 ## Getting started
 
+Prerequisites: Git and running Docker with Linux containers, Compose v2.24+, available host
+ports5432/6379/8000/5173, and network access for image/dependency/E5 downloads. Docker mode
+does not need host Node/Python; local development uses Node22/Python3.11.
+
+Clone with `git clone https://github.com/mliotlab/task_grp_intern261.git`, then enter that repo.
+The commands below use Bash; in PowerShell replace `cp .env.example .env` with
+`Copy-Item .env.example .env`. Preserve an existing `.env`.
+Full operations, Alembic migration, backup/restore and troubleshooting: [RUNBOOK](docs/RUNBOOK.md).
+
 ```bash
 cd enterprise-research-agent
 cp .env.example .env
@@ -89,6 +99,18 @@ make api            # terminal 1
 make worker         # terminal 2
 make web            # terminal 3
 ```
+
+Open **http://localhost:5173**, register a new account, create a collection, upload a text PDF,
+wait for Ready, ask a question and open a citation. API docs: **http://localhost:8000/docs**.
+Default generation is `LLM_PROVIDER=mock` with real local E5 embeddings; no API key required.
+For Gemini set `LLM_PROVIDER=gemini`, `GEMINI_API_KEY` and an available `LLM_MODEL` in `.env`,
+then recreate API/workers. This calls a real external service under its quota/terms.
+Before shared deployment replace the dev `JWT_SECRET` with a private random value ≥32 characters.
+
+If ports/domains change, update `CORS_ORIGINS` to the frontend origin and build frontend with
+the browser-reachable `VITE_API_URL`; see Runbook. Stop with `docker compose stop` to preserve data.
+Cold image/model downloads count toward the ≤15-minute external fresh-clone check, which is
+**not yet verified**; attach tester/time/SHA/log/screenshots to ERA-84 rather than assuming success.
 
 ### Backend end-to-end Docker smoke test (API + Workers + DB only)
 
@@ -132,16 +154,16 @@ Coverage note: `make test` runs backend unit tests only; CI also runs integratio
 
 | ID | Requirement | Priority | Where | Status |
 |---|---|---|---|---|
-| FR-01 | Register / login, expiring JWT, all APIs protected | Must | `core/security.py`, `api/deps.py`, `api/v1/auth.py` | 🟨 security + guard done |
-| FR-02 | Upload PDF/DOCX/MD ≤ 20 MB, async ingestion, per-doc status | Must | `api/v1/documents.py`, `workers/ingestion` | 🟨 contract ready |
-| FR-03 | `POST /v1/research` → job_id, runs on worker | Must | `api/v1/research.py`, `workers/research` | 🟨 contract ready |
-| FR-04 | `GET /v1/research/{id}` status + steps, UI progress | Must | `pipeline.run_pipeline` | 🟨 runner done |
-| FR-05 | Plan → retrieve → cited Markdown report | Must | `workers/research/pipeline.py` | ⬜ |
-| FR-06 | Web UI: docs, collections, ask, progress, report, open citation | Must | `frontend/` | 🟨 skeleton |
-| FR-07 | Users only see their own data | Must | all routers | ⬜ |
-| FR-08 | Research history + search | Should | `GET /v1/research?q=` | ⬜ |
-| FR-09 | Export Markdown / PDF | Should | — | ⬜ |
-| FR-10 | Cancel / retry jobs | Should | `/cancel`, `/retry` | 🟨 contract ready |
+| FR-01 | Register / login, expiring JWT, all APIs protected | Must | `core/security.py`, `api/deps.py`, `api/v1/auth.py` | Implemented; auth tests |
+| FR-02 | Upload PDF/DOCX/MD ≤ 20 MB, async ingestion, per-doc status | Must | `api/v1/documents.py`, `workers/ingestion` | Implemented; see Test Plan |
+| FR-03 | `POST /v1/research` → job_id, runs on worker | Must | `api/v1/research.py`, `workers/research` | Implemented; see Test Plan |
+| FR-04 | `GET /v1/research/{id}` status + steps, UI progress | Must | `pipeline.run_pipeline` | Implemented; live progress |
+| FR-05 | Plan → retrieve → extract → write → verify | Must | `workers/research/pipeline.py` | Implemented; real-model quality pending |
+| FR-06 | Web UI: docs, collections, ask, progress, report, open citation | Must | `frontend/` | Implemented; E2E |
+| FR-07 | Users only see their own data | Must | all routers | Implemented; A/B tests |
+| FR-08 | Research history + search | Should | `GET /v1/research?q=` | Implemented |
+| FR-09 | Export Markdown / PDF | Should | `frontend/src/components/ReportExport.tsx` | Implemented; PDF uses Save as PDF |
+| FR-10 | Cancel / retry jobs | Should | `/cancel`, `/retry` | Implemented; see Test Plan |
 | FR-11 | Optional web-search tool | Could | — | ⬜ |
 | FR-12 | Report feedback | Could | — | ⬜ |
 
@@ -167,9 +189,32 @@ Coverage note: `make test` runs backend unit tests only; CI also runs integratio
 
 ## Licenses
 
-| Component | License |
+Reviewed 09/12/2026 against the selected corpus/model and dependency declarations (Requirement3.3).
+The project's MIT license does not replace the licenses/terms of third-party components.
+The main dataset guide lists 27 PDFs; live evaluation PRs #220/#225 report an 80-PDF corpus.
+Before release, reconcile its complete source/license/checksum manifest with the evaluated corpus;
+the larger experimental corpus and proposed reranker are not assumed to be shipped on main.
+
+| Component | License / terms and source |
 |---|---|
-| This code | MIT |
-| Corpus documents | Per document — see `eval/datasets/corpus_manifest.csv` |
-| pgvector | PostgreSQL License |
-| LLM / embedding model | Fill in per ADR |
+| Project source, team-authored questions | [MIT](../LICENSE); third-party source documents keep their own rights |
+| NIST corpus v1 (27 public PDFs) | Generally public domain in the U.S.; retain attribution and check third-party exceptions: [NIST](https://www.nist.gov/copyrights-disclaimers), [per-document sources](eval/datasets/README.md). PDFs stay outside Git |
+| `intfloat/multilingual-e5-small` | [MIT model card](https://huggingface.co/intfloat/multilingual-e5-small); default local embedding, not a Gemini model |
+| Gemini generation / optional Gemini embeddings | Hosted service under [Gemini API terms](https://ai.google.dev/gemini-api/terms), not an MIT/open-weight model; record actual model and quota for a run |
+| FastAPI, Pydantic, SQLAlchemy, Alembic, HTTPX, PyJWT | MIT; see installed distribution metadata and upstream LICENSE files |
+| Uvicorn, PyTorch | BSD-3-Clause; [Uvicorn](https://github.com/Kludex/uvicorn/blob/main/LICENSE.md), [PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE) |
+| RQ | BSD-2-Clause; [license](https://github.com/rq/rq/blob/master/LICENSE) |
+| sentence-transformers, Transformers, Google Gen AI SDK, bcrypt, rank-bm25 | Apache-2.0; preserve notices from the installed distributions |
+| LangChain core/integrations, python-docx, markdown-it-py | MIT; preserve installed distributions' notices |
+| lxml | BSD-3-Clause; [license](https://github.com/lxml/lxml/blob/master/LICENSE.txt); bundled libxml2/libxslt have separate notices |
+| PyMuPDF / MuPDF | [AGPL-3.0 or commercial](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright); deployment/distribution choice needs explicit release review, not a blanket MIT claim |
+| React, React Router, Vite, react-markdown, rehype-sanitize, Vitest, MSW | MIT; see committed npm lockfile and package LICENSE files |
+| TypeScript, Playwright | Apache-2.0; [TypeScript](https://github.com/microsoft/TypeScript/blob/main/LICENSE.txt), [Playwright](https://github.com/microsoft/playwright/blob/main/LICENSE) |
+| Plus Jakarta Sans font | SIL Open Font License1.1; [upstream](https://github.com/tokotype/PlusJakartaSans/blob/master/OFL.txt) |
+| PostgreSQL / pgvector | [PostgreSQL License](https://www.postgresql.org/about/licence/), [pgvector license](https://github.com/pgvector/pgvector/blob/master/LICENSE) |
+| Redis server (`redis:7-alpine`) | Version-dependent: ≤7.2 BSD-3-Clause; 7.4 RSALv2 or SSPLv1. Record the resolved image version/digest and [applicable license](https://redis.io/legal/licenses/) before release |
+
+Backend dependencies include version ranges and the Redis image tag can move. This table lists
+principal components, not a complete transitive SBOM: retain `pip freeze`, `npm ls --all`, image
+digests and bundled notices for the release artifact, then resolve the PyMuPDF/Redis licensing
+decisions with the release reviewer before claiming distribution approval.
