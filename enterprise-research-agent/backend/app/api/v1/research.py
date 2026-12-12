@@ -17,6 +17,7 @@ from app.api.deps import (
     page_params,
 )
 from app.api.errors import error_responses
+from app.api.rate_limit import limit_by_user
 from app.core.logging import job_id_var, request_id_var
 from app.db.session import get_db
 from app.models import Collection, Document, JobStatus, ResearchJob, User
@@ -125,7 +126,8 @@ def _lock_owned_job(db: Session, job_id: uuid.UUID, user: User) -> ResearchJob:
     "",
     response_model=ResearchAccepted,
     status_code=status.HTTP_202_ACCEPTED,
-    responses=error_responses(404),
+    responses=error_responses(404, 429),
+    dependencies=[Depends(limit_by_user("write"))],
     description="Create a queued research job for a collection owned by the caller and "
     "enqueue it for the research worker.",
 )
@@ -226,7 +228,8 @@ def cancel_research(
     "/{job_id}/retry",
     response_model=ResearchAccepted,
     status_code=202,
-    responses=error_responses(404, 409, messages={409: "Only failed jobs can be retried"}),
+    responses=error_responses(404, 409, 429, messages={409: "Only failed jobs can be retried"}),
+    dependencies=[Depends(limit_by_user("write"))],
     description="Run a failed research job owned by the caller again with a fresh attempt "
     "budget. Only one of several concurrent retries is accepted and enqueued.",
 )
