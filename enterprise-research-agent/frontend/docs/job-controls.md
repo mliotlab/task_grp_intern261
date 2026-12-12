@@ -16,3 +16,9 @@ after manual retry when `processing_ms` still contains previous attempts.
 A running worker may stop at a step boundary after cancellation; the API status is authoritative.
 
 Run `npm run test -- --run src/components/JobActions.test.tsx` from `frontend` for focused checks.
+
+The progress view reserves all five stages (plan/retrieve/extract/write/verify) before the API
+reports each stage, and follows an explicit running stage when present. A 404/409 refreshes the
+job without repeating the action; a 401 clears the session and returns to sign-in.
+Export requires succeeded status and nonblank Markdown. Print uses block flow so long reports
+remain readable across pages; source text and filenames wrap inside the panel on narrow screens.

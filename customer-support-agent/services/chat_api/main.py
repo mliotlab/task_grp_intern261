@@ -14,6 +14,7 @@ from functools import lru_cache
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from services.chat_api.routers.tickets import router as tickets_router
 from support_agent import __version__
 from support_agent.config import get_settings
 from support_agent.llm import create_llm
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
         trace_id = getattr(request.state, "request_id", None)
         return orchestrator.handle(body, trace_id=trace_id)
 
+    app.include_router(tickets_router)
     return app
 
 
