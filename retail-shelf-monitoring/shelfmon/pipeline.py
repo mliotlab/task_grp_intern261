@@ -44,13 +44,14 @@ def analyze_image(
     """Run full single-image shelf analysis returning boxes in original-image pixel coordinates."""
     orig_h, orig_w = image.shape[:2]
     timer = StepTimer()
+    cfg = postprocess_config or PostprocessConfig.from_settings(settings)
 
     with timer.step("preprocess"):
         resized, _ = resize_max_side(image, settings.max_image_side)
         resized_h, resized_w = resized.shape[:2]
 
     with timer.step("inference"):
-        raw_boxes = detector.detect(resized, conf=settings.conf_threshold)
+        raw_boxes = detector.detect(resized, conf=cfg.stage1_filtering.conf_threshold)
 
     with timer.step("postprocess"):
         boxes = rescale_boxes(
@@ -59,7 +60,6 @@ def analyze_image(
             to_size=(orig_w, orig_h),
             clamp=True,
         )
-        cfg = postprocess_config or PostprocessConfig.from_settings(settings)
         output = run_postprocess(
             boxes,
             image_width=float(orig_w),

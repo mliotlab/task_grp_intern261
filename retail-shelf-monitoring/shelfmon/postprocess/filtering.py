@@ -1,9 +1,10 @@
-"""Pre-clustering detection filtering and coordinate normalization (ADR-0003 §1, DESIGN.md §3)."""
+"""Stage 1 detection filtering and coordinate normalization (ADR-0005, DESIGN.md §3)."""
 
 from __future__ import annotations
 
 import numpy as np
 
+from shelfmon.postprocess.types import PostprocessConfig, Stage1FilteringConfig
 from shelfmon.schemas import BoundingBox
 
 
@@ -80,22 +81,19 @@ def rescale_boxes(
 
 
 def filter_geometric_outliers(
-    boxes: list[BoundingBox],
-    *,
-    min_side_px: float = 2.0,
-    min_height_ratio: float = 0.25,
-    max_height_ratio: float = 3.5,
-    min_area_ratio: float = 0.08,
-    min_boxes_for_stats: int = 6,
+    boxes: list[BoundingBox], cfg: Stage1FilteringConfig | None = None
 ) -> list[BoundingBox]:
-    """Remove degenerate boxes and extreme size outliers (e.g. price tags) before clustering.
+    """Remove degenerate boxes and extreme size outliers (e.g. price tags) before Stage 1 rows.
 
-    Per ADR-0003 §1, this never discards sparse rows via a minimum box-count cutoff;
-    statistical median filtering only activates when at least ``min_boxes_for_stats``
-    non-degenerate detections are present so small synthetic inputs remain intact.
+    Never discards sparse rows via a minimum box-count cutoff; the median statistics only
+    activate with at least ``s1.outlier_min_boxes`` non-degenerate detections so small
+    synthetic inputs remain intact (ADR-0005 Stage 1).
     """
-    non_degenerate = [b for b in boxes if b.width >= min_side_px and b.height >= min_side_px]
-    if len(non_degenerate) < min_boxes_for_stats:
+    s1 = cfg or PostprocessConfig().stage1_filtering
+    non_degenerate = [
+        b for b in boxes if b.width >= s1.min_box_side_px and b.height >= s1.min_box_side_px
+    ]
+    if len(non_degenerate) < s1.outlier_min_boxes:
         return non_degenerate
 
     heights = np.array([b.height for b in non_degenerate], dtype=np.float64)
@@ -103,8 +101,8 @@ def filter_geometric_outliers(
     med_h = float(np.median(heights))
     med_area = float(np.median(areas))
 
-    min_h = min_height_ratio * med_h
-    max_h = max_height_ratio * med_h
-    min_area = min_area_ratio * med_area
+    min_h = s1.min_height_ratio * med_h
+    max_h = s1.max_height_ratio * med_h
+    min_area = s1.min_area_ratio * med_area
 
     return [b for b in non_degenerate if min_h <= b.height <= max_h and b.area >= min_area]

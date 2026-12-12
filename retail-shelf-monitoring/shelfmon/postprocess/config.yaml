@@ -1,0 +1,197 @@
+# Post-Processing v2 - single source of truth for every parameter.
+# Sections follow execution order (top -> bottom). Stage 1 = ADR-0005.
+# Loaded by shelfmon.postprocess.types.PostprocessConfig (PostprocessConfig() == this file).
+
+# ---------------------------------------------------------------------------
+# [1] Stage 1 - confidence / geometry filtering (filtering.py)
+# ---------------------------------------------------------------------------
+stage1_filtering:
+  conf_threshold: 0.3802        # boxes below this confidence never enter Stage 1
+  clamp_to_image: true          # clamp boxes to the image canvas
+  enable_outlier_filter: true   # drop degenerate boxes / price-tag slivers
+  min_box_side_px: 2.0          # absolute min width/height of a box
+  min_height_ratio: 0.12        # min box height as a fraction of the median height
+  max_height_ratio: 8.0         # max box height as a multiple of the median height
+  min_area_ratio: 0.02          # min box area as a fraction of the median area
+  outlier_min_boxes: 6          # median statistics only apply with >= this many boxes
+
+# ---------------------------------------------------------------------------
+# [2] Stage 1 - vertical stack consolidation into atomic columns (rows.py::_build_stack_units)
+# ---------------------------------------------------------------------------
+stage1_stack_consolidation:
+  consolidate_stacked_boxes: true
+  stack_x_overlap_ratio: 0.45         # min x-overlap (vs narrower box) to be stack candidates
+  stack_v_overlap_floor_ratio: -0.50  # most negative vertical separation (x min_h) still merged
+  stack_v_gap_ratio: 0.05             # max vertical gap (x min_h), generic pair
+  flat_stack_aspect_ratio: 1.3        # both boxes w/h >= this -> flat pair
+  flat_stack_v_gap_ratio: 0.25        # max vertical gap (x min_h), flat pair
+  square_stack_x_overlap_ratio: 0.65  # same-column square pair: min x-overlap
+  square_stack_width_ratio: 0.72      # same-column square pair: min narrow/wide width ratio
+  square_stack_aspect_ratio: 0.80     # same-column square pair: both w/h >= this
+  square_stack_v_gap_ratio: 0.16      # max vertical gap (x min_h), square pair
+
+# ---------------------------------------------------------------------------
+# [3] Stage 1 - tier (row) estimation: y2 baseline tracking -> merge -> cleanup -> fit (rows.py)
+# ---------------------------------------------------------------------------
+stage1_rows:
+  # 3.1 Left-to-right y2 multi-track chaining
+  tracking:
+    x_overlap_skip: 0.45          # unit overlapping a track's last unit in x by >= this is skipped
+    max_dx_width_mult: 4.5        # max centre dx to chain (x local width)
+    max_dx_span_ratio: 0.22       # max centre dx to chain (x shelf span)
+    init_cone_max_deg: 26.0       # young track (<= 2 units): max slope cone, capped by tilt.max_deg
+    init_near_dx_mult: 1.8        # "near" neighbour: dx <= this x local width
+    init_near_cone_h_ratio: 0.48  # young track, near: max cone (x h_ref)
+    init_far_cone_h_ratio: 0.28   # young track, far: max cone (x h_ref)
+    init_base_h_ratio: 0.22       # young track: base tolerance (x h_ref)
+    init_min_tol_h_ratio: 0.32    # young track: tolerance floor (x h_ref)
+    steady_h_ratio: 0.32          # mature track: tolerance (x h_ref)
+    steady_med_h_ratio: 0.25      # mature track: tolerance (x median unit height)
+    near_v_overlap: 0.60          # near neighbour fallback: min vertical overlap
+    near_err_h_ratio: 0.50        # near neighbour fallback: max |y2 error| (x h_ref)
+    dx_score_weight: 0.08         # score = err/h_ref + weight * dx/local_w
+    window_units: 8               # units used to refit a track
+    recent_h_units: 5             # units used for the recent height estimate
+    two_point_slope_damping: 0.7  # slope damping for 2-unit tracks
+
+  # 3.2 Merge collinear tier segments across interior gaps
+  collinear_merge:
+    passes: 2
+    x_overlap_ratio: 0.30         # segments overlapping in x by >= this use the tighter bound
+    overlap_err_h_ratio: 0.28     # max median |y2 error| (x h_ref), overlapping segments
+    disjoint_err_h_ratio: 0.36    # max median |y2 error| (x h_ref), disjoint segments
+    reliable_min_units: 4         # a segment with >= this many units is a reliable line source
+
+  # 3.3 Sub-tier merge and ghost-fragment removal (tier count K)
+  tier_cleanup:
+    subtier_dy_h_ratio: 0.72
+    subtier_pair_dy_h_ratio: 0.88
+    subtier_pair_v_overlap: 0.42
+    subtier_heavy_v_overlap: 0.50
+    subtier_heavy_dy_h_ratio: 0.95
+    ghost_min_strong_units: 3     # tier with >= this many units is "strong"
+    ghost_weak_max_units: 6
+    ghost_weak_max_span_ratio: 0.45
+    ghost_pitch_percentile: 45.0
+    fallback_pitch_h_ratio: 1.25  # pitch fallback (x median height) when pitch is unknown
+    ghost_sandwich_pitch_ratio: 1.55
+    ghost_neighbor_h_ratio: 0.65
+    ghost_top_h_ratio: 0.85
+    ghost_top_pitch_ratio: 0.70
+    ghost_bottom_h_ratio: 0.75
+    ghost_bottom_pitch_ratio: 0.65
+    ghost_touch_x_overlap: 0.30
+    ghost_touch_v_gap: 0.15
+
+  # 3.4 Multi-column stacked / deep-layer frontier merge
+  frontier_merge:
+    x_overlap_ratio: 0.20         # frontier box pairs need >= this x-overlap (x narrower box)
+    layer_h_ratio: 0.25           # y offset (x min_h) separating upper/lower stacked layers
+    min_columns: 3
+    touch_min_ratio: -0.60
+    stacked_layer_v_gap_ratio: 0.15
+    touch_frac: 0.45
+    med_ratio_slack: 0.01
+    pitch_percentile: 75.0
+    fallback_pitch_h_ratio: 1.25
+    subpitch_ratio: 0.78
+    tight_med_ratio: 0.06
+    alt_dy_pitch_ratio: 0.58
+    alt_med_ratio: 0.38
+
+  # 3.5 Perspective / tilt model (per-tier Theil-Sen slopes + cross-tier linear_y)
+  tilt:
+    mode: "linear_y"              # "linear_y" | "global_median"
+    min_boxes_per_row: 4
+    min_span_width_mult: 2.0
+    min_dx_width_ratio: 0.5       # Theil-Sen ignores point pairs closer than this (x median width)
+    deadband_deg: 1.5
+    max_deg: 28.0
+    linear_min_tiers: 4
+    linear_min_dx_h_ratio: 0.2    # min spacing of tier y-mids for the cross-tier fit (x median h)
+    linear_min_spread_deg: 2.5
+    linear_min_improvement: 0.30
+    outlier_deg: 3.0
+    blend_min_span_ratio: 0.35
+    blend_max_weight: 0.60
+    border_eps_min_px: 3.0
+    border_eps_h_ratio: 0.002
+
+  # 3.6 Post-fit verification, gravity assignment, ghost dissolution, intercept polish
+  postfit_and_assign:
+    clipped_unclipped_max_ratio: 0.20
+    offcanvas_h_ratio: 0.30
+    offcanvas_min_frac: 0.60
+    small_dy_pitch_ratio: 0.50
+    x_overlap_ratio: 0.35
+    frontier_min_pairs: 3
+    frontier_percentile: 25.0
+    frontier_p25_max: 0.25
+    frontier_med_max: 0.38
+    assign_tol_h_ratio: 0.35
+    assign_tol_pitch_ratio: 0.40
+    assign_straddle_pitch_ratio: 0.45
+    dissolve_max_boxes: 2
+    dissolve_pitch_ratio: 1.55
+    fallback_pitch_h_ratio: 1.25
+    polish_inlier_h_ratio: 0.40
+    row_height_percentile: 75.0
+
+  # 3.7 Shelf framing (trapezoid / polygon / horizontal bounds)
+  framing:
+    vertical_edge_max_deg: 5.0
+    edge_fit_min_boxes: 3         # tier endpoints need >= this many boxes to fit vertical edges
+    edge_fit_min_points: 3        # fit vertical edges with >= this many in-canvas endpoints
+    top_edge_min_denom: 0.15
+    top_edge_percentile: 10.0
+    top_edge_min_height_ratio: 0.35
+    shelf_bound_mode: "outer_products"  # outer_products | neighbor_median | row_extent | image_width
+    edge_min_neighbor_boxes: 3
+    polygon_collinear_tol_px: 0.25      # near-collinear vertex pruning (absolute px)
+    polygon_collinear_tol_ratio: 0.0002 # near-collinear vertex pruning (x max image side)
+
+  # 3.8 Empty-tier inference (opt-in)
+  empty_tiers:
+    infer_empty_tiers: false
+    kv: 1.2
+    min_pitch_ratio: 1.75
+    pitch_percentile: 40.0
+    fallback_pitch_h_ratio: 1.25
+    h_ref_floor_ratio: 0.5
+    max_per_gap: 2
+
+# ---------------------------------------------------------------------------
+# [4] Stage 1 - gap proposal, cross-row mask, dedup (gaps.py, runner.py)
+# ---------------------------------------------------------------------------
+stage1_gaps:
+  gap_width_multiplier: 0.75          # gap if wider than k x local median product width
+  neighbor_count: 5                   # neighbouring boxes for the local reference width
+  single_box_use_shelf_median: true
+  sloped_min_local_h_ratio: 0.55      # gap height floor (x tier height) from neighbouring units
+  sloped_fallback_h_ratio: 0.35       # fallback when the plank-bounded gap is too thin
+  enable_cross_row_mask: true
+  sloped_mask_box_v_overlap: 0.50     # product masks gap: inter_y / box height >= this ...
+  sloped_mask_gap_v_overlap: 0.25     # ... and inter_y / gap height >= this
+  max_gap_product_coverage: 0.30      # drop gaps covered >= this (x width) by products
+  deduplicate_gaps: true
+  dedup_v_overlap: 0.50
+  dedup_iou_x: 0.50
+
+# ---------------------------------------------------------------------------
+# [7] Fill rate and alert (fill_rate.py, runner.py) - ADR-0002 section 3
+# ---------------------------------------------------------------------------
+fill_rate_and_alert:
+  fill_rate_alert_threshold: 0.80
+
+# ---------------------------------------------------------------------------
+# [8] Evaluation (evaluate_gaps.py) - Row-Aligned 1D IoU matching, ADR-0002 section 4
+# ---------------------------------------------------------------------------
+evaluation:
+  v_overlap_thresh: 0.50
+  iou_x_thresh: 0.50
+  nfr02_min_precision: 0.70
+  nfr02_min_recall: 0.70
+  edge_border_margin_ratio: 0.03      # gap within this fraction of the image width from an edge
+  near_miss_v_overlap: 0.30
+  near_miss_iou_x: 0.20
+  high_score_fp_threshold: 4.5
