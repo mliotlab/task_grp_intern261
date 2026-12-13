@@ -65,8 +65,22 @@ def upload_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     enqueued: list[dict[str, Any]] = []
 
-    def fake_enqueue(queue: str, func: Any, *args: Any, job_id: str | None = None) -> str:
-        enqueued.append({"queue": queue, "func": func, "args": args, "job_id": job_id})
+    def fake_enqueue(
+        queue: str,
+        func: Any,
+        *args: Any,
+        job_id: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> str:
+        enqueued.append(
+            {
+                "queue": queue,
+                "func": func,
+                "args": args,
+                "job_id": job_id,
+                "meta": meta,
+            }
+        )
         return job_id or "fake-job"
 
     monkeypatch.setattr(documents_router, "enqueue", fake_enqueue)
@@ -271,7 +285,11 @@ def test_upload_valid_pdf_persists_metadata_uuid_path_and_commits_before_enqueue
     observed_in_db_at_enqueue: list[DocumentStatus] = []
 
     def check_commit_then_enqueue(
-        queue: str, func: Any, *args: Any, job_id: str | None = None
+        queue: str,
+        func: Any,
+        *args: Any,
+        job_id: str | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> str:
         # Open an independent session to prove the transaction was ALREADY committed!
         with Session(migrated_engine) as check_db:
@@ -279,15 +297,27 @@ def test_upload_valid_pdf_persists_metadata_uuid_path_and_commits_before_enqueue
             assert row is not None, "Document row must be committed before enqueue()"
             assert Path(row.storage_path).is_file(), "PDF file must exist on disk before enqueue()"
             observed_in_db_at_enqueue.append(row.status)
-        upload_env.enqueued.append({"queue": queue, "func": func, "args": args, "job_id": job_id})
+
+        upload_env.enqueued.append(
+            {
+                "queue": queue,
+                "func": func,
+                "args": args,
+                "job_id": job_id,
+                "meta": meta,
+            }
+        )
         return job_id or ""
 
     monkeypatch.setattr(documents_router, "enqueue", check_commit_then_enqueue)
-
+    request_id = "era-83a-upload-test"
     resp = db_client.post(
         f"/v1/collections/{col_id}/documents",
         files={"file": (r"..\..\evil_folder\My Report.PDF", pdf_bytes, "application/pdf")},
-        headers=headers,
+        headers={
+            **headers,
+            "X-Request-ID": request_id,
+        },
     )
     assert resp.status_code == 202, resp.text
     out = resp.json()
@@ -317,6 +347,12 @@ def test_upload_valid_pdf_persists_metadata_uuid_path_and_commits_before_enqueue
         assert stored.storage_path.endswith(f"{out['id']}.pdf")
         assert "My Report" not in stored.storage_path
         assert Path(stored.storage_path).read_bytes() == pdf_bytes
+    assert job_call["queue"] == "ingestion"
+    assert job_call["func"] == "workers.ingestion.tasks.process_document"
+    assert job_call["args"] == (out["id"],)
+    assert job_call["job_id"] == out["id"]
+    assert job_call["meta"] == {"request_id": request_id}
+    assert resp.headers["X-Request-ID"] == request_id
 
 
 def test_upload_rejects_empty_invalid_and_oversized_files(

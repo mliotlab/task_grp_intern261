@@ -13,14 +13,25 @@
     border: 0 !important;
     box-shadow: none !important;
   }
+  /* Normal block flow avoids Chromium flex/grid fragmentation on later PDF pages. */
+  .app, .app-main, .page, .job-header, .report-card {
+    display: block !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
   body .report-layout { display: block; }
+  body .report-card { background: white !important; color: black; border-radius: 0; }
   body .job-question { font-size: 20pt; }
   body .prose, body .print-sources { font-size: 11pt; color: black; overflow-wrap: anywhere; }
   .print-sources { display: block; margin-top: 24pt; }
   .print-sources li { break-inside: avoid; }
   .prose h2, .print-sources h2 { break-after: avoid; }
   .prose pre { white-space: pre-wrap; }
-  body .cite-chip { display: inline; padding: 0; border: 0; color: black; background: none; font: inherit; }
+  body .cite-chip, body .cite-chip.is-active {
+    display: inline; padding: 0; margin: 0; border: 0;
+    color: black; background: none; font: inherit;
+  }
   .cite-chip::before { content: "["; }
   .cite-chip::after { content: "]"; }
   a { color: inherit; text-decoration: none; }

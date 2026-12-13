@@ -1,0 +1,124 @@
+# Usage: enterprise-research-agent/docs/LOAD_TESTING.md
+name: ERA load measurement (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      users:
+        description: Concurrent synthetic users (test stack, mock LLM)
+        type: choice
+        options: ["1", "2", "3", "4"]
+        default: "2"
+      api_minutes:
+        description: API run duration including dataset setup
+        type: choice
+        options: ["5", "10"]
+        default: "5"
+      research_minutes:
+        description: Research run duration including ingestion setup
+        type: choice
+        options: ["5", "10"]
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: era-load-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: enterprise-research-agent
+    env:
+      COMPOSE_PROJECT_NAME: era-load
+      POSTGRES_PORT: "55436"
+      REDIS_PORT: "56382"
+      API_PORT: "18002"
+      LLM_PROVIDER: mock
+      EMBEDDING_PROVIDER: local
+      LOCAL_EMBEDDING_MODEL: intfloat/multilingual-e5-small
+      ERA_LOAD_ENVIRONMENT: isolated GitHub runner; mock LLM, real E5/Postgres/Redis
+      LOAD_USERS: ${{ inputs.users }}
+      API_MINUTES: ${{ inputs.api_minutes }}
+      RESEARCH_MINUTES: ${{ inputs.research_minutes }}
+      ERA_LOAD_TARGET_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Verify research dependency is merged
+        run: |
+          test -f backend/loadtest/research.py || { echo "::error::Merge the ERA-72 research scenario before this workflow."; exit 1; }
+      - name: Install load tools and prepare the stack
+        id: prepare
+        run: |
+          pip install -e "./backend[load]" pymupdf
+          cp .env.example .env
+          docker compose up -d --build --wait --wait-timeout 300 api worker-ingestion worker-research
+          for service in worker-ingestion worker-research; do
+            docker compose exec -T "$service" python -c 'import os; from sentence_transformers import SentenceTransformer; SentenceTransformer(os.environ["LOCAL_EMBEDDING_MODEL"])'
+          done
+          mkdir -p backend/loadtest/results
+          echo "ERA_LOAD_HARDWARE=GitHub ubuntu-24.04; $(nproc) logical CPUs; $(free -m | awk '/Mem:/ {print $2}') MB RAM; shared by Docker services" >> "$GITHUB_ENV"
+          python - <<'PY'
+          import pymupdf
+          pdf = pymupdf.open()
+          page = pdf.new_page()
+          page.insert_text((50, 60), "Privileged accounts require MFA, least privilege and quarterly access review.")
+          pdf.save("backend/loadtest/results/policy.pdf")
+          PY
+      - name: Measure API p95 on seeded data
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        working-directory: enterprise-research-agent/backend
+        env:
+          ERA_LOAD_MODE: api
+          ERA_LOAD_REPORT: loadtest/results/api.json
+        run: >-
+          python -m locust -f loadtest/api.py --headless --host http://127.0.0.1:18002
+          -u "$LOAD_USERS" -r 1 -t "${API_MINUTES}m" --csv loadtest/results/api --html loadtest/results/api.html
+      - name: Measure research p95 (includes queue)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        working-directory: enterprise-research-agent/backend
+        env:
+          ERA_LOAD_MODE: research
+          ERA_LOAD_PDF: loadtest/results/policy.pdf
+          ERA_LOAD_REPORT: loadtest/results/research.json
+        run: >-
+          python -m locust -f loadtest/research.py --headless --host http://127.0.0.1:18002
+          -u "$LOAD_USERS" -r 1 -t "${RESEARCH_MINUTES}m" --stop-timeout 220
+          --csv loadtest/results/research --html loadtest/results/research.html
+      - name: Record scope and results
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+          print("## ERA-72: isolated CI stack, mock LLM; not a production/Gemini SLA")
+          for path in Path("backend/loadtest/results").glob("*.json"):
+              data = json.loads(path.read_text())
+              print(f"### {path.stem}: passed={data['passed']}; minimum={data['minimum_samples_per_endpoint']}")
+              print(f"Seeded dataset: {data.get('dataset', {})}")
+              for metric in data["metrics"]:
+                  print(f"- {metric['type']} {metric['name']}: n={metric['count']}, errors={metric['failures']}, p95={metric['p95_ms']} ms")
+          PY
+      - name: Save logs on failure
+        if: failure()
+        run: |
+          mkdir -p backend/loadtest/results
+          docker compose logs --no-color --tail=300 > backend/loadtest/results/stack.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: era-load-measurements
+          path: enterprise-research-agent/backend/loadtest/results/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Stop isolated test services
+        if: always()
+        run: docker compose down -v
