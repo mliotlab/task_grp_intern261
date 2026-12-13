@@ -4,7 +4,13 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from eval.judge import GeminiJudge, JudgeError, JudgeQuotaError, plain_text
+from eval.judge import (
+    TRANSPORT_ERRORS,
+    GeminiJudge,
+    JudgeError,
+    JudgeQuotaError,
+    plain_text,
+)
 from eval.prompts import CANONICAL_NO_EVIDENCE_REPORT
 from eval.schemas import JudgeAssessment, JudgeOutput, Question
 from google.genai.errors import APIError
@@ -234,3 +240,23 @@ def test_gemini_stops_without_retry_when_429_delay_exceeds_30s(question):
         judge.score(question, "Report")
     send.assert_called_once()
     assert sleeps == []
+
+
+@pytest.mark.parametrize("error_cls", TRANSPORT_ERRORS)
+def test_gemini_retries_transport_error_once_then_fails_safely(question, error_cls):
+    now, times = 0.0, []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def send(**_request):
+        times.append(now)
+        raise error_cls("private transport detail")
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=send))
+    judge = GeminiJudge(client, clock=lambda: now, sleep=sleep)
+    with pytest.raises(JudgeError, match="connection interrupted") as caught:
+        judge.score(question, "Report")
+    assert "private" not in str(caught.value)
+    assert times == [0.0, 15.0]

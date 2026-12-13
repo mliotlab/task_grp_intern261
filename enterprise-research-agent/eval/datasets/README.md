@@ -11,9 +11,11 @@ Một phiên bản dataset được đóng băng khi báo cáo đánh giá tươ
 
 ## Corpus
 
-Corpus v1 sử dụng 27 PDF:
-- 10 tài liệu kế thừa từ Corpus v0.
-- 17 tài liệu bổ sung cho các câu `q16–q30`.
+Corpus v1 lõi (chứa đáp án) sử dụng 27 PDF:
+- 10 tài liệu kế thừa từ Corpus v0 (`v0_core`).
+- 17 tài liệu bổ sung cho các câu `q16–q30` (`v1_core`).
+
+Để đánh giá ở quy mô corpus doanh nghiệp thực tế (50–100 tài liệu theo `ADR-0009`), đợt đánh giá chính thức `ERA-67` mở rộng thêm **53 tài liệu NIST SP 800-series** (`v1_extension`, không chứa đáp án mới) thành tổng **80 PDF** (`25.490` chunks). Danh sách đầy đủ cả 80 tài liệu kèm phân nhóm chứa đáp án / mở rộng, URL nguồn chính thức trên `csrc.nist.gov`, license và `sha256` nằm tại [`v1/corpus_manifest.csv`](v1/corpus_manifest.csv).
 
 Giữ nguyên tên file chính xác như cột `Filename`. Không đổi tên tùy ý vì các trường `source_documents` trong JSONL tham chiếu trực tiếp tới những tên này.
 
@@ -70,16 +72,16 @@ Sources:
 
 ### Download and setup
 
-1. Open the corresponding official NIST source link above.
-2. Download the publication PDF from the NIST publication page.
-3. Preserve the exact filename listed in the tables above. If the downloaded filename differs, rename it to match the dataset's `source_documents`.
-4. Place the 10 Corpus v0 PDFs in `eval/datasets/v0/corpus/`.
-5. Place all 27 PDFs in `eval/datasets/v1/corpus/`.
+1. Mở URL nguồn chính thức trên `csrc.nist.gov` trong các bảng trên hoặc cột `source_url` của [`v1/corpus_manifest.csv`](v1/corpus_manifest.csv).
+2. Tải bản PDF chính thức từ trang ấn phẩm NIST tương ứng.
+3. Giữ đúng tên file trong cột `filename` (đổi tên nếu file tải về khác tên chuẩn) và có thể đối chiếu `sha256` trong [`v1/corpus_manifest.csv`](v1/corpus_manifest.csv).
+4. Đặt 10 PDF Corpus v0 (`subset = v0_core`) vào `eval/datasets/v0/corpus/`.
+5. Đặt đủ 27 PDF lõi (`contains_answers = yes`) để tái lập Corpus v1 lõi, hoặc đủ **80 PDF** (27 lõi + 53 mở rộng `subset = v1_extension`) vào `eval/datasets/v1/corpus/` để tái lập chính xác phép đo `ERA-67` (`25.490` chunks).
 
 The corpus directories are local evaluation data and are not committed to Git.
 
 [Team Drive – Corpus](https://drive.google.com/drive/folders/1W-kBFmMSytkPP-dhzDCH3N6dfCZoLVKP)
 
-Corpus v1, consisting of 27 PDF files, is available in the `Corpus v1` folder in the [Team Drive – Corpus](https://drive.google.com/drive/folders/1W-kBFmMSytkPP-dhzDCH3N6dfCZoLVKP). All team members should use this shared corpus when running evaluations on Dataset v1.
+Trọn bộ **80 PDF** (27 tài liệu lõi `contains_answers = yes` và 53 tài liệu mở rộng `subset = v1_extension`) đã có sẵn trên [Team Drive – Corpus](https://drive.google.com/drive/folders/1W-kBFmMSytkPP-dhzDCH3N6dfCZoLVKP) để cả nhóm tải nhanh, hoặc có thể tải trực tiếp từng bản gốc từ cột `source_url` trong [`v1/corpus_manifest.csv`](v1/corpus_manifest.csv).
 
-**Approval status:** Corpus v1 was approved by the mentor on December 5, 2026.
+**Approval status:** 27 PDF lõi (`contains_answers = yes`) đã được mentor duyệt ngày 05/12/2026; 53 PDF mở rộng (`subset = v1_extension`, đều là ấn phẩm NIST `Public domain (U.S.)`) được kê khai đầy đủ tại [`v1/corpus_manifest.csv`](v1/corpus_manifest.csv) để mentor duyệt kèm `ERA-67`.

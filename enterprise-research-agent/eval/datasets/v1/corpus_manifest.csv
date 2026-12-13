@@ -1,0 +1,81 @@
+filename,subset,contains_answers,nist_publication,source_url,license,sha256
+NIST-SP-800-122.pdf,v0_core,yes,SP 800-122,https://csrc.nist.gov/pubs/sp/800/122/final,Public domain (U.S.),555b9df82af12de4ca887efc21c0a9e159a14485d5d570f44b32ef15c6c62470
+NIST-SP-800-190.pdf,v0_core,yes,SP 800-190,https://csrc.nist.gov/pubs/sp/800/190/final,Public domain (U.S.),0ebad52c4a3aba971b3a707b056e57238d1c4ad8f212dffd461ff9f5fed1bdb6
+NIST-SP-800-204.pdf,v0_core,yes,SP 800-204,https://csrc.nist.gov/pubs/sp/800/204/final,Public domain (U.S.),25412c860165e5ee1cfbf26ed47c56f4d213b1996a73365f5561be6403cf7588
+NIST-SP-800-204A.pdf,v0_core,yes,SP 800-204A,https://csrc.nist.gov/pubs/sp/800/204/a/final,Public domain (U.S.),823db628e007a61e370deb2d98b94c11ff4520be8f4b9b73ef9ea9e49c42d97a
+NIST-SP-800-207.pdf,v0_core,yes,SP 800-207,https://csrc.nist.gov/pubs/sp/800/207/final,Public domain (U.S.),0290d6ece24874287316f4bf430fef770aa4ec08a2227c8f2c1e5b2ff975e03d
+NIST-SP-800-207A.pdf,v0_core,yes,SP 800-207A,https://csrc.nist.gov/pubs/sp/800/207/a/final,Public domain (U.S.),bb1af3bab70d8589e71e9fce4a99d3e714a82dd7b2bc7a931c7458a6ab60bb52
+NIST-SP-800-218.pdf,v0_core,yes,SP 800-218,https://csrc.nist.gov/pubs/sp/800/218/final,Public domain (U.S.),617746e553a9e2da49bfbd4eef0dfc3094758a39b869314e4173ac36605cde22
+NIST-SP-800-218A.pdf,v0_core,yes,SP 800-218A,https://csrc.nist.gov/pubs/sp/800/218/a/final,Public domain (U.S.),e088c8bc75716824dae7c36a987f408364638561d381ed001b5c12254a7b10d8
+NIST-SP-800-30r1.pdf,v0_core,yes,SP 800-30 Rev. 1,https://csrc.nist.gov/pubs/sp/800/30/r1/final,Public domain (U.S.),f214087f0bdb35932a28c16eb93932a33c67a6edfb5e6f1638866bd201c98e04
+NIST-SP-800-61r3.pdf,v0_core,yes,SP 800-61 Rev. 3,https://csrc.nist.gov/pubs/sp/800/61/r3/final,Public domain (U.S.),e5593d6bb85daecec7e8d9549400c7b3473bcc3f06e469c82218073afa7fba2d
+NIST-SP-800-37r2.pdf,v1_core,yes,SP 800-37 Rev. 2,https://csrc.nist.gov/pubs/sp/800/37/r2/final,Public domain (U.S.),4f75e1136bb905a654f1bcd9eefefb4108f47597276ee5eec0688f6d96f6a01d
+NIST-SP-800-161r1-upd1.pdf,v1_core,yes,"SP 800-161 Rev. 1, Update 1",https://csrc.nist.gov/pubs/sp/800/161/r1/upd1/final,Public domain (U.S.),d2bacbf4053adbbe11628f74f071077d8fd59ba99754a3aab34d7813c1cb3d40
+NIST-SP-800-162-upd2.pdf,v1_core,yes,"SP 800-162, Update 2",https://csrc.nist.gov/pubs/sp/800/162/upd2/final,Public domain (U.S.),ea90ee967a7011c8de5cfaffe0820d157167edefdea5fc2a84af730af4295cd7
+NIST-SP-800-137.pdf,v1_core,yes,SP 800-137,https://csrc.nist.gov/pubs/sp/800/137/final,Public domain (U.S.),2d1c0bf459f5e1bfd41ceb5eac83bf62e4c34bf08e2e7088b37cb73a11442b98
+NIST-SP-800-92.pdf,v1_core,yes,SP 800-92,https://csrc.nist.gov/pubs/sp/800/92/final,Public domain (U.S.),466c3ab1580bc3b2e25d11bbd4b2ac92fd1762b3c5b10596924981bc1b9e61e1
+NIST-SP-800-94.pdf,v1_core,yes,SP 800-94,https://csrc.nist.gov/pubs/sp/800/94/final,Public domain (U.S.),289c2ed27f7e3aac41624bf2e6fad268642bad2dabe352a5ab28fa169824a96e
+NIST-SP-800-150.pdf,v1_core,yes,SP 800-150,https://csrc.nist.gov/pubs/sp/800/150/final,Public domain (U.S.),c9ade17b8524d0bae4f77e4aefa79f0b752ca18dcaf01c84214bf2b8a05376f8
+NIST-SP-800-82r3.pdf,v1_core,yes,SP 800-82 Rev. 3,https://csrc.nist.gov/pubs/sp/800/82/r3/final,Public domain (U.S.),608f554514d381853e24e0b33123b7080fbd757826f460032690aade63394616
+NIST-SP-800-39.pdf,v1_core,yes,SP 800-39,https://csrc.nist.gov/pubs/sp/800/39/final,Public domain (U.S.),cf680760d171fc590396c1d98eef184af96efa971ef9880830cd2912ea1a54a8
+NIST-SP-800-86.pdf,v1_core,yes,SP 800-86,https://csrc.nist.gov/pubs/sp/800/86/final,Public domain (U.S.),ea7eb645bcd3feaf3ab9ea7dfc3c8987a08bf260c40682df1e5e8292bf9fe9b4
+NIST-SP-800-204B.pdf,v1_core,yes,SP 800-204B,https://csrc.nist.gov/pubs/sp/800/204/b/final,Public domain (U.S.),e41e391641e603afa215ea83d704a1c471ca3b987faa3a0cb0d6f70a724b99f0
+NIST-SP-800-204D.pdf,v1_core,yes,SP 800-204D,https://csrc.nist.gov/pubs/sp/800/204/d/final,Public domain (U.S.),74e404d98c9dd74722b678246e5127ffeede71c4b80d0c631c995650128174e8
+NIST-SP-800-53r5-upd1.pdf,v1_core,yes,SP 800-53 Rev. 5,https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final,Public domain (U.S.),fc63bcd61715d0181dd8e85998b1e6201ae3515fc6626102101cab1841e11ec6
+NIST-SP-800-53B-upd1.pdf,v1_core,yes,SP 800-53B,https://csrc.nist.gov/pubs/sp/800/53/b/upd1/final,Public domain (U.S.),8a9dae903c2e4924d7b67c246faa32757d15f9731abb85922fad63f9ea0e02fa
+NIST-SP-800-144.pdf,v1_core,yes,SP 800-144,https://csrc.nist.gov/pubs/sp/800/144/final,Public domain (U.S.),47f0fdf31f4f2b37fb2a8fa0bf77235aad0b3daa74a6397603a619a839500a42
+NIST-SP-800-210.pdf,v1_core,yes,SP 800-210,https://csrc.nist.gov/pubs/sp/800/210/final,Public domain (U.S.),147271600180dfd048c21da0892a1228f574bdf7b69f5982710a3aa6ebf79a95
+NIST-SP-800-34r1-upd1.pdf,v1_core,yes,"SP 800-34 Rev. 1, Update 1",https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final,Public domain (U.S.),476f04d4c60b0770c1ac8b2720551972074ce78e936a3e7a535048416111d0df
+NIST-SP-800-101r1.pdf,v1_extension,no,SP 800-101 Rev. 1,https://csrc.nist.gov/pubs/sp/800/101/r1/final,Public domain (U.S.),efd3f02258276fb294d62a73bb0a6ec80051fd625d5197584220beaface31718
+NIST-SP-800-111.pdf,v1_extension,no,SP 800-111,https://csrc.nist.gov/pubs/sp/800/111/final,Public domain (U.S.),cbee78e499681f636f5021cd1ef5f55968ed7000af402189ed330ee7591cfb48
+NIST-SP-800-113.pdf,v1_extension,no,SP 800-113,https://csrc.nist.gov/pubs/sp/800/113/final,Public domain (U.S.),0a46de5a37eb27fec60ec33e3e123eafc739c87df15a7e76870c30953fd6c5cf
+NIST-SP-800-114r1.pdf,v1_extension,no,SP 800-114 Rev. 1,https://csrc.nist.gov/pubs/sp/800/114/r1/final,Public domain (U.S.),17712434b2572e05a88c9f6f6364278a8711ea6f5c944f88732b31d8e3aea18a
+NIST-SP-800-115.pdf,v1_extension,no,SP 800-115,https://csrc.nist.gov/pubs/sp/800/115/final,Public domain (U.S.),58e5ed41e5c8ca34ce14fd80b70f118f2c6d613d1647bc307edca30bcc45f063
+NIST-SP-800-116r1.pdf,v1_extension,no,SP 800-116 Rev. 1,https://csrc.nist.gov/pubs/sp/800/116/r1/final,Public domain (U.S.),5d2864b44bbc13471c1665e30073684ebf5b6ca42b5227424f79a85d9accd9f4
+NIST-SP-800-124r2.pdf,v1_extension,no,SP 800-124 Rev. 2,https://csrc.nist.gov/pubs/sp/800/124/r2/final,Public domain (U.S.),4f6c85849df515c712c80957a1bb9563167a001fc97e13d1302410c169b55c8f
+NIST-SP-800-125.pdf,v1_extension,no,SP 800-125,https://csrc.nist.gov/pubs/sp/800/125/final,Public domain (U.S.),da8bd5054eb1d6a1942cf756901e5ebfece26458580af143971bc54f45d5114d
+NIST-SP-800-126Ar4.pdf,v1_extension,no,SP 800-126A Rev. 4,https://csrc.nist.gov/pubs/sp/800/126/a/r4/final,Public domain (U.S.),4be43fa8bcaf5c950822da43268831cc2ae086c8a9a5c7576e83868546dea5b1
+NIST-SP-800-126r4.pdf,v1_extension,no,SP 800-126 Rev. 4,https://csrc.nist.gov/pubs/sp/800/126/r4/final,Public domain (U.S.),fd30719551e2833988b77154d63bf6d842e3e87d2ae115338296b99cb9f09899
+NIST-SP-800-128-upd1.pdf,v1_extension,no,SP 800-128 (Update 1),https://csrc.nist.gov/pubs/sp/800/128/upd1/final,Public domain (U.S.),ee97c5be0a5a1c70165bf960c67042c5ed1bcb186aeb592eada60e512ab35a70
+NIST-SP-800-137A.pdf,v1_extension,no,SP 800-137A,https://csrc.nist.gov/pubs/sp/800/137/a/final,Public domain (U.S.),faf53de596de79151a3bf999ff9c67cce7f394cf41bbbac7dbf58ff6ee6071c3
+NIST-SP-800-140Br1.pdf,v1_extension,no,SP 800-140B Rev. 1,https://csrc.nist.gov/pubs/sp/800/140/b/r1/final,Public domain (U.S.),dd68511f9160bf53dfabe9617d4a3528f578836b5b7b50dff002a7ab57275fef
+NIST-SP-800-147B.pdf,v1_extension,no,SP 800-147B,https://csrc.nist.gov/pubs/sp/800/147/b/final,Public domain (U.S.),8a952fdcb07234bb09a0fe43279b6a081dc7a47c0379d44b53918aa51251f82e
+NIST-SP-800-156.pdf,v1_extension,no,SP 800-156,https://csrc.nist.gov/pubs/sp/800/156/final,Public domain (U.S.),c16ee299df849134c39c62e3ee1bac4054d3f12d0a79edb151782ea5800fd1f7
+NIST-SP-800-157.pdf,v1_extension,no,SP 800-157,https://csrc.nist.gov/pubs/sp/800/157/final,Public domain (U.S.),0adf6e07907d58edf93097cb7b2cd9ce39112f908963a5c4ce57210222f36360
+NIST-SP-800-160v2r1.pdf,v1_extension,no,SP 800-160 Vol. 2 Rev. 1,https://csrc.nist.gov/pubs/sp/800/160/v2/r1/final,Public domain (U.S.),d3e9830faadfd1e7a43392194320c5203935c3d7f30f78896b55a8a53e0f0b15
+NIST-SP-800-166.pdf,v1_extension,no,SP 800-166,https://csrc.nist.gov/pubs/sp/800/166/final,Public domain (U.S.),4237139ca2491e13e9c8f6a5943584a52dbd5ce8cdc2375d3304df628ee9d092
+NIST-SP-800-167.pdf,v1_extension,no,SP 800-167,https://csrc.nist.gov/pubs/sp/800/167/final,Public domain (U.S.),9a383e711d8dc0ce4500db01b459257c0500e287415c1632a8a027dd8ca7f91e
+NIST-SP-800-171Ar3.pdf,v1_extension,no,SP 800-171A Rev. 3,https://csrc.nist.gov/pubs/sp/800/171/a/r3/final,Public domain (U.S.),946d963707cdaba19901c49d5c89517adb00844fe5d101e9dac7febc68e34cfa
+NIST-SP-800-171r3.pdf,v1_extension,no,SP 800-171 Rev. 3,https://csrc.nist.gov/pubs/sp/800/171/r3/final,Public domain (U.S.),3e4631df8b5d61f40a6e542b52779ef30ddbbfff31e09214fa94ad6e6f5e6d08
+NIST-SP-800-172Ar3.pdf,v1_extension,no,SP 800-172A Rev. 3,https://csrc.nist.gov/pubs/sp/800/172/a/r3/final,Public domain (U.S.),e8cd66061367d0d76a241d5ac5ba8c802e34c19b8f62e32b5687e4dbae3b30df
+NIST-SP-800-172r3.pdf,v1_extension,no,SP 800-172 Rev. 3,https://csrc.nist.gov/pubs/sp/800/172/r3/final,Public domain (U.S.),e70f2e81b0131f83aaf6973c7e5563de8d8bd7f034e03ea64125c90c16c5afca
+NIST-SP-800-177r1.pdf,v1_extension,no,SP 800-177 Rev. 1,https://csrc.nist.gov/pubs/sp/800/177/r1/final,Public domain (U.S.),16943833039802353339cc03a99421f1771f33777a82a3c046c76c00125e802a
+NIST-SP-800-178.pdf,v1_extension,no,SP 800-178,https://csrc.nist.gov/pubs/sp/800/178/final,Public domain (U.S.),63d2b358109b96ba6430db7c72dcab419159cd38a114bfb32dc5ecb47e6153db
+NIST-SP-800-184.pdf,v1_extension,no,SP 800-184,https://csrc.nist.gov/pubs/sp/800/184/final,Public domain (U.S.),c03b6245d3ebbe71a5b52072f756504b76f9fd36e8e8c8a71115364b09f2946f
+NIST-SP-800-189.pdf,v1_extension,no,SP 800-189,https://csrc.nist.gov/pubs/sp/800/189/final,Public domain (U.S.),b6e9816c0637290d376a979086c70010473d738c894ed374283160ec4459a16b
+NIST-SP-800-18r2.pdf,v1_extension,no,SP 800-18 Rev. 2,https://csrc.nist.gov/pubs/sp/800/18/r2/final,Public domain (U.S.),640f9124469f285fc39dbeffd59708c84043d1a6b64cc87988f31e7e98942371
+NIST-SP-800-201.pdf,v1_extension,no,SP 800-201,https://csrc.nist.gov/pubs/sp/800/201/final,Public domain (U.S.),06d5062c07effeb5eefa0de53a8efffc75d3cc30d44c21d490e033d6059aecf5
+NIST-SP-800-205.pdf,v1_extension,no,SP 800-205,https://csrc.nist.gov/pubs/sp/800/205/final,Public domain (U.S.),93a7e637531a2dfcd11402803e36208ee1259391103194994768d34344cb6141
+NIST-SP-800-209.pdf,v1_extension,no,SP 800-209,https://csrc.nist.gov/pubs/sp/800/209/final,Public domain (U.S.),d94e95a18e6a12395d7e3ed8707266028ad188ce0a6e985137278d3e4416706d
+NIST-SP-800-213.pdf,v1_extension,no,SP 800-213,https://csrc.nist.gov/pubs/sp/800/213/final,Public domain (U.S.),8f90d1fc02a3436444dca859b2f66e97942f443c07109798aeaee1315a6c60ae
+NIST-SP-800-213A.pdf,v1_extension,no,SP 800-213A,https://csrc.nist.gov/pubs/sp/800/213/a/final,Public domain (U.S.),d75f9e71cc178f293837fb9ad514f2b79facdb242a75b802e279b56e58171fdd
+NIST-SP-800-216.pdf,v1_extension,no,SP 800-216,https://csrc.nist.gov/pubs/sp/800/216/final,Public domain (U.S.),363183f02e9366e63a0913080c6576cb4f10f1b635e0a3f12ad7367d8980b67f
+NIST-SP-800-219r1.pdf,v1_extension,no,SP 800-219 Rev. 1,https://csrc.nist.gov/pubs/sp/800/219/r1/final,Public domain (U.S.),4ec71f33946f59c7eca8a8987e533665473777c49b1da3602d0d9d6665f7ae77
+NIST-SP-800-221.pdf,v1_extension,no,SP 800-221,https://csrc.nist.gov/pubs/sp/800/221/final,Public domain (U.S.),5362d5346a1cfb79e0c010ec50085aa0e9a9b92252c3211f00bd9d0ef0a0a445
+NIST-SP-800-221A.pdf,v1_extension,no,SP 800-221A,https://csrc.nist.gov/pubs/sp/800/221/a/final,Public domain (U.S.),c667cbaad712ff7140c8eb34b358c937ea546fc82e037c82ff042a5b0db4befc
+NIST-SP-800-28r2.pdf,v1_extension,no,SP 800-28 Ver. 2,https://csrc.nist.gov/pubs/sp/800/28/ver2/final,Public domain (U.S.),ecd0b0490c049ba704d72b4b9f1cab7e04ce0a00b6de1db584f2d6525ddcd29a
+NIST-SP-800-46r2.pdf,v1_extension,no,SP 800-46 Rev. 2,https://csrc.nist.gov/pubs/sp/800/46/r2/final,Public domain (U.S.),8d236e4b51c0ff0005e6a5be5724de6ba404954021d26c7d7aa4665b6b38a7de
+NIST-SP-800-47r1.pdf,v1_extension,no,SP 800-47 Rev. 1,https://csrc.nist.gov/pubs/sp/800/47/r1/final,Public domain (U.S.),3ba5248bab614da212440a1bcfe814f0068ef95ebc2d73025742bc78a89c865a
+NIST-SP-800-50r1.pdf,v1_extension,no,SP 800-50 Rev. 1,https://csrc.nist.gov/pubs/sp/800/50/r1/final,Public domain (U.S.),a660833b49acc6e34728e9e224739f7fe169bcbc205d8769221583c5356af70c
+NIST-SP-800-51r1.pdf,v1_extension,no,SP 800-51 Rev. 1,https://csrc.nist.gov/pubs/sp/800/51/r1/final,Public domain (U.S.),b3e91f2e0b6c76771468b216dadf6be95bd82798af7b559759737176679a06fc
+NIST-SP-800-53Ar5.pdf,v1_extension,no,SP 800-53A Rev. 5,https://csrc.nist.gov/pubs/sp/800/53/a/r5/final,Public domain (U.S.),75665570048b969ad465a4f4f1db425ce505c374951c2c64e462949c6b21be47
+NIST-SP-800-55v1.pdf,v1_extension,no,SP 800-55 Vol. 1,https://csrc.nist.gov/pubs/sp/800/55/v1/final,Public domain (U.S.),29435d0db5af6dcb307e3de10e843c6eef474a0e7ae1e8993ab60af3cfc1bd04
+NIST-SP-800-55v2.pdf,v1_extension,no,SP 800-55 Vol. 2,https://csrc.nist.gov/pubs/sp/800/55/v2/final,Public domain (U.S.),a5d935325735e158ff5878c633069568cc2b1f1b629aa75963cae3b300362bc7
+NIST-SP-800-57pt2r1.pdf,v1_extension,no,SP 800-57 Part 2 Rev. 1,https://csrc.nist.gov/pubs/sp/800/57/pt2/r1/final,Public domain (U.S.),610837568d7e87cc35437d0dd25bfc0d91b5cc96b0b443f7ddff4bf61d7a5dd5
+NIST-SP-800-70r5.pdf,v1_extension,no,SP 800-70 Rev. 5,https://csrc.nist.gov/pubs/sp/800/70/r5/final,Public domain (U.S.),3d9bfac71bc75050fba779d1f7aa126144e90ea866dedba93386267ed92b31e3
+NIST-SP-800-76-2.pdf,v1_extension,no,SP 800-76-2,https://csrc.nist.gov/pubs/sp/800/76/2/final,Public domain (U.S.),44bff9a17e34e8dff87c14ed3dbbad66b6e12255334d7d061256ab9b016a451d
+NIST-SP-800-79-2.pdf,v1_extension,no,SP 800-79-2,https://csrc.nist.gov/pubs/sp/800/79/2/final,Public domain (U.S.),32886d9de95e30384f8424c54e2ade603d3b36411ea49267c644966688968b5b
+NIST-SP-800-81r3.pdf,v1_extension,no,SP 800-81 Rev. 3,https://csrc.nist.gov/pubs/sp/800/81/r3/final,Public domain (U.S.),c9467330c2f0da422afcacf92e14ffec55b43722c0f6891ce622556bf1af6a7e
+NIST-SP-800-83r1.pdf,v1_extension,no,SP 800-83 Rev. 1,https://csrc.nist.gov/pubs/sp/800/83/r1/final,Public domain (U.S.),c9fbc3e92aab163e9140a72c3598ca62161a64821e3201e528b7a72f0d9285c1
+NIST-SP-800-84.pdf,v1_extension,no,SP 800-84,https://csrc.nist.gov/pubs/sp/800/84/final,Public domain (U.S.),5ce70d6200687746a6b231f001c181621935734d92fdd043704c6113bede41a6
+NIST-SP-800-98.pdf,v1_extension,no,SP 800-98,https://csrc.nist.gov/pubs/sp/800/98/final,Public domain (U.S.),94a4034079bdc47d1b2c71c86e0a652c5976fd7c15ee078d3272c06b4df4a3a0
