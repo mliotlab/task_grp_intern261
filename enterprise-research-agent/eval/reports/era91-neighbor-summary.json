@@ -1,0 +1,157 @@
+{
+  "issue": "ERA-91B",
+  "run_date_utc": "2026-12-11",
+  "related_commits": {
+    "era91a_measured_code_commit": "d0ff37b",
+    "era91a_branch_head": "1323e12",
+    "era90b_pr": "#224",
+    "era90a_adr_pr": "#223"
+  },
+  "dataset": {
+    "version": "v1",
+    "sha256": "c02cf6cdab29bac4235505fafe2b9ddd3e3441b90b318fd8a1d83fe24992936e",
+    "question_count": 30,
+    "corpus_documents": 80,
+    "corpus_manifest_reference": "eval/datasets/v1/corpus_manifest.csv (PR #220; 27 core with answers + 53 NIST SP 800 extension)",
+    "corpus_chunks": 25490
+  },
+  "pipeline_config": {
+    "llm_provider": "gemini",
+    "model_version": "gemini-3.5-flash-lite",
+    "prompt_version": "v2",
+    "embedding_model": "intfloat/multilingual-e5-small",
+    "reranker_enabled": true,
+    "reranker_model": "BAAI/bge-reranker-v2-m3",
+    "retrieval_top_k": 5,
+    "research_max_evidence": 15,
+    "research_neighbor_after": 1,
+    "research_max_neighbor_chunks": 6,
+    "hardware": "CUDA RTX 4050 6 GB (FP16)",
+    "runtime_profile_note": "Measured on docker-compose.cuda.yml with RERANKER_ENABLED=true and neighbor expansion enabled; default CPU Compose and Settings keep reranker_enabled=false per ADR-0011 (CPU coverage not measured separately)"
+  },
+  "judge_config": {
+    "judge_mode": "gemini",
+    "judge_model": "gemini-3.6-flash",
+    "judge_prompt_version": "v1",
+    "judge_prompt_sha256": "938f6534a8a398796ebbe1aa442f020e8f97d146a6539255074859622e7bc40b",
+    "calibration_reference": "ERA-67 PR #220 blind audit (16 reports >= 15 per ADR-0003 Section 4; primary 12/12 answered: 43/44 = 97.73%, kappa = 0.9502)"
+  },
+  "research_counts": {
+    "succeeded": 30
+  },
+  "judge_counts": {
+    "completed": 25,
+    "rule_scored": 5
+  },
+  "nfr01_citation_audit": {
+    "target": 0.9,
+    "official_metric": "strict_single_chunk",
+    "passed": false,
+    "total_exported_citations": 297,
+    "sample_seed": 20261213,
+    "sample_size": 50,
+    "sampling_method": "simple_random (50/297, matching ERA-67 simple random design)",
+    "reviewer": "R3-HoangNhan",
+    "cross_lingual_issue_count": 0,
+    "supported_count": 41,
+    "unsupported_count": 9,
+    "accuracy": 0.82,
+    "single_marker_accuracy": "32/33 (96.97%)",
+    "multi_marker_accuracy": "9/17 (52.94%)"
+  },
+  "nfr02_coverage": {
+    "target": 0.7,
+    "passed": false,
+    "coverage": 0.495,
+    "answered_questions": 25,
+    "answered_avg_coverage": 0.594,
+    "full_coverage_questions": [
+      "q03",
+      "q06",
+      "q07",
+      "q08",
+      "q12",
+      "q15",
+      "q18",
+      "q23"
+    ],
+    "abstained_questions": [
+      "q11",
+      "q13",
+      "q17",
+      "q25",
+      "q30"
+    ],
+    "unverified_excerpt_count": 0,
+    "era90c_coverage": 0.4489,
+    "delta_pp_vs_era90c": 4.61,
+    "baseline_coverage": 0.1556,
+    "delta_pp_vs_baseline": 33.94,
+    "multiplier_vs_baseline": 3.18,
+    "question_deltas_vs_era90c": {
+      "improved": [
+        "q02",
+        "q03",
+        "q18",
+        "q19",
+        "q21",
+        "q22",
+        "q23",
+        "q24",
+        "q28"
+      ],
+      "regressed": [
+        "q11",
+        "q14",
+        "q16"
+      ],
+      "same_count": 18
+    },
+    "per_question_coverage": {
+      "q01": 0.3333,
+      "q02": 0.6667,
+      "q03": 1.0,
+      "q04": 0.5,
+      "q05": 0.75,
+      "q06": 1.0,
+      "q07": 1.0,
+      "q08": 1.0,
+      "q09": 0.5,
+      "q10": 0.5,
+      "q11": 0.0,
+      "q12": 1.0,
+      "q13": 0.0,
+      "q14": 0.5,
+      "q15": 1.0,
+      "q16": 0.4,
+      "q17": 0.0,
+      "q18": 1.0,
+      "q19": 0.25,
+      "q20": 0.75,
+      "q21": 0.75,
+      "q22": 0.2,
+      "q23": 1.0,
+      "q24": 0.25,
+      "q25": 0.0,
+      "q26": 0.0,
+      "q27": 0.25,
+      "q28": 0.25,
+      "q29": 0.0,
+      "q30": 0.0
+    }
+  },
+  "nfr03_latency_ms": {
+    "target_server_e2e_p95_ms": 180000,
+    "passed": true,
+    "after_neighbor_expansion": {
+      "client_e2e_ms": 113632.81,
+      "server_e2e_ms": 112956.84,
+      "queue_wait_ms": 5556.947,
+      "server_run_ms": 108051.03,
+      "processing_ms": 112848.0
+    },
+    "era90c_server_e2e_p95_ms": 129012.494,
+    "baseline_era67_server_e2e_p95_ms": 166624.867,
+    "measurement_scope": "30 sequential jobs in one single-stream eval run on CUDA; does not replace ERA-72 concurrent load test gate"
+  }
+}
