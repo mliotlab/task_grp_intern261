@@ -10,3 +10,6 @@ backend/loadtest/results/
 eval/datasets/v1/corpus/
 
 eval/benchmarks/ingestion/results/*.log
+
+/backups/
+/ops-evidence/
