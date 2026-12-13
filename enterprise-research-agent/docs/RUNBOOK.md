@@ -1,6 +1,8 @@
 # Runbook — Enterprise Research Agent (ERA-84)
 
-Cập nhật 13/12/2026 · baseline main `19ed09a`; các thao tác Docker dưới đây chưa được thực thi trên máy soạn.
+Cập nhật 13/12/2026. 
+
+Mục 2–5 đã được thực thi kiểm chứng trên stack Docker local ngày 13/12/2026 (xem Mục 8). Nghiệm thu external fresh-clone ≤15 phút vẫn tách riêng ở Mục 7.
 
 Phạm vi: stack Docker CPU, PostgreSQL/pgvector, Redis, API, hai worker và frontend.
 Các lệnh PowerShell chạy tại `enterprise-research-agent/`, trừ bước clone.
@@ -206,9 +208,20 @@ Xem [Test Plan](TEST_PLAN.md), [E2E](../e2e/README.md) và [licenses](../README.
 
 ## 8. Kết quả vận hành / điều kiện approve PR #230
 
-Chưa có log thực thi Mục 2–5 được cung cấp tại bản cập nhật này; không đánh dấu Pass.
-Theo review mentor, một thành viên có Docker cần chạy stack local, backup và restore vào
-`era_restore_check`, đối chiếu số dòng bằng lệnh trên. Ghi ngày, SHA, OS/Docker, người chạy,
-health/smoke/migration và bảng source/restored counts thực tế vào mục này, kèm log/ảnh trong PR.
-Bằng chứng đó là blocker hiện tại. Kiểm chứng người ngoài nhóm clone ≤15 phút được phép tách PR riêng;
-việc defer này không có nghĩa tiêu chí external-clone đã đạt.
+Đã thực thi kiểm chứng thực tế Mục 2–5 trên stack Docker local (tất cả lệnh trả exit code `0`, không cần sửa lệnh):
+
+- **Ngày chạy:** 13/12/2026 (16:02–16:07 GMT+7) · **Người chạy:** Nguyễn Hoàng Nhân (R3)
+- **Ref / SHA:** nhánh `ERA-84` tại commit `34f035f` (baseline `main` `19ed09a`)
+- **Môi trường:** Windows 11 (`Microsoft Windows NT 10.0.26300.0`), PowerShell 5.1, Docker Client/Server `28.4.0`, Docker Compose `v2.39.2-desktop.1`
+- **Mục 2 (Khởi động, health, migration, smoke):** khởi động 6/6 service (`api`, `frontend`, `postgres`, `redis`, `worker-ingestion`, `worker-research`) với `--no-build --wait` trên image local sẵn có → cả 6 container `healthy`; `GET http://localhost:8000/health` trả `{"status":"ok","version":"0.1.0"}`; `alembic current` = `0003 (head)`; `scripts/smoke_stack.py --base-url http://api:8000` trả `SMOKE PASS: doc=83fdd360-f97c-4a56-9fe8-c01998be27b7 job=9a7114b7-f498-48e7-9c70-8af6005629e5 citations=1 steps=5`.
+- **Mục 3 (Alembic migration):** `alembic current` và `alembic heads` đều là `0003 (head)`; dừng writers → `alembic upgrade head` (exit `0`) → khởi động lại 6/6 service `healthy`.
+- **Mục 4 (Backup PostgreSQL & uploads):** tạo `era.dump` (`SHA-256: 127C4FA3...2969744`, `pg_restore --list` gồm `52` mục) và `uploads.tar.gz` (`SHA-256: 388665FA...F83647`) thành công.
+- **Mục 5 (Restore rehearsal vào `era_restore_check` — không ghi đè DB `era`):** `createdb era_restore_check` → `pg_restore --exit-on-error` (exit `0`) → `alembic_version = 0003` → `Compare-Object` trả `0` khác biệt (`RESTORE CHECK: row counts match the recorded backup.`); đã dọn DB tạm `era_restore_check`, `/tmp/*.dump` và thư mục `backups/` local sau kiểm chứng.
+
+| Bảng | Source (`era`) | Restored (`era_restore_check`) | Kết quả |
+|---|---:|---:|---|
+| `users` | `6` | `6` | Khớp |
+| `collections` | `7` | `7` | Khớp |
+| `documents` | `86` | `86` | Khớp |
+| `chunks` | `25,502` | `25,502` | Khớp |
+| `research_jobs` | `155` | `155` | Khớp |

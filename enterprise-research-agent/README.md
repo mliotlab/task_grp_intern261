@@ -189,16 +189,14 @@ Coverage note: `make test` runs backend unit tests only; CI also runs integratio
 
 ## Licenses
 
-Reviewed 09/12/2026 against the selected corpus/model and dependency declarations (Requirement 3.3).
+Reviewed 13/12/2026 against the selected corpus/model and dependency declarations (Requirement 3.3).
 The project's MIT license does not replace the licenses/terms of third-party components.
-The main dataset guide lists 27 PDFs; live evaluation PRs #220/#225 report an 80-PDF corpus.
-Before release, reconcile its complete source/license/checksum manifest with the evaluated corpus;
-the larger experimental corpus and proposed reranker are not assumed to be shipped on main.
+The 80-PDF NIST evaluation corpus (27 core answer-bearing PDFs + 53 NIST SP 800-series extension PDFs) has its complete per-file source URL, license (`Public domain (U.S.)`) and SHA-256 manifest in `eval/datasets/v1/corpus_manifest.csv` (approved by mentor in PR `#220`).
 
 | Component | License / terms and source |
 |---|---|
 | Project source, team-authored questions | [MIT](../LICENSE); third-party source documents keep their own rights |
-| NIST corpus v1 (27 public PDFs) | Generally public domain in the U.S.; retain attribution and check third-party exceptions: [NIST](https://www.nist.gov/copyrights-disclaimers), [per-document sources](eval/datasets/README.md). PDFs stay outside Git |
+| NIST corpus v1 (80 public PDFs: 27 core + 53 extension) | Generally public domain in the U.S.; retain attribution and check third-party exceptions: [NIST](https://www.nist.gov/copyrights-disclaimers), [dataset guide](eval/datasets/README.md) & `eval/datasets/v1/corpus_manifest.csv` (approved in `#220`). PDFs stay outside Git |
 | `intfloat/multilingual-e5-small` | [MIT model card](https://huggingface.co/intfloat/multilingual-e5-small); default local embedding, not a Gemini model |
 | Gemini generation / optional Gemini embeddings | Hosted service under [Gemini API terms](https://ai.google.dev/gemini-api/terms), not an MIT/open-weight model; record actual model and quota for a run |
 | FastAPI, Pydantic, SQLAlchemy, Alembic, HTTPX, PyJWT | MIT; see installed distribution metadata and upstream LICENSE files |
