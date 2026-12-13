@@ -121,7 +121,7 @@ sequenceDiagram
     else File mới
         API->>FS: Chuyển file tạm thành {document_id}.pdf / .docx / .md (storage_path)
         API->>DB: INSERT documents (status = queued), commit
-        API-)Q: enqueue ingestion process_document(document_id), job_id = document_id
+        API-)Q: enqueue ingestion process_document(document_id), job_id = document_id, meta = {request_id}
         API-->>FE: 202 Accepted {id, status: queued}
     end
     par Worker xử lý tài liệu (bất đồng bộ)
@@ -305,15 +305,29 @@ Frontend không truy cập trực tiếp bảng nào, mọi thứ đi qua API.
 **API giao việc cho worker qua RQ.** RQ không gửi message JSON mà lưu **lời gọi hàm kèm tham số** vào Redis (`workers/queue.py`):
 
 ```python
-enqueue("ingestion", "workers.ingestion.tasks.process_document", str(doc.id), job_id=str(doc.id))
-enqueue("research",  "workers.research.tasks.run_research",      str(job.id), job_id=str(job.id),
-        meta={"request_id": request_id_var.get()})
+enqueue(
+    "ingestion",
+    "workers.ingestion.tasks.process_document",
+    str(doc.id),
+    job_id=str(doc.id),
+    meta={"request_id": request_id_var.get()},
+)
+
+enqueue(
+    "research",
+    "workers.research.tasks.run_research",
+    str(job.id),
+    job_id=str(job.id),
+    meta={"request_id": request_id_var.get()},
+)
 ```
 
 - Tham số chỉ là `id`, worker tự đọc phần còn lại từ PostgreSQL và volume. RQ job id bằng DB id, nên enqueue lặp lại không tạo việc trùng.
-- **Truyền `request_id` (NFR-06):** API gửi kèm `request_id` qua `meta` của RQ. Khi bắt đầu job, worker đọc `get_current_job().meta["request_id"]` và gán vào `request_id_var`, cạnh `job_id_var`. Mọi dòng log của worker vì vậy có đủ `request_id` và `job_id`, và cả hai được reset sau mỗi job để không lẫn sang job sau. RQ giữ nguyên `meta` qua các lần retry, nên log của mọi lần thử đều nối về request ban đầu.
-  - Đã làm cho research (ERA-34, ERA-44).
-  - **Chưa làm cho ingestion:** upload chưa gửi `meta`, `process_document` mới gắn `job_id`. Việc này để Sprint 3 (R1 + R2).
+- **Truyền `request_id` (NFR-06):** API gửi kèm `request_id` qua `meta` của RQ. Khi bắt đầu job, worker đọc `get_current_job().meta["request_id"]` và gán vào `request_id_var`, cạnh `job_id_var`. Các dòng log của job được enqueue từ HTTP request có đủ request_id và job_id. Cả hai context được reset sau mỗi job để tránh rò rỉ sang job tiếp theo. RQ giữ nguyên `meta` qua các lần retry, nên log của mọi lần thử đều nối về request ban đầu.
+
+- Đã triển khai cho research (ERA-34, ERA-44) và ingestion (ERA-83A).
+- Upload API truyền `request_id` qua RQ metadata. Worker ingestion và research khôi phục `request_id` vào logging context khi thực thi job.
+- Job do reconciler enqueue lại không có `meta.request_id`, nên log của lượt phục hồi không liên kết được với HTTP request ban đầu (Mục 4.5).
 
 ### 4.4 Trạng thái
 
@@ -628,7 +642,7 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 | NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | **Đã đo một phần (ERA-62):** benchmark ingestion PDF 100 trang: Local E5 **34,1 s (đạt ≤ 120 s)**; Gemini **304,6 s (không đạt)** với application-level limiter 80 texts/phút. Kết quả và cách tái lập: [README benchmark](../eval/benchmarks/ingestion/README.md). **Mốc thời gian research job (ERA-81):** `started_at`, `finished_at`, `processing_ms` đã ghi và có test (`test_research_worker.py`, `test_reconciler.py`, `test_research_cancel_retry_api.py`, `test_migrations.py`). ERA-72 thêm `backend/loadtest/api.py`: đo 3 GET đã đăng nhập; gate mỗi endpoint ≥20 mẫu, không lỗi và p95 ≤300 ms. JSON ghi số mẫu/lỗi/p95, môi trường và cấu hình; chưa có bằng chứng p95 backend thật. Research load tại `backend/loadtest/research.py` ghi tổng `finished_at − created_at`, queue wait và `processing_ms`; gate ≥20 job thành công, p95 ≤180 s và HTTP p95 ≤300 ms, không lỗi; từ chối report thiếu citation/thiếu 5 bước. Số đo backend thật vẫn cần đính kèm artifact; ingestion giữ benchmark ERA-62. **Lưu ý (ERA-64B):** luồng mặc định nay gọi LLM 3 lần tuần tự (mỗi lần timeout 45 s), nên p95 research job cần đo lại sau PR này |
 | NFR-04 | Tải cùng file hai lần ra cùng `id`. Lỗi tạm thời 2 lần thì lần 3 thành công, lỗi lần 3 thì `failed`. Worker chết giữa tác vụ thì reconciler phục hồi | integration | Đã có: `test_reconciler.py` (gồm test với worker RQ thật), `test_ingestion_retry.py`, `test_research_worker.py`, test tải trùng trong `test_collections_documents_api.py` |
 | NFR-05 | Như FR-01, FR-07 và các kiểm tra file của FR-02. Mỗi route cần đăng nhập phải có test truy cập chéo (`test_every_protected_route_has_a_cross_user_test`) | integration | Đã có (xem các dòng trên). Bằng chứng NFR-04 và NFR-05 tổng hợp kèm kết quả chạy ở `eval/reports/ERA-68-reliability-authorization.md` (chạy lại bằng `make verify-nfr`), gồm retry qua RQ thật và phục hồi worker cho cả ingestion lẫn research. Rà soát bảo mật ERA-82 (rate limit, thông báo lỗi ingestion an toàn, cấu hình JWT khi prod, lọc `X-Request-ID`, CORS): `docs/SECURITY_CHECKLIST.md`, `test_rate_limit.py`, `test_ingestion_retry.py`, `test_security.py`, `test_health_and_contract.py` |
-| NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `steps` có `duration_ms` | integration | Đã có cho research: `test_research_worker.py`. Ingestion chưa có `request_id` (Mục 4.3) |
+| NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `steps` có `duration_ms` | integration | Đã có cho research: `test_research_worker.py`; ingestion: `test_ingestion_smoke.py` kiểm tra request ID đi từ upload qua RQ metadata đến worker JSON logs, đồng thời xác nhận context được reset sau mỗi job. Job do reconciler enqueue không có `request_id` (Mục 4.5). |
 | NFR-07 | CI kiểm ruff, test backend, OpenAPI, ESLint/tsc/Vitest/build và Conventional Commits | CI | ERA-71 coverage (#161): `fail_under = 70` trong pyproject; pytest-cov chặn dưới 70%. CI unit + integration ở run `47157653502` đạt 93,68% (số đo tại run đó; xác nhận lại mỗi commit). `make test` chỉ chạy unit nên coverage local có thể thấp hơn CI, nhưng cùng áp ngưỡng 70% |
 | NFR-08 | CI build image, `docker compose up --wait`, chạy smoke test đầu-cuối: đăng ký → tải PDF → `ready` (E5 thật trên CPU) → nghiên cứu (mock LLM) → báo cáo có trích dẫn | CI | Đã có (ERA-52): job `docker` trong `era-backend-ci.yml`, `scripts/smoke_stack.py` |
 
@@ -645,7 +659,8 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
   - Chia đoạn và truy xuất: `CHUNK_STRATEGY=advanced`, `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`, `RETRIEVAL_TOP_K=5`, `RETRIEVAL_CANDIDATE_K=20`, `RETRIEVAL_RRF_K=60`.
   - Research evidence (ERA-61B): `RESEARCH_MAX_EVIDENCE=10` (mặc định, tối thiểu 5). Đây là số chunks tối đa sau khi aggregation và global ranking, trước khi đưa vào prompt của LLM. Giá trị tối thiểu là 5 để bảo đảm có đủ slot giữ các chunk top-1 khác nhau của tối đa 5 câu hỏi con theo thiết kế `plan` trong ADR-0010. `Settings` kiểm tra ràng buộc này khi khởi tạo; cấu hình nhỏ hơn 5 khiến ứng dụng không khởi động thay vì để research job thất bại lúc chạy.
 - **Gọi Gemini:** `GEMINI_API_KEY` (chỉ nằm trong `.env`) chỉ cần khi `LLM_PROVIDER=gemini` hoặc `EMBEDDING_PROVIDER=gemini`. LLM adapter ở `workers/llm/` (ERA-43). Model `gemini-3.5-flash-lite` qua Gemini API Free Tier theo ADR-0003 (Accepted). Pipeline 5 bước gọi model tối đa ba lần mỗi lượt (`plan`, `extract`, `write`; chỉ một lần ở `plan` khi retrieval rỗng).
-- **Logging:** log JSON gồm `ts`, `level`, `logger`, `msg`, `request_id`, `job_id`, `step`, `duration_ms`. API gắn `request_id` cho mỗi request. Worker gắn `job_id` qua contextvars (và `request_id` với research, Mục 4.3). Research worker không log nguyên văn exception, chỉ log loại lỗi.
+
+- **Logging:** log JSON gồm `ts`, `level`, `logger`, `msg`, `request_id`, `job_id`, `step`, `duration_ms`. API gắn `request_id` cho mỗi request. Cả ingestion và research worker khôi phục `request_id` từ RQ metadata khi có, đồng thời gắn `job_id` qua contextvars. Hai context được reset sau mỗi job (Mục 4.3). Job do reconciler enqueue không có `request_id` (Mục 4.5).
 - **Health:** `GET /health` trả `{status, version}`, dùng cho healthcheck của container `api`. Healthcheck của worker kiểm có worker RQ nào đăng ký đúng hàng đợi trong Redis hay không. Cách này chậm phát hiện worker bị kill đột ngột (bản ghi worker trong Redis còn tới khi hết hạn), nên chỉ dùng để biết worker đã khởi động.
 
 ## 10. Bảo mật và quyền riêng tư
@@ -672,7 +687,7 @@ Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-str
 | R4 | Image backend không cài nhóm `embeddings` (sentence-transformers) nên không chạy được provider `local` trong Docker | **Đã xử lý (ERA-52):** target `worker` cài PyTorch và `.[embeddings]`, CI chạy smoke test với E5 thật (Mục 3.1, 8) | R4 ✓ |
 | R5 | Trích dẫn không mở được đoạn nguồn hoặc trỏ tới tài liệu đã xóa | **Đã xử lý (ERA-56 và ERA-52 Part B #131):** API đọc chunk có kiểm quyền; SourcesPanel đọc nội dung thật, bỏ nhánh 501 và hiển thị "This source is no longer available." khi 404, giữ metadata. Có unit test 404/503 và golden path yêu cầu 200 | R1 ✓, R4 ✓ |
 | R6 | Coverage không có gate nên có thể tụt dưới NFR-07 mà CI vẫn xanh | **Đã xử lý (ERA-71 #161):** `fail_under = 70`; CI kiểm unit + integration. Run `47157653502` đo 93,68%; mỗi commit phải có kết quả CI riêng | R4 ✓ |
-| R7 | Ingestion từng lưu `error` dạng `Tên lỗi: nội dung` từ nguyên văn exception (lộ đường dẫn file trên server, thông báo nội bộ của thư viện). Ingestion cũng chưa truyền `request_id` | **Đã xong phần thông báo lỗi (ERA-82):** worker chỉ lưu thông báo an toàn đã phân loại (Mục 4.1), có test. Còn mở: gửi `meta.request_id` khi upload để log ingestion nối được với request (Mục 4.3) | R1 + R2 |
+| R7 | Ingestion từng lưu `error` dạng `Tên lỗi: nội dung` từ nguyên văn exception (lộ đường dẫn file trên server, thông báo nội bộ của thư viện). Log ingestion chưa được liên kết với request upload | **Đã xử lý:** ERA-82 (#226) chuẩn hóa thông báo lỗi ingestion, không lưu nguyên văn exception. ERA-83A (#219) bổ sung truyền `request_id` từ upload API qua RQ metadata đến worker và reset context sau mỗi job. Job do reconciler enqueue không có `request_id` vì không gắn với HTTP request ban đầu (Mục 4.3, 4.5). | R1 + R2 |
 | R8 | Pipeline Sprint 2 chưa có `plan` và `extract`, nên câu hỏi phức tạp chỉ được truy xuất một lần với câu hỏi gốc | **Đã xử lý phần pipeline (ERA-63, ERA-64):** bật mặc định 5 bước `plan → retrieve → extract → write → verify_citations`; còn đo trước và sau bằng `eval/` (NFR-02) | R3 |
 | R9 | ADR-0007 đã Accepted nhưng bảng kết quả baseline vẫn ghi "Pending measurement", nên chưa có số liệu chứng minh hybrid tốt hơn dense hay BM25 đơn lẻ | **Sprint 3:** đo Source Hit@5 cho dense, BM25 và hybrid trên tập `eval/datasets/v0`, rồi cập nhật bảng trong ADR-0007 | R2 + R3 |
 | R10 | `research_jobs` chưa có `started_at`, `finished_at`, nên chưa đo được NFR-03 tách thời gian chờ và thời gian xử lý | **Đã xong (ERA-81):** migration `0003` thêm `started_at`, `finished_at` và `processing_ms` (thời gian worker cộng qua các attempt); worker, reconciler, cancel/retry ghi theo Mục 6.4; `ResearchOut` và `openapi.yaml` có 3 trường. Còn lại: frontend cập nhật type | R1 + R4 |
