@@ -290,6 +290,8 @@ def test_retrieve_applies_configured_evidence_limit(monkeypatch):
         lambda: SimpleNamespace(
             retrieval_rrf_k=60,
             research_max_evidence=2,
+            research_neighbor_after=0,
+            research_max_neighbor_chunks=0,
         ),
     )
 

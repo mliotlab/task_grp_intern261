@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rank_bm25 import BM25Okapi
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app.core.config import get_settings
 from app.db.session import get_sessionmaker
@@ -140,6 +140,91 @@ def _load_authorized_chunks(
             }
             for row in rows
         ]
+
+
+def load_neighbor_chunks(
+    targets: list[tuple[uuid.UUID, int]],
+    collection_id: uuid.UUID,
+    owner_id: uuid.UUID,
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Load authorized READY neighbor chunks by (document_id, ordinal) pairs (ERA-91)."""
+
+    if not isinstance(collection_id, uuid.UUID):
+        raise ValueError("Invalid collection_id.")
+
+    if not isinstance(owner_id, uuid.UUID):
+        raise ValueError("Invalid owner_id.")
+
+    unique_targets: list[tuple[uuid.UUID, int]] = []
+    seen_targets: set[tuple[uuid.UUID, int]] = set()
+    for doc_id, ordinal in targets:
+        if (
+            isinstance(doc_id, uuid.UUID)
+            and isinstance(ordinal, int)
+            and not isinstance(ordinal, bool)
+            and ordinal >= 0
+            and (doc_id, ordinal) not in seen_targets
+        ):
+            seen_targets.add((doc_id, ordinal))
+            unique_targets.append((doc_id, ordinal))
+
+    if not unique_targets:
+        return {}
+
+    pair_filters = or_(
+        *(
+            and_(Chunk.document_id == doc_id, Chunk.ordinal == ordinal)
+            for doc_id, ordinal in unique_targets
+        )
+    )
+
+    stmt = (
+        select(
+            Chunk.id.label("chunk_id"),
+            Document.id.label("document_id"),
+            Document.filename.label("filename"),
+            Chunk.ordinal.label("ordinal"),
+            Chunk.text.label("text"),
+            Chunk.page.label("page"),
+            Chunk.section.label("section"),
+        )
+        .join(
+            Document,
+            Chunk.document_id == Document.id,
+        )
+        .join(
+            Collection,
+            Document.collection_id == Collection.id,
+        )
+        .where(
+            Document.collection_id == collection_id,
+            Document.owner_id == owner_id,
+            Collection.owner_id == owner_id,
+            Document.status == DocumentStatus.READY,
+            pair_filters,
+        )
+        .order_by(Chunk.document_id, Chunk.ordinal, Chunk.id)
+    )
+
+    with get_sessionmaker()() as db:
+        rows = db.execute(stmt).all()
+
+    neighbors: dict[tuple[str, int], dict[str, Any]] = {}
+    for row in rows:
+        key = (str(row.document_id), int(row.ordinal))
+        neighbors.setdefault(
+            key,
+            {
+                "chunk_id": str(row.chunk_id),
+                "document_id": str(row.document_id),
+                "filename": row.filename,
+                "ordinal": int(row.ordinal),
+                "text": row.text,
+                "page": row.page,
+                "section": row.section,
+            },
+        )
+    return neighbors
 
 
 # ============================================================

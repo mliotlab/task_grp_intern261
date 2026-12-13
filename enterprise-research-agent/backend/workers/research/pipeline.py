@@ -23,7 +23,7 @@ from workers.research.citations import (
     normalize_and_validate_citations,
     to_llm_evidence,
 )
-from workers.research.hybrid_retrieval import retrieve_hybrid_many
+from workers.research.hybrid_retrieval import load_neighbor_chunks, retrieve_hybrid_many
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ class Evidence:
     # Ranking across all sub-questions.
     global_rank: int = 0
     global_rrf_score: float = 0.0
+    ordinal: int | None = None
 
 
 @dataclass
@@ -125,6 +126,12 @@ def _aggregate_evidence(
             contribution = 1.0 / (rrf_k + match.rank)
 
             existing = evidence_by_chunk.get(chunk_id)
+            raw_ordinal = result.get("ordinal")
+            ordinal = (
+                raw_ordinal
+                if isinstance(raw_ordinal, int) and not isinstance(raw_ordinal, bool)
+                else None
+            )
 
             if existing is None:
                 evidence_by_chunk[chunk_id] = Evidence(
@@ -138,6 +145,7 @@ def _aggregate_evidence(
                     rrf_score=match.rrf_score,
                     query_matches=[match],
                     global_rrf_score=contribution,
+                    ordinal=ordinal,
                 )
                 continue
 
@@ -148,6 +156,12 @@ def _aggregate_evidence(
                 or existing.text != result["text"]
                 or existing.page != result.get("page")
                 or existing.section != result.get("section")
+            ):
+                raise ValueError(f"Inconsistent metadata for chunk {chunk_id}.")
+            if existing.ordinal is None and ordinal is not None:
+                existing.ordinal = ordinal
+            elif (
+                existing.ordinal is not None and ordinal is not None and existing.ordinal != ordinal
             ):
                 raise ValueError(f"Inconsistent metadata for chunk {chunk_id}.")
 
@@ -220,6 +234,102 @@ def _limit_evidence(
     )
 
 
+def _expand_neighbor_evidence(
+    selected: list[Evidence],
+    collection_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    neighbor_after: int,
+    max_neighbor_chunks: int,
+) -> list[Evidence]:
+    """Pull consecutive neighbor chunks (ordinal + offset) after prioritized hits (ERA-91)."""
+
+    if not selected or neighbor_after <= 0 or max_neighbor_chunks <= 0:
+        return list(selected)
+
+    top1_parents = sorted(
+        (item for item in selected if any(match.rank == 1 for match in item.query_matches)),
+        key=lambda item: item.global_rank,
+    )
+    top1_ids = {item.chunk_id for item in top1_parents}
+    other_parents = sorted(
+        (item for item in selected if item.chunk_id not in top1_ids),
+        key=lambda item: item.global_rank,
+    )
+    prioritized_parents = [*top1_parents, *other_parents]
+
+    existing_chunk_ids = {item.chunk_id for item in selected}
+    existing_doc_ordinals = {
+        (item.document_id, item.ordinal) for item in selected if item.ordinal is not None
+    }
+
+    candidate_targets: list[tuple[uuid.UUID, int]] = []
+    for parent in prioritized_parents:
+        if parent.ordinal is None:
+            continue
+        try:
+            doc_uuid = uuid.UUID(parent.document_id)
+        except ValueError:
+            continue
+        for offset in range(1, neighbor_after + 1):
+            target_ordinal = parent.ordinal + offset
+            if (parent.document_id, target_ordinal) not in existing_doc_ordinals:
+                candidate_targets.append((doc_uuid, target_ordinal))
+
+    if not candidate_targets:
+        return list(selected)
+
+    fetched = load_neighbor_chunks(
+        targets=candidate_targets,
+        collection_id=collection_id,
+        owner_id=owner_id,
+    )
+    if not fetched:
+        return list(selected)
+
+    seen_chunk_ids = set(existing_chunk_ids)
+    neighbors_by_parent: dict[str, list[Evidence]] = {}
+    added = 0
+
+    for parent in prioritized_parents:
+        if added >= max_neighbor_chunks:
+            break
+        if parent.ordinal is None:
+            continue
+        for offset in range(1, neighbor_after + 1):
+            if added >= max_neighbor_chunks:
+                break
+            chunk = fetched.get((parent.document_id, parent.ordinal + offset))
+            if chunk is None:
+                continue
+            chunk_id = chunk["chunk_id"]
+            if chunk_id in seen_chunk_ids or not str(chunk.get("text", "")).strip():
+                continue
+            seen_chunk_ids.add(chunk_id)
+            added += 1
+            neighbors_by_parent.setdefault(parent.chunk_id, []).append(
+                Evidence(
+                    sub_question=parent.sub_question,
+                    chunk_id=chunk_id,
+                    document_id=chunk["document_id"],
+                    filename=chunk["filename"],
+                    text=chunk["text"],
+                    page=chunk.get("page"),
+                    section=chunk.get("section"),
+                    rrf_score=0.0,
+                    query_matches=[],
+                    global_rank=0,
+                    global_rrf_score=0.0,
+                    ordinal=chunk.get("ordinal"),
+                )
+            )
+
+    expanded: list[Evidence] = []
+    for item in selected:
+        expanded.append(item)
+        expanded.extend(neighbors_by_parent.get(item.chunk_id, ()))
+    return expanded
+
+
 # ============================================================
 # Step 1: Plan
 # ============================================================
@@ -286,9 +396,18 @@ def retrieve(state: ResearchState) -> ResearchState:
     )
 
     # 4. Limit evidence while preserving sub-question coverage.
-    state.evidence = _limit_evidence(
+    selected_evidence = _limit_evidence(
         evidence=aggregated_evidence,
         max_evidence=settings.research_max_evidence,
+    )
+
+    # 5. Expand consecutive neighbor chunks after top hits (ERA-91).
+    state.evidence = _expand_neighbor_evidence(
+        selected=selected_evidence,
+        collection_id=state.collection_id,
+        owner_id=state.owner_id,
+        neighbor_after=settings.research_neighbor_after,
+        max_neighbor_chunks=settings.research_max_neighbor_chunks,
     )
 
     return state
