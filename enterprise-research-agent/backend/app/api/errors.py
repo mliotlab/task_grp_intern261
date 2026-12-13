@@ -52,6 +52,10 @@ _EXAMPLES: dict[int, tuple[str, str]] = {
         "Too many requests from this client or account in the current minute",
         "Too many requests, try again later",
     ),
+    503: (
+        "Operational metrics endpoint is not configured",
+        "Ops metrics are not configured",
+    ),
 }
 
 

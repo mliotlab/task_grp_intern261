@@ -44,7 +44,9 @@ PROTECTED_ROUTES = [
     ("POST", "/v1/research/{job_id}/cancel"),
     ("POST", "/v1/research/{job_id}/retry"),
 ]
-
+OPS_ROUTES = {
+    ("GET", "/v1/ops/metrics"),
+}
 OWN = "test_ownership.py::test_user_cannot_reach_another_users_data"
 CROSS_USER_EVIDENCE = {
     (
@@ -147,11 +149,26 @@ def _uploads(api: SimpleNamespace) -> list[Path]:
 
 
 def test_protected_route_list_matches_openapi() -> None:
-    secured, public = set(), set()
+    bearer_secured = set()
+    api_key_secured = set()
+    public = set()
+
     for path, operations in app.openapi()["paths"].items():
         for method, operation in operations.items():
-            (secured if operation.get("security") else public).add((method.upper(), path))
-    assert secured == set(PROTECTED_ROUTES)
+            security = operation.get("security", [])
+            schemes = {scheme for requirement in security for scheme in requirement}
+
+            route = (method.upper(), path)
+
+            if "HTTPBearer" in schemes:
+                bearer_secured.add(route)
+            elif "APIKeyHeader" in schemes:
+                api_key_secured.add(route)
+            else:
+                public.add(route)
+
+    assert bearer_secured == set(PROTECTED_ROUTES)
+    assert api_key_secured == OPS_ROUTES
     assert public == PUBLIC_ROUTES
 
 
