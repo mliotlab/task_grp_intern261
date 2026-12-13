@@ -1,0 +1,51 @@
+﻿sample_no,reviewer,question_id,occurrence_index,marker,marker_scope,filename,page,supported_strict_single,cross_lingual_issue,reviewer_notes,job_id,chunk_id
+1,R3-HoangNhan,q01,3,[1],single,NIST-SP-800-207.pdf,14,yes,no,,c7aee494-3013-4927-8425-38f16b9e4976,b5ae81f2-d1e4-4556-856a-382578cf3cab
+2,R3-HoangNhan,q01,5,[14],single,NIST-SP-800-207.pdf,18,yes,no,,c7aee494-3013-4927-8425-38f16b9e4976,217c2a4f-308f-4026-a3e5-5f5fd44c048a
+3,R3-HoangNhan,q01,6,[3],single,NIST-SP-800-162-upd2.pdf,25,yes,no,,c7aee494-3013-4927-8425-38f16b9e4976,95f1aac5-7319-4499-8bfa-bc2c936e61e8
+4,R3-HoangNhan,q01,8,[5],single,NIST-SP-800-207.pdf,19,yes,no,,c7aee494-3013-4927-8425-38f16b9e4976,631c5306-ba4f-4dff-8cec-4f10ff3c0adc
+5,R3-HoangNhan,q01,10,[12],single,NIST-SP-800-207.pdf,31,no,no,Strict 1-chunk: no (chunk [12] bi cat cut tai tu 'All' o cuoi trang 31; cau day du nam o chunk tiep theo).,c7aee494-3013-4927-8425-38f16b9e4976,4d188d62-af0d-4516-80d1-295661dd4070
+6,R3-HoangNhan,q01,11,[3],multi,NIST-SP-800-162-upd2.pdf,25,yes,no,,c7aee494-3013-4927-8425-38f16b9e4976,95f1aac5-7319-4499-8bfa-bc2c936e61e8
+7,R3-HoangNhan,q02,5,[14],multi,NIST-SP-800-207A.pdf,9,yes,no,,910fb2ac-9cfc-4dd8-9c77-e92aa19c8542,8c3bbd55-a1ac-4731-adb2-369ad37a7410
+8,R3-HoangNhan,q02,12,[13],single,NIST-SP-800-207A.pdf,21,yes,no,,910fb2ac-9cfc-4dd8-9c77-e92aa19c8542,170af1be-1cf1-486b-95bf-3aa547c3e97a
+9,R3-HoangNhan,q02,16,[5],multi,NIST-SP-800-207A.pdf,5,yes,no,,910fb2ac-9cfc-4dd8-9c77-e92aa19c8542,c0ba1d37-19fb-446c-a764-30889b2eeadb
+10,R3-HoangNhan,q02,18,[13],multi,NIST-SP-800-207A.pdf,21,no,no,"Strict 1-chunk: no (cum [6], [13], [14]; chunk [13] chi neu service mesh control plane/proxies, thieu API gateway/SPIFFE).",910fb2ac-9cfc-4dd8-9c77-e92aa19c8542,170af1be-1cf1-486b-95bf-3aa547c3e97a
+11,R3-HoangNhan,q03,1,[3],single,NIST-SP-800-218.pdf,13,yes,no,,609247e0-ec72-4aca-bc2a-e9fe280493d6,274d30c3-422e-48aa-9b89-4f659ace272b
+12,R3-HoangNhan,q03,2,[3],single,NIST-SP-800-218.pdf,13,yes,no,,609247e0-ec72-4aca-bc2a-e9fe280493d6,274d30c3-422e-48aa-9b89-4f659ace272b
+13,R3-HoangNhan,q03,4,[4],single,NIST-SP-800-218.pdf,13,yes,no,,609247e0-ec72-4aca-bc2a-e9fe280493d6,1de9216d-818c-4be7-ace4-d091b7dd0acc
+14,R3-HoangNhan,q04,2,[11],single,NIST-SP-800-218A.pdf,5,yes,no,,c4a9ddf5-38e9-4342-8fdd-2404a3c9743b,9e2c41c0-c660-4ea9-a9d1-dfdfda02145d
+15,R3-HoangNhan,q04,5,[8],single,NIST-SP-800-218A.pdf,20,yes,no,,c4a9ddf5-38e9-4342-8fdd-2404a3c9743b,f17b0e49-7ec5-42dc-bfd4-54daee2edb91
+16,R3-HoangNhan,q04,10,[10],multi,NIST-SP-800-218A.pdf,5,yes,no,,c4a9ddf5-38e9-4342-8fdd-2404a3c9743b,3636a783-192b-46f5-9a29-28a6d8735385
+17,R3-HoangNhan,q04,13,[9],multi,NIST-SP-800-218A.pdf,20,yes,no,,c4a9ddf5-38e9-4342-8fdd-2404a3c9743b,e7ca5901-647a-43cf-96da-4311730cc443
+18,R3-HoangNhan,q05,5,[6],single,NIST-SP-800-61r3.pdf,11,yes,no,,c78822c7-4ae8-4a1a-8bb7-ec84f707b0a2,36d5a131-b259-49a9-8f1d-ea216d463bb6
+19,R3-HoangNhan,q05,6,[14],single,NIST-SP-800-61r3.pdf,12,yes,no,,c78822c7-4ae8-4a1a-8bb7-ec84f707b0a2,67aa3033-0255-4424-ba4e-e7d3dd637b9e
+20,R3-HoangNhan,q05,9,[8],single,NIST-SP-800-61r3.pdf,5,yes,no,,c78822c7-4ae8-4a1a-8bb7-ec84f707b0a2,34397685-4b42-4ab8-84ba-859597350604
+21,R3-HoangNhan,q06,6,[8],single,NIST-SP-800-30r1.pdf,94,yes,no,,2fb98143-098c-4ad1-8d1b-1567dc6322ba,4d263bd1-37ae-4a75-aaf6-81e1975dfca1
+22,R3-HoangNhan,q06,19,[6],single,NIST-SP-800-30r1.pdf,47,yes,no,,2fb98143-098c-4ad1-8d1b-1567dc6322ba,e8dc7c6d-5216-49da-88f0-8e72db6ceeb3
+23,R3-HoangNhan,q07,10,[14],multi,NIST-SP-800-190.pdf,26,yes,no,,89ff486b-617a-44b2-b229-d56014f1ad39,b5f3402d-27f5-4f2a-be74-30628a894e7c
+24,R3-HoangNhan,q07,13,[3],multi,NIST-SP-800-190.pdf,10,yes,no,,89ff486b-617a-44b2-b229-d56014f1ad39,6b03bdd6-7b69-4c66-9c9c-b1171acfa379
+25,R3-HoangNhan,q09,3,[4],multi,NIST-SP-800-204A.pdf,10,no,no,"Strict 1-chunk: no (cum [3], [4]; chunk [4] neu trung gian giao tiep nhung thieu y lop ha tang chuyen dung toan bo bao mat o [3]).",3d752731-cbe3-4bdb-88ad-736f3067a8a9,d1e77f51-a1ab-46ba-be32-70518356fa96
+26,R3-HoangNhan,q09,13,[7],multi,NIST-SP-800-204B.pdf,22,no,no,"Strict 1-chunk: no (cum [1], [3], [7], [8], [9]; chunk [7] chi neu sidecar PEP va metrics/logs, thieu ma hoa va dinh danh).",3d752731-cbe3-4bdb-88ad-736f3067a8a9,9d41b990-5344-42da-b902-0cee3982d713
+27,R3-HoangNhan,q12,7,[20],single,NIST-SP-800-204B.pdf,16,yes,no,,a0052c27-e430-49fa-9188-04060c6ff83e,d9f4f9eb-961f-4407-9204-cede4736698b
+28,R3-HoangNhan,q14,2,[5],single,NIST-SP-800-207.pdf,13,yes,no,,c972d33c-5b77-4d31-9cf3-a557f24e6acf,d15b3a44-f106-4152-92b7-580200bc9960
+29,R3-HoangNhan,q14,8,[20],single,NIST-SP-800-207.pdf,14,yes,no,,c972d33c-5b77-4d31-9cf3-a557f24e6acf,b5ae81f2-d1e4-4556-856a-382578cf3cab
+30,R3-HoangNhan,q14,9,[19],single,NIST-SP-800-204A.pdf,4,yes,no,,c972d33c-5b77-4d31-9cf3-a557f24e6acf,74f452ad-70c9-41cd-b60d-20b48c20ccaf
+31,R3-HoangNhan,q16,10,[5],single,NIST-SP-800-82r3.pdf,73,yes,no,,fa92c049-98e9-4a8f-8f90-4d390e488034,b48f58aa-81a3-41d9-b6b9-6cd1d4dff565
+32,R3-HoangNhan,q18,7,[1],single,NIST-SP-800-162-upd2.pdf,17,yes,no,,a5e89493-104c-417d-bad9-803d41833aae,47aa0a6a-88d4-4ea6-b4ff-6bba7d96399f
+33,R3-HoangNhan,q18,8,[1],multi,NIST-SP-800-162-upd2.pdf,17,yes,no,,a5e89493-104c-417d-bad9-803d41833aae,47aa0a6a-88d4-4ea6-b4ff-6bba7d96399f
+34,R3-HoangNhan,q19,1,[18],single,NIST-SP-800-137.pdf,52,yes,no,,92780342-63d0-46d0-b5a8-04542f7d780e,71ebe14c-a1e9-455f-b563-90bd865f9bbf
+35,R3-HoangNhan,q19,4,[18],single,NIST-SP-800-137.pdf,52,yes,no,,92780342-63d0-46d0-b5a8-04542f7d780e,71ebe14c-a1e9-455f-b563-90bd865f9bbf
+36,R3-HoangNhan,q19,6,[18],single,NIST-SP-800-137.pdf,52,yes,no,,92780342-63d0-46d0-b5a8-04542f7d780e,71ebe14c-a1e9-455f-b563-90bd865f9bbf
+37,R3-HoangNhan,q21,10,[16],single,NIST-SP-800-94.pdf,19,yes,no,,32f19e0c-0b45-48d3-b51a-0e3b9d503287,91dfbb22-81f1-4ab4-889b-c1e5ea77e0ac
+38,R3-HoangNhan,q21,14,[14],multi,NIST-SP-800-94.pdf,18,no,no,"Strict 1-chunk: no (cum [3], [8], [14], [16]; chunk [14] chi mo ta Signature-Based Detection, khong gom 2 phuong phap con lai).",32f19e0c-0b45-48d3-b51a-0e3b9d503287,7e997f02-5ef1-465d-a62a-547d43007b6a
+39,R3-HoangNhan,q22,8,[12],single,NIST-SP-800-150.pdf,12,yes,no,,b53cf715-19bb-44de-abd8-ffbf88a52e31,e221612d-fd66-4a06-b80a-878f506dd425
+40,R3-HoangNhan,q22,9,[13],single,NIST-SP-800-150.pdf,12,yes,no,,b53cf715-19bb-44de-abd8-ffbf88a52e31,dd49eba6-c839-453c-b027-6d19583146a3
+41,R3-HoangNhan,q22,12,[13],multi,NIST-SP-800-150.pdf,12,no,no,"Strict 1-chunk: no (cum [12], [13]; chunk [13] chi neu Greater Defensive Agility, khong neu 5 loai threat info hay Knowledge Maturation).",b53cf715-19bb-44de-abd8-ffbf88a52e31,dd49eba6-c839-453c-b027-6d19583146a3
+42,R3-HoangNhan,q24,5,[13],single,NIST-SP-800-137.pdf,10,yes,no,,fdf38319-4855-4c84-8017-c1770eb3e750,a7c41cf6-a2d0-4453-90d5-6749474c0113
+43,R3-HoangNhan,q24,8,[18],single,NIST-SP-800-39.pdf,13,yes,no,,fdf38319-4855-4c84-8017-c1770eb3e750,c67ece19-18d9-43d5-b723-890f24198dee
+44,R3-HoangNhan,q26,8,[14],single,NIST-SP-800-204B.pdf,35,yes,no,,dc06cc93-d8a9-480e-bf77-5468c8df638e,3cf71925-bc84-4635-b971-cfe96dde02b9
+45,R3-HoangNhan,q26,15,[14],multi,NIST-SP-800-204B.pdf,35,no,no,"Strict 1-chunk: no (cum [1], [4], [6], [14]; chunk [14] neu linh hoat/mo rong ABAC, khong neu y khong the bo qua).",dc06cc93-d8a9-480e-bf77-5468c8df638e,3cf71925-bc84-4635-b971-cfe96dde02b9
+46,R3-HoangNhan,q27,3,[19],single,NIST-SP-800-204D.pdf,19,yes,no,,e942176e-950e-4594-b547-e7e5e950350a,7df67558-f679-48da-9e2c-49e8841eb394
+47,R3-HoangNhan,q27,8,[11],single,NIST-SP-800-204D.pdf,27,yes,no,,e942176e-950e-4594-b547-e7e5e950350a,6744406c-5e05-4fa3-b7fb-15bffd007be0
+48,R3-HoangNhan,q28,2,[8],multi,NIST-SP-800-161r1-upd1.pdf,28,no,no,"Strict 1-chunk: no (cum [1], [8]; chunk [8] chi mo ta SP 800-53r5, khong gom vai tro cua SP 800-53B).",cd0aae65-7c6e-4418-ae5a-dc87737a665b,628349bd-c5f1-4465-8b8d-efc716fdf4b0
+49,R3-HoangNhan,q28,10,[8],multi,NIST-SP-800-161r1-upd1.pdf,28,yes,no,,cd0aae65-7c6e-4418-ae5a-dc87737a665b,628349bd-c5f1-4465-8b8d-efc716fdf4b0
+50,R3-HoangNhan,q28,12,[9],multi,NIST-SP-800-161r1-upd1.pdf,29,no,no,"Strict 1-chunk: no (cum [5], [9]; chunk [9] neu control baselines theo impact level nhung y diem khoi dau lua chon nam o [5]).",cd0aae65-7c6e-4418-ae5a-dc87737a665b,59504caa-3d85-4cb9-887a-0cc8d8f873a4
