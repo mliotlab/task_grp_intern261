@@ -22,8 +22,12 @@ class Settings(BaseSettings):
 
     # Auth (FR-01, NFR-05)
     jwt_secret: SecretStr = SecretStr("change-me")
-    jwt_algorithm: str = "HS256"
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     jwt_expire_minutes: int = 60
+
+    rate_limit_enabled: bool = True
+    rate_limit_auth_per_minute: int = Field(default=10, ge=1)
+    rate_limit_write_per_minute: int = Field(default=60, ge=1)
 
     # Uploads (FR-02)
     upload_dir: Path = Path("var/uploads")
@@ -58,6 +62,13 @@ class Settings(BaseSettings):
     chunk_overlap: int = 150
 
     @model_validator(mode="after")
+    def _check_jwt_secret(self) -> Settings:
+        secret = self.jwt_secret.get_secret_value()
+        if self.app_env == "prod" and (len(secret.encode()) < 32 or "change-me" in secret.lower()):
+            raise ValueError("JWT_SECRET must be a random value of at least 32 bytes in prod")
+        return self
+
+    @model_validator(mode="after")
     def _check_chunk_params(self) -> Settings:
         if self.chunk_size <= 0:
             raise ValueError("CHUNK_SIZE must be > 0")
@@ -70,9 +81,9 @@ class Settings(BaseSettings):
     retrieval_candidate_k: int = Field(default=20, gt=0)
     retrieval_rrf_k: int = Field(default=60, gt=0)
 
-    # Stage-2 Cross-Encoder Reranker (ADR-0011, ERA-90; enabled by default in code & CUDA,
-    # disabled via RERANKER_ENABLED=false on CPU-only Compose/CI hosts).
-    reranker_enabled: bool = True
+    # Stage-2 Cross-Encoder Reranker (ADR-0011, ERA-90): disabled by default on CPU/CI,
+    # enabled via docker-compose.cuda.yml (or RERANKER_ENABLED=true in .env) on GPU hosts.
+    reranker_enabled: bool = False
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
 
     # Limit Evidence (ERA-61, raised from 10 to 15 in ERA-90)

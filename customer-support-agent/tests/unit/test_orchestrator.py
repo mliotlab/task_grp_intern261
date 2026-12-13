@@ -13,7 +13,7 @@ from support_agent.orchestrator import ORDER_TOOL, AgentOrchestrator
 from support_agent.retrieval.retriever import RetrievedChunk
 from support_agent.schemas import ChatRequest
 from support_agent.tools.order_status import GetOrderStatusArgs
-from support_agent.tools.registry import Tool, ToolRegistry
+from support_agent.tools.registry import Tool, ToolError, ToolRegistry
 
 ORDER_ARGS = {"order_id": "SX-000001", "email": "customer001@example.com"}
 ORDER_QUESTION = "What is the status of order SX-000001? Email: customer001@example.com."
@@ -158,5 +158,10 @@ def test_provider_error_returns_safe_response(monkeypatch: pytest.MonkeyPatch) -
     assert "internal detail" not in response.model_dump_json()
 
 
-@pytest.mark.skip(reason="TODO(FR-06): enable when handoff rules are implemented")
-def test_handoff_when_customer_asks_for_human() -> None: ...
+def test_handoff_backend_unavailable_does_not_claim_success() -> None:
+    orch = _orchestrator(MockLLM())
+    orch.ticket_gateway = Mock(execute=Mock(side_effect=ToolError("backend not ready")))
+    response = _ask(orch, "I want to talk to a real person")
+    assert not response.handoff and response.ticket_id is None
+    assert response.actions[0].tool == "handoff_to_human"
+    assert not response.actions[0].ok

@@ -177,10 +177,27 @@ def test_retrieve_hybrid_many_respects_reranker_enabled_flag(monkeypatch, enable
         assert len(results[0]) == 1
 
 
-def test_settings_enables_reranker_by_default(monkeypatch):
+def test_rerank_candidates_falls_back_to_rrf_order_on_error(monkeypatch, caplog):
+    def boom():
+        raise RuntimeError("CUDA OOM")
+
+    monkeypatch.setattr(reranker, "_load_cross_encoder", boom)
+    candidates = [
+        _candidate("c1", "first", rank=1),
+        _candidate("c2", "second", rank=2),
+        _candidate("c3", "third", rank=3),
+    ]
+    with caplog.at_level("WARNING"):
+        result = reranker.rerank_candidates("q", candidates, top_k=2)
+
+    assert [item["chunk_id"] for item in result] == ["c1", "c2"]
+    assert "falling back to RRF order" in caplog.text
+
+
+def test_settings_disables_reranker_by_default(monkeypatch):
     from app.core.config import Settings
 
     monkeypatch.delenv("RERANKER_ENABLED", raising=False)
     settings = Settings(_env_file=None)
-    assert settings.reranker_enabled is True
+    assert settings.reranker_enabled is False
     assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"

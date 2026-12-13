@@ -402,14 +402,12 @@ def retrieve(state: ResearchState) -> ResearchState:
     )
 
     # 5. Expand consecutive neighbor chunks after top hits (ERA-91).
-    neighbor_after = int(getattr(settings, "research_neighbor_after", 0))
-    max_neighbor_chunks = int(getattr(settings, "research_max_neighbor_chunks", 0))
     state.evidence = _expand_neighbor_evidence(
         selected=selected_evidence,
         collection_id=state.collection_id,
         owner_id=state.owner_id,
-        neighbor_after=neighbor_after,
-        max_neighbor_chunks=max_neighbor_chunks,
+        neighbor_after=settings.research_neighbor_after,
+        max_neighbor_chunks=settings.research_max_neighbor_chunks,
     )
 
     return state
