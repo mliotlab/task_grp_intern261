@@ -42,6 +42,7 @@ def mock_settings(
         retrieval_top_k=top_k,
         retrieval_candidate_k=candidate_k,
         retrieval_rrf_k=rrf_k,
+        reranker_enabled=False,
     )
 
     monkeypatch.setattr(

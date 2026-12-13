@@ -326,3 +326,13 @@ def test_settings_rejects_research_max_evidence_below_five():
     # Tối thiểu 5 slot để không xung đột với tối đa 5 câu hỏi con của bước plan.
     with pytest.raises(ValidationError):
         Settings(research_max_evidence=4, _env_file=None)
+
+
+def test_default_research_max_evidence_and_retrieval_top_k(monkeypatch):
+    monkeypatch.delenv("RESEARCH_MAX_EVIDENCE", raising=False)
+    monkeypatch.delenv("RETRIEVAL_TOP_K", raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.research_max_evidence == 15
+    assert settings.retrieval_top_k == 5
