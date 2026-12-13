@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import io
+import json
+import logging
 import math
 import secrets
 import uuid
@@ -26,6 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import app.api.v1.documents as documents_router
 from app.core.config import get_settings
+from app.core.logging import JsonFormatter, job_id_var, request_id_var
 from app.models import Chunk, Document, DocumentStatus
 from app.models.document import EMBEDDING_DIM
 from workers.ingestion import tasks
@@ -510,3 +514,159 @@ def test_docx_ingestion_persists_chunks_with_sections(
         assert marker in architecture_text
         assert "ARCHITECTURE" in architecture_text
         assert "INTRODUCTION" not in architecture_text
+
+
+def test_upload_request_id_reaches_worker_logs_and_context_resets_between_jobs(
+    db_client: Any,
+    ingestion_factory: sessionmaker[Session],
+    ingestion_upload_dir: Path,
+    ingestion_redis: tuple[Any, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify request ID propagation, JSON logs, and context cleanup across RQ jobs."""
+    connection, used_job_ids = ingestion_redis
+
+    def fake_embed_chunks(texts: list[str]) -> list[list[float]]:
+        return [[float(index + 1) / 1000.0] * EMBEDDING_DIM for index, _ in enumerate(texts)]
+
+    monkeypatch.setattr(tasks, "embed_chunks", fake_embed_chunks)
+
+    headers = _register_and_login(db_client)
+    run_id = uuid.uuid4().hex[:12]
+
+    collection_response = db_client.post(
+        "/v1/collections",
+        headers=headers,
+        json={"name": f"ERA-83A request tracing {run_id}"},
+    )
+    assert collection_response.status_code == 201, collection_response.text
+    collection_id = collection_response.json()["id"]
+
+    request_ids = [
+        "era-83a-request-first",
+        "era-83a-request-second",
+    ]
+    document_ids: list[str] = []
+
+    for index, request_id in enumerate(request_ids):
+        response = db_client.post(
+            f"/v1/collections/{collection_id}/documents",
+            headers={
+                **headers,
+                "X-Request-ID": request_id,
+            },
+            files={
+                "file": (
+                    f"era-83a-{run_id}-{index}.pdf",
+                    _make_pdf(f"ERA-83A-{run_id}-{index}"),
+                    "application/pdf",
+                )
+            },
+        )
+
+        assert response.status_code == 202, response.text
+        assert response.headers["X-Request-ID"] == request_id
+
+        document_id = response.json()["id"]
+        document_ids.append(document_id)
+        used_job_ids.append(document_id)
+
+        job = Job.fetch(document_id, connection=connection)
+
+        assert job.origin == "ingestion"
+        assert job.args == (document_id,)
+        assert job.meta["request_id"] == request_id
+
+    # The second job intentionally has no request_id.
+    # It must not inherit the first job's context.
+    second_job = Job.fetch(document_ids[1], connection=connection)
+    second_job.meta = {}
+    second_job.save_meta()
+
+    assert Job.fetch(document_ids[1], connection=connection).meta == {}
+
+    assert request_id_var.get() is None
+    assert job_id_var.get() is None
+
+    # Observe context immediately after each real ingestion entrypoint returns.
+    original_process_document = tasks.process_document
+    context_after_jobs: dict[str, tuple[str | None, str | None]] = {}
+
+    def observe_context_after_job(
+        document_id: str,
+        timings: dict[str, float] | None = None,
+    ) -> None:
+        try:
+            original_process_document(document_id, timings)
+        finally:
+            if document_id in document_ids:
+                context_after_jobs[document_id] = (
+                    request_id_var.get(),
+                    job_id_var.get(),
+                )
+
+    monkeypatch.setattr(tasks, "process_document", observe_context_after_job)
+
+    # Capture actual worker JSON logs using the production formatter.
+    log_stream = io.StringIO()
+    json_handler = logging.StreamHandler(log_stream)
+    json_handler.setFormatter(JsonFormatter())
+
+    root_logger = logging.getLogger()
+    previous_level = root_logger.level
+    root_logger.setLevel(logging.INFO)
+    root_logger.addHandler(json_handler)
+
+    try:
+        queue = Queue("ingestion", connection=connection)
+        worker = SimpleWorker([queue], connection=connection)
+        worker.death_penalty_class = TimerDeathPenalty
+        worker.work(burst=True, logging_level="INFO")
+        json_handler.flush()
+    finally:
+        root_logger.removeHandler(json_handler)
+        json_handler.close()
+        root_logger.setLevel(previous_level)
+
+    # Both RQ jobs must finish successfully.
+    for document_id in document_ids:
+        job = Job.fetch(document_id, connection=connection)
+        job_status = job.get_status(refresh=True)
+
+        assert getattr(job_status, "value", job_status) == "finished", job.exc_info
+
+        with ingestion_factory() as db:
+            document = db.get(Document, uuid.UUID(document_id))
+            assert document is not None
+            assert document.status == DocumentStatus.READY
+
+    # Context must be restored immediately after EACH job, not just after the worker exits.
+    assert context_after_jobs == {
+        document_ids[0]: (None, None),
+        document_ids[1]: (None, None),
+    }
+
+    assert request_id_var.get() is None
+    assert job_id_var.get() is None
+
+    events = [json.loads(line) for line in log_stream.getvalue().splitlines() if line.strip()]
+
+    task_events = [
+        event
+        for event in events
+        if event.get("logger") == tasks.__name__ and event.get("job_id") in document_ids
+    ]
+
+    expected_request_ids = {
+        document_ids[0]: request_ids[0],
+        document_ids[1]: None,
+    }
+
+    for document_id, expected_request_id in expected_request_ids.items():
+        document_events = [event for event in task_events if event["job_id"] == document_id]
+
+        assert document_events, f"No ingestion logs captured for {document_id}"
+
+        assert all(event["request_id"] == expected_request_id for event in document_events)
+
+        assert any(event["msg"] == "Document processing started" for event in document_events)
