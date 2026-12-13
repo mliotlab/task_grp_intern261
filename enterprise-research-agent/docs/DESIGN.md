@@ -1,8 +1,8 @@
 # Design Doc – Enterprise Research Agent
 
-**Version:** v1 (Sprint 2 – Walking Skeleton; cập nhật thiết kế ERA-61/63/64) · **Authors:** Nguyễn Huỳnh Gia Bảo · **Reviewer:** Trần Phan Đăng Khôi · **Last updated:** 04/12/2026
+**Version:** v1 (Sprint 2 – Walking Skeleton; cập nhật thiết kế ERA-61/63/64) · **Authors:** Nguyễn Huỳnh Gia Bảo · **Reviewer:** Trần Phan Đăng Khôi · **Last updated:** 13/12/2026
 
-**Thay đổi so với v0 (23/11/2026):** v1 mô tả hệ thống **đúng như code trên `main`** sau Sprint 2 và các cập nhật đã merge đầu Sprint 3. Những gì chưa triển khai được ghi rõ trạng thái và sprint dự kiến.
+**Thay đổi so với v0 (23/11/2026):** v1 mô tả kiến trúc và trạng thái triển khai đã có trên `main` sau Sprint 2 và các cập nhật đầu Sprint 3. Những thay đổi chưa merge được ghi rõ theo PR tương ứng, không xem là trạng thái hiện tại của `main`.
 
 - Q2 đã chốt theo ADR-0004: embedding mặc định `intfloat/multilingual-e5-small` chạy trong worker (Mục 3.1, 11).
 - Sprint 2 chỉ triển khai PDF ingestion. ERA-60A bổ sung Markdown ingestion: worker đọc Markdown, tách tài liệu theo heading và bảo toàn section metadata (Mục 4.1). API đã tiếp nhận DOCX từ S3-04, nhưng worker chưa hỗ trợ parsing DOCX; trước khi ERA-60B (#151) merge, document DOCX sẽ chuyển sang `failed`.
@@ -11,7 +11,7 @@
 - Sprint 2 triển khai PDF. Sprint 3, ERA-60A bổ sung Markdown ingestion bằng markdown-it, tách tài liệu theo heading và bảo toàn section metadata. Chi tiết tại Mục 4.1.
 - Research pipeline Sprint 2 chạy 3 bước `retrieve → write → verify_citations` theo ADR-0010, truy xuất hybrid (dense + BM25 + RRF) theo ADR-0007 (Mục 4.2).
 - Reconciler đã implement (ERA-55): giữ chỗ bằng `updated_at`, quét theo trang, chạy trong chu kỳ bảo trì của worker (Mục 4.5).
-- Data model thêm `documents.attempts` (migration `0002`) và chốt thêm `research_jobs.started_at`, `finished_at` cho NFR-03 (migration Sprint 3). ERD chuyển sang Mermaid để sửa cùng code (Mục 6).
+- Data model bổ sung `documents.attempts` (migration `0002`), `research_jobs.started_at`, `finished_at`, `processing_ms` (migration `0003`) và metrics ingestion `documents.processing_ms`, `documents.steps` (ERA-83B, migration `0004`, PR #221). ERD chuyển sang Mermaid để sửa cùng code (Mục 6).
 - Image backend tách 2 target `api` / `worker` (ERA-52). R4 đã đóng (Mục 9, 11).
 - Bảng kiểm thử ghi rõ các test đã có và các phần còn thiếu (Mục 8).
 ## 1. Tóm tắt
@@ -91,7 +91,7 @@ Ghi chú:
 | **API Service** | Xác thực JWT (tra user trong DB ở mỗi request), kiểm tra quyền sở hữu, CRUD, nhận file (kiểm tra loại, dung lượng, sha256), lưu file, tạo bản ghi và enqueue, trả trạng thái và báo cáo, sinh OpenAPI, gắn `X-Request-ID` | Không parse tài liệu, không embedding, không gọi LLM | `backend/app/` (`api/v1/`, `api/upload.py`, `core/`, `db/`, `models/`, `schemas/`) | R1 |
 | **Queue (Redis + RQ)** | Chuyển `id` từ API sang worker. Retry tối đa 2 lần với khoảng chờ 10 s, 30 s. Timeout job 600 s (`JOB_TIMEOUT_SECONDS`). Dùng DB id làm RQ job id, hàm được truyền bằng đường dẫn dạng chuỗi (`"workers.ingestion.tasks.process_document"`) để API không phải import code worker | Không phải nơi lưu trạng thái chính thức | `backend/workers/queue.py`, ADR-0002 | R1 |
 | **Reconciler** | Phục hồi job bị sót hoặc bị kẹt, chạy trong mỗi worker (Mục 4.5) | Không chạy research hay ingestion | `backend/workers/reconciler.py` | R1 |
-| **Worker – ingestion** (service `worker-ingestion`) | `process_document(document_id)`: nhận việc → parse PDF theo trang (PyMuPDF) hoặc Markdown theo heading (markdown-it, ERA-60A) → chia đoạn (mặc định `advanced`: tách đệ quy đoạn văn → dòng → câu → từ, 1000 ký tự, chồng lấn 150) → embedding theo lô → ghi `chunks` và `ready` trong một transaction, hoặc `failed`.  | Không kiểm tra quyền (API đã kiểm tra) | `backend/workers/ingestion/tasks.py`, `backend/workers/embedding.py` | R2 |
+| **Worker – ingestion** (service `worker-ingestion`) | `process_document(document_id)`: nhận việc → parse → chunk → embed → persist; ghi `chunks`, trạng thái document và metrics ingestion (`processing_ms`, `steps`) vào PostgreSQL khi attempt thành công hoặc thất bại | Không kiểm tra quyền (API đã kiểm tra) | `backend/workers/ingestion/tasks.py`, `backend/workers/embedding.py` | R2 |
 | **Worker – research** (service `worker-research`) | `run_research(job_id)`: nhận việc, chạy các bước pipeline, ghi tiến trình vào `research_jobs.steps` sau mỗi bước, lưu `report_markdown` và `citations` | Chỉ truy xuất trong bộ sưu tập của tác vụ và của đúng chủ sở hữu | `backend/workers/research/` (`tasks.py`, `pipeline.py`, `hybrid_retrieval.py`, `citations.py`), `backend/workers/llm/` | R3 |
 | **PostgreSQL + pgvector** | Lưu users, collections, documents, chunks + vector, research_jobs | Không lưu file gốc | `backend/app/models/`, `backend/migrations/` | R1 (schema), R2 (vector) |
 | **Volume uploads** | Lưu file gốc tại `storage_path` | Không public trực tiếp | volume `uploads` trong `docker-compose.yml` | R2 |
@@ -132,7 +132,7 @@ sequenceDiagram
         W->>DB: 1 transaction, chỉ khi vẫn processing và đúng attempt: xóa chunk cũ, INSERT chunks, status = ready
         opt Lỗi
             alt Lỗi tạm thời, còn lượt thử trong DB lẫn RQ
-                W->>DB: status = queued, error = lỗi của lần này
+                W->>DB: status = queued, error = thông báo lỗi an toàn của attempt này
                 W-)Q: Ném lỗi lại, RQ thử lại sau 10 s, rồi 30 s
             else Lỗi vĩnh viễn hoặc hết lượt thử
                 W->>DB: status = failed, error
@@ -145,6 +145,9 @@ sequenceDiagram
         end
     end
 ```
+
+**Metrics ingestion (ERA-83B):** Worker ghi nhận thời gian xử lý của bốn bước `parse`, `chunk`, `embed`, `persist`. Mỗi phần tử trong `documents.steps` có ba trường: `name`, `status` (`completed` hoặc `failed`) và `duration_ms` (mili-giây). Khi worker ghi nhận một attempt thành công hoặc thất bại, `documents.processing_ms` được cộng thêm thời gian xử lý của attempt đó; `documents.steps` được cập nhật bằng metrics của attempt hiện tại. Vì vậy, `processing_ms` tích lũy qua các lần retry, còn `steps` chỉ lưu kết quả của attempt gần nhất, không phải lịch sử tất cả attempts. Khi document đang `queued` chờ retry, metrics của lần lỗi gần nhất vẫn được giữ cho đến khi attempt tiếp theo ghi kết quả.
+
 **Kết quả benchmark ingestion (ERA-62):** Với PDF 100 trang và cấu hình embedding 384 chiều, chunk strategy `advanced` (chunk size 1000, overlap 150), Local E5 hoàn tất trong **34,1 giây**, đạt mục tiêu NFR-03 (≤ 120 giây). Gemini hoàn tất trong **304,6 giây**, không đạt mục tiêu; thời gian chờ application-level rate limiter 80 texts/phút là nguyên nhân chính. Vì vậy, trong hai provider đã đo, chỉ Local E5 đáp ứng mục tiêu ingestion PDF 100 trang với cấu hình hiện tại. Đây cũng là cơ sở thực nghiệm củng cố quyết định chọn Local làm mặc định trong [ADR-0004](adr/0004-embedding-model.md). Chi tiết môi trường, số liệu và giới hạn phép đo xem [README benchmark ERA-62](../eval/benchmarks/ingestion/README.md).
 **Chiến lược parsing theo định dạng:**
 
@@ -170,7 +173,7 @@ Ngưỡng 200 MiB được chọn để giữ nguyên giới hạn đã áp dụ
   **Giới hạn:** Parser hiện chỉ trích xuất nội dung trong paragraphs, chưa hỗ trợ nội dung trong table cells. Vì vậy, văn bản nằm trong bảng sẽ không được đưa vào quá trình chunking và retrieval. Tài liệu chỉ chứa nội dung trong bảng có thể bị đánh dấu `failed` do không tìm thấy văn bản để trích xuất.
 
 **Quy tắc retry (áp dụng cho cả 4.1 và 4.2):** cả hai worker dùng chung một cách làm.
-- **Nhận việc (claim):** khóa dòng (`SELECT … FOR UPDATE`), chỉ nhận bản ghi đang `queued`, tăng `attempts` rồi đặt `processing` / `running`. Bản ghi ở trạng thái khác bị bỏ qua, nên RQ hoặc reconciler gi#ao trùng cũng không chạy hai lần.
+- **Nhận việc (claim):** khóa dòng (`SELECT … FOR UPDATE`), chỉ nhận bản ghi đang `queued`, tăng `attempts` rồi đặt `processing` / `running`. Bản ghi ở trạng thái khác bị bỏ qua, nên RQ hoặc reconciler enqueue trùng cũng không chạy hai lần.
 - **Ngân sách thử:** tối đa `1 + JOB_MAX_RETRIES` = 3 lượt, đếm bằng `attempts` trong DB. Worker chỉ cho retry khi còn lượt trong DB **và** `rq.get_current_job().should_retry` đúng.
 - **Phân loại lỗi:** lỗi tạm thời (mạng, mất kết nối DB, timeout, 429 theo phút) thì đưa về `queued`, lưu lỗi lần đó vào `error`, rồi ném lỗi lại để RQ lên lịch thử lại. Lỗi vĩnh viễn ghi `failed` ngay. Với ingestion, lỗi vĩnh viễn là `FileNotFoundError`, `LookupError`, `ValueError` (ví dụ PDF không có chữ). Với research, lỗi vĩnh viễn gồm báo cáo sai cấu trúc hoặc không có trích dẫn hợp lệ, hết hạn mức Gemini theo ngày, mất quyền với bộ sưu tập.
 - **Ghi có điều kiện:** mọi lần ghi kết quả hoặc lỗi chỉ có hiệu lực khi bản ghi vẫn `processing` / `running` **và** `attempts` bằng lượt mà worker đã nhận. Một lượt cũ chạy chậm không thể ghi đè lượt mới, cũng không ghi đè trạng thái `cancelled`.
@@ -240,7 +243,7 @@ sequenceDiagram
         W->>DB: Chỉ khi vẫn running và đúng attempt: report_markdown, citations, status = succeeded
         opt Lỗi ở bất kỳ bước nào
             alt Lỗi tạm thời và còn lượt thử trong DB lẫn RQ
-                W->>DB: status = queued, error = lỗi của lần này
+                W->>DB: status = queued, error = thông báo lỗi an toàn của attempt này
                 W-)Q: Ném lỗi lại, RQ thử lại sau 10 s, rồi 30 s
             else Lỗi vĩnh viễn hoặc không còn lượt tự thử lại
                 W->>DB: status = failed, error
@@ -295,7 +298,7 @@ Bảng này là thỏa thuận giữa các module: **W** là module được ph�
 |---|---|---|---|
 | `users` | W (đăng ký) / R | – | – |
 | `collections` | W / R | – | R |
-| `documents` | W (tạo, xóa) / R | W (`status`, `attempts`, `error`) | R (lọc theo bộ sưu tập, lấy `filename` cho trích dẫn) |
+| `documents` | W (tạo, xóa) / R | W (`status`, `attempts`, `error`, `processing_ms`, `steps`) | R (lọc theo bộ sưu tập, lấy `filename` cho trích dẫn) |
 | File gốc (volume uploads) | W (lưu) | R | – |
 | `chunks` | R (`GET /v1/chunks/{id}`) | W | R (truy xuất dense và BM25) |
 | `research_jobs` | W (tạo) / R | – | W (`status`, `attempts`, `steps`, `report_markdown`, `citations`, `error`) |
@@ -335,7 +338,8 @@ enqueue(
 |---|---|---|
 | `documents.status` | `queued` · `processing` · `ready` · `failed` | Đúng 4 giá trị của FR-02. `failed` khi lỗi vĩnh viễn hoặc hết lượt thử (Mục 4.1) |
 | `research_jobs.status` | `queued` · `running` · `succeeded` · `failed` · `cancelled` | 4 giá trị của FR-04, thêm `cancelled` cho FR-10 (mentor đã đồng ý, Q1). Hủy là bất đồng bộ: worker dừng ở ranh giới bước kế tiếp. `failed` khi lỗi vĩnh viễn hoặc không còn lượt tự thử lại. Hủy và chạy lại qua API (FR-10, Mục 5) |
-| Trạng thái từng bước trong `steps` | `running` · `done` · `failed` | Mỗi bước có một phần tử, được thay khi bước đổi trạng thái. Worker lưu `failed` khi bước lỗi. Runner có báo `cancelled` nhưng worker không lưu, vì job đã bị hủy thì worker không được ghi gì nữa. `steps` có thể giữ lỗi lượt trước khi job đang `queued` chờ retry |
+| `research_jobs.steps` | `running` · `done` · `failed` | Mỗi bước có một phần tử, được cập nhật khi bước đổi trạng thái. Runner có thể báo `cancelled` nhưng worker không lưu trạng thái này vì job đã bị hủy thì worker không được ghi thêm. `steps` có thể giữ lỗi của lượt trước khi job đang `queued` chờ retry |
+| `documents.steps` | `completed` · `failed` | Mỗi phần tử đại diện cho một bước `parse`, `chunk`, `embed` hoặc `persist`, gồm `name`, `status`, `duration_ms`. Chỉ lưu metrics của attempt gần nhất; khi document đang `queued` chờ retry, metrics của lần lỗi gần nhất vẫn được giữ |
 
 ### 4.5 Phục hồi job (reconciler, NFR-04)
 
@@ -499,7 +503,7 @@ Báo cáo chứa marker `[n]`. Với PDF, `section` là `null` vì parser tách 
 
 ### 6.1 Database ERD
 
-ERD viết bằng Mermaid để sửa cùng PR với migration. Ảnh v0 [`diagrams/ERD.drawio.png`](diagrams/ERD.drawio.png) giữ lại để đối chiếu, chưa có cột `documents.attempts`.
+ERD viết bằng Mermaid để sửa cùng PR với migration. Ảnh v0 [`diagrams/ERD.drawio.png`](diagrams/ERD.drawio.png) giữ lại để đối chiếu; ERD hiện tại phản ánh các cột được bổ sung sau đó, gồm `documents.attempts`, `documents.processing_ms` và `documents.steps`.
 
 ```mermaid
 erDiagram
@@ -531,6 +535,8 @@ erDiagram
         string storage_path
         enum status
         int attempts
+        int processing_ms
+        json steps
         text error
     }
     CHUNKS {
@@ -567,7 +573,7 @@ Chi tiết cột (khớp `backend/app/models/`). Mọi bảng đều có `id` (u
 |---|---|---|
 | USERS | không | `email` (unique, ≤ 320), `password_hash` (bcrypt) |
 | COLLECTIONS | `owner_id` → users | `name` (≤ 200), `description` (≤ 1000, null được) |
-| DOCUMENTS | `owner_id` → users, `collection_id` → collections | `filename`, `content_type`, `size_bytes`, `sha256`, `storage_path`, `status` (queued/processing/ready/failed), `attempts` (số lượt worker đã nhận, migration `0002`), `error`; unique `(collection_id, sha256)` |
+| DOCUMENTS | `owner_id` → users, `collection_id` → collections | `filename`, `content_type`, `size_bytes`, `sha256`, `storage_path`, `status` (queued/processing/ready/failed), `attempts` (số lượt worker đã nhận, migration `0002`), `processing_ms` (thời gian worker xử lý, tính bằng ms, cộng dồn qua các attempts), `steps` (JSON chứa metrics của attempt gần nhất: `name`, `status`, `duration_ms`), `error`; unique `(collection_id, sha256)` |
 | `CHUNKS` | `document_id` → documents | `ordinal`, `text`, `page` (số trang PDF, bắt đầu từ 1; null với Markdown), `section` (heading hierarchy của Markdown; null khi không có heading hoặc với PDF), `embedding` vector(384) |
 | RESEARCH_JOBS | `owner_id` → users, `collection_id` → collections | `question`, `status` (queued/running/succeeded/failed/cancelled), `attempts`, `started_at`, `finished_at`, `processing_ms` (Mục 6.4), `steps` JSON, `report_markdown`, `citations` JSON, `error` |
 
@@ -603,7 +609,7 @@ Nhóm chọn lưu tiến trình (`steps`), báo cáo (`report_markdown`) và tr�
   - **Xóa dữ liệu:** lấy `storage_path` của các document, rồi xóa collection. CASCADE xóa documents, chunks và research_jobs của nó; trích dẫn cũ trỏ tới chunk đã xóa nhận 404 (Mục 6.3).
   - **Xóa file upload sau khi commit:** nếu transaction lỗi và rollback thì file vẫn còn, dữ liệu không mất. File đã mất sẵn hoặc xóa lỗi thì bỏ qua (`cleanup_file`), request vẫn trả 204.
   - **Job đang chạy hoặc còn trong hàng đợi:** worker ingestion không tìm thấy document thì ném `LookupError` (lỗi vĩnh viễn, không retry); worker research thấy job không còn thì dừng mà không ghi gì (Mục 4.2).
-- **Migration:** Alembic (`backend/migrations/`). `0001_initial_schema` bật extension `vector` và tạo 5 bảng trên. `0002_document_attempts` thêm `documents.attempts` (dòng cũ nhận giá trị 0). `0003_research_job_timing` thêm `started_at`, `finished_at` (dòng cũ để null) và `processing_ms` (dòng cũ nhận 0) cho `research_jobs`; downgrade chỉ bỏ 3 cột này. API chạy `alembic upgrade head` khi khởi động. Số chiều vector (384) phải khớp `EMBEDDING_DIM` và model embedding.
+- **Migration:** Alembic (`backend/migrations/`). `0001_initial_schema` bật extension `vector` và tạo 5 bảng trên. `0002_document_attempts` thêm `documents.attempts` (dòng cũ nhận giá trị 0). `0003_research_job_timing` thêm `started_at`, `finished_at` (dòng cũ để null) và `processing_ms` (dòng cũ nhận 0) cho `research_jobs`; downgrade bỏ 3 cột này. `0004_document_ingestion_metrics` (ERA-83B, PR #221) thêm `documents.processing_ms` (integer, NOT NULL, mặc định 0) và `documents.steps` (JSON, NOT NULL, mặc định `[]`). Các dòng document đã tồn tại nhận giá trị mặc định; migration bỏ server default sau khi thêm cột. Downgrade bỏ hai cột metrics ingestion. API chạy `alembic upgrade head` khi khởi động. Số chiều vector (384) phải khớp `EMBEDDING_DIM` và model embedding.
 - **Index vector:** chưa có. Theo ADR-0009, ở quy mô 50–100 tài liệu nhóm dùng tìm kiếm chính xác (quét tuần tự), vừa đủ nhanh vừa làm mốc so sánh cho đánh giá. Chỉ thêm index xấp xỉ (HNSW) khi đo thấy độ trễ truy xuất không đạt NFR-03.
 - **Mốc thời gian của research job (ERA-81, migration `0003`):** 3 cột `started_at`, `finished_at` (timestamptz, cho phép null) và `processing_ms` (int, mặc định 0). Không dùng `updated_at` để đo NFR-03 vì cột này đổi ở mọi lần ghi `steps`, và reconciler còn dùng nó để giữ chỗ (Mục 4.5). Dòng có từ trước migration để null/0, không suy ra từ `updated_at`.
   - `started_at`: worker ghi ở lần claim **đầu tiên**. Retry của RQ, reconciler đưa job về `queued` và chạy lại thủ công (FR-10) đều không ghi đè.
@@ -611,7 +617,10 @@ Nhóm chọn lưu tiến trình (`steps`), báo cáo (`report_markdown`) và tr�
   - `processing_ms`: mỗi attempt worker đo thời gian chạy của mình (đồng hồ monotonic, từ lúc claim) và cộng dồn vào cột này trong cùng câu lệnh ghi kết quả của attempt (`succeeded`, `failed` hoặc `queued` chờ retry). Attempt bị hủy, bị attempt mới thay thế hoặc worker chết giữa chừng **không được cộng**, vì worker không ghi gì sau khi dừng (Mục 4.2) và reconciler không biết attempt đó chạy bao lâu, nên giá trị này là cận dưới. Chạy lại thủ công giữ `processing_ms`.
   - Công thức cho NFR-03: chờ hàng đợi = `started_at − created_at`; tổng thời gian = `finished_at − created_at`; thời gian worker thực sự xử lý = `processing_ms`; `finished_at − started_at − processing_ms` xấp xỉ thời gian chờ giữa các lần retry RQ (10/30 s). Job đã chạy lại thủ công có `finished_at − created_at` gồm cả lúc nằm `failed` chờ người dùng, nên báo cáo NFR-03 chỉ tính job chưa retry thủ công (harness `eval/` không retry thủ công). Thời gian từng bước vẫn nằm trong `steps[].duration_ms`.
   - `ResearchOut` (`GET /v1/research`, `GET /v1/research/{job_id}`, `cancel`) trả cả 3 trường; `openapi.yaml` đổi theo.
-
+- **Metrics ingestion document (ERA-83B, migration `0004`):**
+  - `processing_ms`: tổng thời gian worker thực sự xử lý document, tính bằng mili-giây. Mỗi attempt được ghi nhận thành công hoặc thất bại sẽ cộng thời gian xử lý vào giá trị hiện tại. Thời gian chờ trong hàng đợi không được tính.
+  - `steps`: danh sách metrics của attempt gần nhất. Mỗi phần tử gồm `name` (`parse`, `chunk`, `embed`, `persist`), `status` (`completed` hoặc `failed`) và `duration_ms`. Khi attempt mới được ghi nhận, danh sách được thay bằng metrics của attempt mới, không giữ lịch sử các attempt trước.
+  - Worker ghi `processing_ms` và `steps` khi lưu kết quả thành công hoặc khi ghi nhận lỗi. Nếu worker chết đột ngột trước khi ghi kết quả, thời gian của attempt đó không được cộng vào `processing_ms`.
 ## 7. Phương án thay thế đã cân nhắc
 
 | Phương án | Lý do không chọn |
@@ -639,10 +648,11 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 | FR-10 | Hủy job `queued`/`running`; worker đang chạy không ghi đè `cancelled`. Retry job `failed` (kể cả đã hết lượt) chạy lại qua RQ thật. Hủy job đã kết thúc hoặc retry job không `failed` trả 409. Retry lặp hoặc đồng thời chỉ enqueue một lần. User khác nhận 404 | integration + frontend | Đã có (S3-03): `tests/integration/test_research_cancel_retry_api.py`, hai test `test_api_*` trong `test_research_worker.py`; ERA-69 job-control UI: `frontend/src/components/JobActions.test.tsx`, xác nhận hủy, ngăn POST trùng, retry/polling và refresh khi 404/409; chỉ hiện Worker time khi có finished_at |
 | NFR-01 | Lấy mẫu ≥ 50 trích dẫn theo từng lần xuất hiện trong report, chấm tay, mục tiêu ≥ 90% đúng | thủ công | ERA-66B2b xuất `citations.csv` gồm nhận định và đoạn nguồn để lấy mẫu. Kết quả chấm tay thuộc ERA-67. |
 | NFR-02 | 30 câu hỏi có ý chính tham chiếu, LLM-as-judge, 10 mẫu chấm tay, mục tiêu ≥ 70% | eval | ERA-66A thu report qua Research API và lưu checkpoint. ERA-66B1 chấm độ bao phủ bằng Judge, xác minh đoạn trích và hỗ trợ resume riêng cho pha chấm. `make eval` chạy mock offline, `make eval-live` gọi Research API và Judge thật. Kiểm thử trong `test_eval_runner.py`, `test_eval_judge.py` và `test_eval_harness_api.py`. Kết luận NFR-02 chờ đối chiếu thủ công ở ERA-67. |
-| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua log thời gian parse / chunk / embed của worker ingestion | performance | **Đã đo một phần (ERA-62):** benchmark ingestion PDF 100 trang: Local E5 **34,1 s (đạt ≤ 120 s)**; Gemini **304,6 s (không đạt)** với application-level limiter 80 texts/phút. Kết quả và cách tái lập: [README benchmark](../eval/benchmarks/ingestion/README.md). **Mốc thời gian research job (ERA-81):** `started_at`, `finished_at`, `processing_ms` đã ghi và có test (`test_research_worker.py`, `test_reconciler.py`, `test_research_cancel_retry_api.py`, `test_migrations.py`). ERA-72 thêm `backend/loadtest/api.py`: đo 3 GET đã đăng nhập; gate mỗi endpoint ≥20 mẫu, không lỗi và p95 ≤300 ms. JSON ghi số mẫu/lỗi/p95, môi trường và cấu hình; chưa có bằng chứng p95 backend thật. Research load tại `backend/loadtest/research.py` ghi tổng `finished_at − created_at`, queue wait và `processing_ms`; gate ≥20 job thành công, p95 ≤180 s và HTTP p95 ≤300 ms, không lỗi; từ chối report thiếu citation/thiếu 5 bước. Số đo backend thật vẫn cần đính kèm artifact; ingestion giữ benchmark ERA-62. **Lưu ý (ERA-64B):** luồng mặc định nay gọi LLM 3 lần tuần tự (mỗi lần timeout 45 s), nên p95 research job cần đo lại sau PR này |
+| NFR-03 | Locust cho p95 API. p95 thời gian tác vụ `finished_at − created_at`, tách riêng thời gian chờ hàng đợi và thời gian xử lý (Mục 6.4). Đo PDF 100 trang qua thời gian từng bước `parse`, `chunk`, `embed`, `persist`; kiểm tra metrics được lưu vào `documents.processing_ms` và `documents.steps[].duration_ms` (Mục 6.4). | performance | **Đã đo một phần (ERA-62):** benchmark ingestion PDF 100 trang: Local E5 **34,1 s (đạt ≤ 120 s)**; Gemini **304,6 s (không đạt)** với application-level limiter 80 texts/phút. Kết quả và cách tái lập: [README benchmark](../eval/benchmarks/ingestion/README.md). **Mốc thời gian research job (ERA-81):** `started_at`, `finished_at`, `processing_ms` đã ghi và có test (`test_research_worker.py`, `test_reconciler.py`, `test_research_cancel_retry_api.py`, `test_migrations.py`). ERA-72 thêm `backend/loadtest/api.py`: đo 3 GET đã đăng nhập; gate mỗi endpoint ≥20 mẫu, không lỗi và p95 ≤300 ms. JSON ghi số mẫu/lỗi/p95, môi trường và cấu hình; chưa có bằng chứng p95 backend thật. Research load tại `backend/loadtest/research.py` ghi tổng `finished_at − created_at`, queue wait và `processing_ms`; gate ≥20 job thành công, p95 ≤180 s và HTTP p95 ≤300 ms, không lỗi; từ chối report thiếu citation/thiếu 5 bước. Số đo backend thật vẫn cần đính kèm artifact; ingestion giữ benchmark ERA-62. **Lưu ý (ERA-64B):** luồng mặc định nay gọi LLM 3 lần tuần tự (mỗi lần timeout 45 s), nên p95 research job cần đo lại sau PR này. ERA-83B (PR #221, chưa merge tại mốc thống kê `main`): bổ sung persistence của `documents.processing_ms` (cộng dồn qua các attempts) và `documents.steps[].duration_ms` cho bốn bước parse/chunk/embed/persist. Kiểm thử trong `tests/integration/test_ingestion_retry.py` và `tests/integration/test_ingestion_smoke.py`. |
+ |
 | NFR-04 | Tải cùng file hai lần ra cùng `id`. Lỗi tạm thời 2 lần thì lần 3 thành công, lỗi lần 3 thì `failed`. Worker chết giữa tác vụ thì reconciler phục hồi | integration | Đã có: `test_reconciler.py` (gồm test với worker RQ thật), `test_ingestion_retry.py`, `test_research_worker.py`, test tải trùng trong `test_collections_documents_api.py` |
 | NFR-05 | Như FR-01, FR-07 và các kiểm tra file của FR-02. Mỗi route cần đăng nhập phải có test truy cập chéo (`test_every_protected_route_has_a_cross_user_test`) | integration | Đã có (xem các dòng trên). Bằng chứng NFR-04 và NFR-05 tổng hợp kèm kết quả chạy ở `eval/reports/ERA-68-reliability-authorization.md` (chạy lại bằng `make verify-nfr`), gồm retry qua RQ thật và phục hồi worker cho cả ingestion lẫn research. Rà soát bảo mật ERA-82 (rate limit, thông báo lỗi ingestion an toàn, cấu hình JWT khi prod, lọc `X-Request-ID`, CORS): `docs/SECURITY_CHECKLIST.md`, `test_rate_limit.py`, `test_ingestion_retry.py`, `test_security.py`, `test_health_and_contract.py` |
-| NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `steps` có `duration_ms` | integration | Đã có cho research: `test_research_worker.py`; ingestion: `test_ingestion_smoke.py` kiểm tra request ID đi từ upload qua RQ metadata đến worker JSON logs, đồng thời xác nhận context được reset sau mỗi job. Job do reconciler enqueue không có `request_id` (Mục 4.5). |
+| NFR-06 | Log của một tác vụ có `request_id` và `job_id`, được reset sau mỗi job. `research_jobs.steps` và `documents.steps` đều lưu `duration_ms` cho từng bước, với status theo đúng loại tác vụ. | integration | Đã có cho research: `test_research_worker.py`; ingestion: `test_ingestion_smoke.py` kiểm tra request ID đi từ upload qua RQ metadata đến worker JSON logs, đồng thời xác nhận context được reset sau mỗi job. Job do reconciler enqueue không có `request_id` (Mục 4.5). ERA-83B (PR #221, chưa merge): kiểm tra metrics ingestion được lưu khi attempt thành công, thất bại và retry qua `tests/integration/test_ingestion_smoke.py` và `tests/integration/test_ingestion_retry.py`. |
 | NFR-07 | CI kiểm ruff, test backend, OpenAPI, ESLint/tsc/Vitest/build và Conventional Commits | CI | ERA-71 coverage (#161): `fail_under = 70` trong pyproject; pytest-cov chặn dưới 70%. CI unit + integration ở run `47157653502` đạt 93,68% (số đo tại run đó; xác nhận lại mỗi commit). `make test` chỉ chạy unit nên coverage local có thể thấp hơn CI, nhưng cùng áp ngưỡng 70% |
 | NFR-08 | CI build image, `docker compose up --wait`, chạy smoke test đầu-cuối: đăng ký → tải PDF → `ready` (E5 thật trên CPU) → nghiên cứu (mock LLM) → báo cáo có trích dẫn | CI | Đã có (ERA-52): job `docker` trong `era-backend-ci.yml`, `scripts/smoke_stack.py` |
 
@@ -670,7 +680,7 @@ Bảng dưới đây ghi nhận trạng thái kiểm thử trên `main` tại ng
 - Đăng nhập sai email hay sai mật khẩu đều trả cùng một lỗi 401.
 - Mọi truy vấn lọc theo `owner_id`. Dữ liệu của người khác trả 404.
 - File: nhận PDF, DOCX, Markdown, tối đa 20 MB. API kiểm đuôi, MIME hợp với đuôi và nội dung thật. PDF: chữ ký `%PDF-`, mở thử, không mã hóa. DOCX: gói ZIP có phần Word, khai báo đúng loại tài liệu Word (file có macro bị từ chối). API kiểm tra cấu trúc và tổng dung lượng giải nén của các ZIP entries, từ chối file vượt quá **200 MiB** bằng HTTP 415. Ingestion worker tiếp tục kiểm tra tổng `file_size` của các ZIP entries và từ chối archive vượt cùng giới hạn trước khi gọi `python-docx`, nhằm hạn chế ZIP bomb. Cả hai sử dụng chung hằng số `MAX_DOCX_UNCOMPRESSED_BYTES` trong `backend/app/core/limits.py`, bảo đảm chính sách kiểm tra nhất quán giữa API và worker. Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
-Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
+ MIME `application/octet-stream` chỉ được chấp nhận cho DOCX và Markdown, vì nội dung luôn được kiểm sau đó. Tên file gốc được làm sạch (bỏ đường dẫn, ký tự điều khiển) trước khi lưu vào DB; file trên đĩa luôn mang tên `{document_id}` kèm đuôi `.pdf` / `.docx` / `.md` do hệ thống sinh, nên không thể ghi ra ngoài thư mục uploads.
 - Research worker kiểm lại quyền sở hữu collection trước khi truy xuất, không chỉ dựa vào kiểm tra ở API.
 - Chỉ dùng tài liệu công khai hoặc dữ liệu giả lập. Không commit `.env`.
 
@@ -709,10 +719,10 @@ Markdown: UTF-8, không có byte NUL, không rỗng. MIME `application/octet-str
 
 ## 12. Review data model
 
-Acceptance criteria của ERA-35: data model phải được cả nhóm review. Mỗi thành viên đọc Mục 3.2, 4, 6 rồi tick mục của mình trong checklist ở mô tả PR. So với v0, data model đã có thêm `documents.attempts`; v1 chốt thêm `research_jobs.started_at`, `finished_at` (Mục 6.4), nên lượt review này quyết luôn 2 cột đó.
+Acceptance criteria của ERA-35: data model phải được cả nhóm review. Mỗi thành viên đọc Mục 3.2, 4, 6 rồi tick mục của mình trong checklist ở mô tả PR. So với v0, data model đã có thêm `documents.attempts`; v1 bổ sung `research_jobs.started_at`, `finished_at`, `processing_ms` và ERA-83B bổ sung `documents.processing_ms`, `documents.steps` (Mục 6.4). Các thay đổi này cần được review cùng data model.
 
 - [x] **R1 – Backend & API:** bảng, khóa ngoại, quy tắc CASCADE, đủ trường cho các response ở Mục 5; đồng ý thêm `started_at`, `finished_at`
-- [x] **R2 – Data & Retrieval:** `documents` (sha256, status, attempts), `chunks` (page, section, vector 384)
+- [x] **R2 – Data & Retrieval:** `documents` (sha256, status, attempts, processing_ms, steps), `chunks` (page, section, vector 384)
 - [x] **R3 – Agent & Evaluation:** `research_jobs.steps`, `report_markdown`, `citations` đủ cho pipeline và cho đánh giá NFR-01/02; `started_at`, `finished_at` đủ để đo NFR-03
 - [x] **R4 – Frontend & DevOps/QA:** response đủ cho màn hình tiến trình và mở trích dẫn
 
