@@ -4,10 +4,16 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _yaml_default(section: str, key: str) -> Any:
+    from shelfmon.postprocess.types import load_default_config_dict
+
+    return load_default_config_dict()[section][key]
 
 
 class Settings(BaseSettings):
@@ -21,24 +27,33 @@ class Settings(BaseSettings):
     device: str = "cpu"
     imgsz: int = 1024
 
-    # Post-processing (FR-03, FR-04, ADR-0002, ADR-0003)
-    conf_threshold: float = Field(0.25, ge=0, le=1)
+    # Post-processing v2 (FR-03, FR-04, ADR-0005): tunables live in ``postprocess_config_path``.
+    # The fields below only *override* the YAML when explicitly set via the environment / .env;
+    # ``conf_threshold``, ``gap_width_multiplier`` and ``fill_rate_alert_threshold`` default to the
+    # YAML values (read-only info for the API).
+    postprocess_config_path: Path = Path("shelfmon/postprocess/config.yaml")
+    conf_threshold: float = Field(
+        default_factory=lambda: _yaml_default("stage1_filtering", "conf_threshold"), ge=0, le=1
+    )
     gap_width_multiplier: float = Field(
-        1.5,
+        default_factory=lambda: _yaml_default("stage1_gaps", "gap_width_multiplier"),
         gt=0,
-        description=(
-            "A gap is reported if wider than k × local median width of 4–5 neighboring products"
-        ),
+        description="A gap is reported if wider than k x the local median product width.",
     )
-    fill_rate_alert_threshold: float = Field(0.80, ge=0, le=1)
-    row_clustering_method: Literal["center_y", "dbscan_1d"] = "center_y"
-    row_y_tolerance_ratio: float = Field(0.45, gt=0)
-    shelf_bound_mode: Literal["outer_products", "neighbor_median", "row_extent", "image_width"] = (
-        "neighbor_median"
+    fill_rate_alert_threshold: float = Field(
+        default_factory=lambda: _yaml_default("fill_rate_and_alert", "fill_rate_alert_threshold"),
+        ge=0,
+        le=1,
     )
-    tilt_deadband_deg: float = Field(1.5, ge=0)
-    empty_tier_kv: float = Field(1.2, gt=0)
-    gap_neighbor_count: int = Field(5, ge=1)
+    gap_neighbor_count: int | None = Field(None, ge=1)
+    shelf_bound_mode: (
+        Literal["outer_products", "neighbor_median", "row_extent", "image_width"] | None
+    ) = None
+    tilt_mode: Literal["global_median", "linear_y"] | None = None
+    tilt_deadband_deg: float | None = Field(None, ge=0)
+    tilt_max_deg: float | None = Field(None, gt=0)
+    infer_empty_tiers: bool | None = None
+    empty_tier_kv: float | None = Field(None, gt=0)
 
     # Input validation (FR-01, FR-06)
     max_upload_mb: int = 10

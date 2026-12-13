@@ -572,10 +572,12 @@ def save_diagnostic_visuals(
             f"Fill={res.fill_rate * 100:.1f}%"
         )
         banner_l2 = (
-            f"Cfg: bound={cfg.shelf_bound_mode} | cluster={cfg.clustering_method} | "
-            f"k={cfg.gap_width_multiplier} | stack={cfg.consolidate_stacked_boxes} | "
-            f"mask={cfg.enable_cross_row_mask} | kv={cfg.empty_tier_kv} | "
-            f"tol={cfg.row_y_tolerance_ratio}"
+            f"Cfg: bound={cfg.stage1_rows.framing.shelf_bound_mode} | "
+            f"tilt={cfg.stage1_rows.tilt.mode} | "
+            f"k={cfg.stage1_gaps.gap_width_multiplier} | "
+            f"stack={cfg.stage1_stack_consolidation.consolidate_stacked_boxes} | "
+            f"mask={cfg.stage1_gaps.enable_cross_row_mask} | "
+            f"kv={cfg.stage1_rows.empty_tiers.kv}"
         )
         banner_h = round(115 * max(0.85, fscale))
         cv2.rectangle(canvas, (10, 10), (min(w - 10, 2150), 10 + banner_h), (20, 20, 20), -1)
@@ -618,86 +620,42 @@ def run_ablation_sweep(
     labels_dir: Path,
     base_config: PostprocessConfig,
 ) -> list[tuple[str, EvalSummary]]:
-    """Benchmark naive ADR baseline vs v1 refinements and parameter ablations on ``valid``."""
+    """Benchmark baseline vs Stage 1 v2 parameter ablations on ``valid``."""
     naive_adr = PostprocessConfig(
-        gap_width_multiplier=1.5,
-        clustering_method="center_y",
-        row_y_tolerance_ratio=0.5,
-        consolidate_stacked_boxes=False,
-        enable_cross_row_mask=False,
-        deduplicate_gaps=False,
-        shelf_bound_mode="outer_products",
-        min_height_ratio=0.25,
-        max_height_ratio=3.5,
-        min_area_ratio=0.08,
+        stage1_gaps={
+            "gap_width_multiplier": 1.5,
+            "enable_cross_row_mask": False,
+            "deduplicate_gaps": False,
+        },
+        stage1_stack_consolidation={"consolidate_stacked_boxes": False},
+        stage1_rows={"framing": {"shelf_bound_mode": "outer_products"}},
+        stage1_filtering={
+            "min_height_ratio": 0.25,
+            "max_height_ratio": 3.5,
+            "min_area_ratio": 0.08,
+        },
     )
+
+    def _with(**kwargs: Any) -> PostprocessConfig:
+        return PostprocessConfig(**kwargs)
+
     variants: list[tuple[str, PostprocessConfig]] = [
         ("Naive ADR baseline (no stack/mask, k=1.5)", naive_adr),
-        ("v1 default (neighbor_median, k=1.5)", base_config),
+        ("v2 default", base_config),
+        ("v2 k=1.0", _with(stage1_gaps={"gap_width_multiplier": 1.0})),
+        ("v2 k=1.2", _with(stage1_gaps={"gap_width_multiplier": 1.2})),
         (
-            "v1 neighbor_median, k=1.3",
-            base_config.model_copy(update={"gap_width_multiplier": 1.3}),
-        ),
-        (
-            "v1 neighbor_median, k=1.2",
-            base_config.model_copy(update={"gap_width_multiplier": 1.2}),
-        ),
-        (
-            "v1 neighbor_median, k=1.1",
-            base_config.model_copy(update={"gap_width_multiplier": 1.1}),
-        ),
-        (
-            "v1 neighbor_median, k=1.0",
-            base_config.model_copy(update={"gap_width_multiplier": 1.0}),
-        ),
-        (
-            "v1 outer_products (ADR parallelogram), k=1.5",
-            base_config.model_copy(update={"shelf_bound_mode": "outer_products"}),
-        ),
-        (
-            "v1 outer_products (ADR parallelogram), k=1.2",
-            base_config.model_copy(
-                update={"shelf_bound_mode": "outer_products", "gap_width_multiplier": 1.2}
+            "v2 global_median, k=1.2",
+            _with(
+                stage1_rows={"tilt": {"mode": "global_median"}},
+                stage1_gaps={"gap_width_multiplier": 1.2},
             ),
         ),
         (
-            "v1 outer_products (ADR parallelogram), k=1.0",
-            base_config.model_copy(
-                update={"shelf_bound_mode": "outer_products", "gap_width_multiplier": 1.0}
-            ),
-        ),
-        (
-            "v1 row_extent (interior-only), k=1.5",
-            base_config.model_copy(update={"shelf_bound_mode": "row_extent"}),
-        ),
-        (
-            "v1 row_extent (interior-only), k=1.2",
-            base_config.model_copy(
-                update={"shelf_bound_mode": "row_extent", "gap_width_multiplier": 1.2}
-            ),
-        ),
-        (
-            "v1 row_extent (interior-only), k=1.0",
-            base_config.model_copy(
-                update={"shelf_bound_mode": "row_extent", "gap_width_multiplier": 1.0}
-            ),
-        ),
-        (
-            "v1 dbscan_1d + neighbor_median, k=1.2",
-            base_config.model_copy(
-                update={"clustering_method": "dbscan_1d", "gap_width_multiplier": 1.2}
-            ),
-        ),
-        (
-            "v1 no outlier filter (neighbor_median, k=1.2)",
-            base_config.model_copy(
-                update={"enable_outlier_filter": False, "gap_width_multiplier": 1.2}
-            ),
-        ),
-        (
-            "v1 no empty-tier inference (k=1.2)",
-            base_config.model_copy(
-                update={"infer_empty_tiers": False, "gap_width_multiplier": 1.2}
+            "v2 row_extent, k=1.2",
+            _with(
+                stage1_rows={"framing": {"shelf_bound_mode": "row_extent"}},
+                stage1_gaps={"gap_width_multiplier": 1.2},
             ),
         ),
     ]
@@ -912,11 +870,11 @@ def main(argv: list[str] | None = None) -> int:
 
     samples = load_coco_gap_annotations(args.coco_json)
     cfg = PostprocessConfig(
-        gap_width_multiplier=args.gap_width_multiplier,
-        clustering_method=args.clustering_method,
-        row_y_tolerance_ratio=args.row_y_tolerance_ratio,
-        empty_tier_kv=args.empty_tier_kv,
-        shelf_bound_mode=args.shelf_bound_mode,
+        stage1_gaps={"gap_width_multiplier": args.gap_width_multiplier},
+        stage1_rows={
+            "empty_tiers": {"kv": args.empty_tier_kv},
+            "framing": {"shelf_bound_mode": args.shelf_bound_mode},
+        },
     )
 
     summary = evaluate_dataset(samples, args.labels_dir, cfg, keep_outputs=True)

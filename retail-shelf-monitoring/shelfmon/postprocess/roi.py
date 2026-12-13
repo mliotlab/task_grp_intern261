@@ -205,5 +205,6 @@ class StoreROI(BaseModel):
             mode="roi",
             regions=regions,
             tilt_deg=0.0,
+            raw_shelf_quad=poly,
             shelf_polygon=poly,
         )

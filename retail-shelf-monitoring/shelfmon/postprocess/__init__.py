@@ -1,4 +1,4 @@
-"""Pure-Python post-processing (no model, no I/O) – fully unit-testable with synthetic boxes."""
+"""Post-processing v2 Stage 1: pure-bbox geometry, gap proposal, and fill rate (ADR-0005)."""
 
 from shelfmon.postprocess.fill_rate import image_fill_rate, row_fill_rate
 from shelfmon.postprocess.filtering import (

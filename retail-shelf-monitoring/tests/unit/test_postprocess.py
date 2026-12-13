@@ -1,4 +1,4 @@
-"""Deterministic unit tests for ADR-0002 & ADR-0003 post-processing, ROI, visuals, and eval."""
+"""Unit tests for Post-Processing v2 Stage 1 (ADR-0005, ROI, baseline eval)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from shelfmon.alert import determine_alert_reason, should_alert
@@ -79,11 +80,12 @@ def test_empty_input_gives_no_rows() -> None:
 
 def test_finds_the_single_gap(two_row_shelf: list[BoundingBox]) -> None:
     rows = group_into_rows(two_row_shelf)
-    gaps = find_gaps(rows[0], shelf_x1=0, shelf_x2=1000, width_multiplier=1.5)
+    g_cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 1.5}).stage1_gaps
+    gaps = find_gaps(rows[0], shelf_x1=0, shelf_x2=1000, cfg=g_cfg)
     assert len(gaps) == 1
     assert (gaps[0].x1, gaps[0].x2) == (400, 700)
     assert gaps[0].row_index == 0
-    assert find_gaps(rows[1], 0, 1000, 1.5) == []
+    assert find_gaps(rows[1], 0, 1000, g_cfg) == []
 
 
 def test_fill_rates(two_row_shelf: list[BoundingBox]) -> None:
@@ -143,12 +145,10 @@ def test_filter_geometric_outliers_removes_price_tags_and_giant_boxes() -> None:
     )
     price_tag = BoundingBox(x1=50, y1=205, x2=65, y2=215)  # h=10 (0.1x), area=150 (0.015x)
     giant_box = BoundingBox(x1=0, y1=0, x2=200, y2=950)  # h=950 (9.5x)
-    kept = filter_geometric_outliers(
-        [*normal, price_tag, giant_box],
-        min_height_ratio=0.12,
-        max_height_ratio=8.0,
-        min_area_ratio=0.02,
-    )
+    f_cfg = PostprocessConfig(
+        stage1_filtering={"min_height_ratio": 0.12, "max_height_ratio": 8.0, "min_area_ratio": 0.02}
+    ).stage1_filtering
+    kept = filter_geometric_outliers([*normal, price_tag, giant_box], f_cfg)
     assert len(kept) == 8
     assert price_tag not in kept
     assert giant_box not in kept
@@ -253,7 +253,7 @@ def test_double_stacked_flat_packs_consolidate_into_one_tier() -> None:
         for col in range(5):
             boxes.append(BoundingBox(x1=col * 180, y1=y1, x2=(col + 1) * 180, y2=y1 + 50))
 
-    cfg = PostprocessConfig(gap_width_multiplier=0.9)
+    cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 0.9})
     out = run_postprocess(boxes, image_width=900, image_height=600, config=cfg)
     assert len(out.rows) == 2
     assert len(out.gaps) == 1
@@ -267,7 +267,8 @@ def test_uniform_tall_headroom_does_not_hallucinate_empty_tiers() -> None:
         y1 = 50.0 + tier * 240.0  # h=60, headroom=180 -> identical pitch=240 on every tier
         boxes.extend(_make_row_boxes(y1, y1 + 60.0, [(i * 100, (i + 1) * 100) for i in range(8)]))
 
-    out = run_postprocess(boxes, image_width=800, image_height=1300)
+    cfg = PostprocessConfig(stage1_rows={"empty_tiers": {"infer_empty_tiers": True}})
+    out = run_postprocess(boxes, image_width=800, image_height=1300, config=cfg)
     assert len(out.rows) == 5
     assert out.gaps == []
     assert out.fill_rate == pytest.approx(1.0)
@@ -280,7 +281,8 @@ def test_empty_middle_tier_inference_and_sequential_indexing() -> None:
     row2 = _make_row_boxes(380, 480, [(100 + i * 80, 180 + i * 80) for i in range(8)])
     row3 = _make_row_boxes(520, 620, [(100 + i * 80, 180 + i * 80) for i in range(8)])
 
-    out = run_postprocess(row0 + row2 + row3, image_width=900, image_height=700)
+    cfg = PostprocessConfig(stage1_rows={"empty_tiers": {"infer_empty_tiers": True}})
+    out = run_postprocess(row0 + row2 + row3, image_width=900, image_height=700, config=cfg)
     assert len(out.rows) == 4
     assert [r.index for r in out.rows] == [0, 1, 2, 3]
     empty_row = out.rows[1]
@@ -294,14 +296,6 @@ def test_empty_middle_tier_inference_and_sequential_indexing() -> None:
     assert out.alert_reason == "low_fill"
 
 
-def test_dbscan_1d_clustering_matches_clean_multi_row_shelf(
-    two_row_shelf: list[BoundingBox],
-) -> None:
-    cfg = PostprocessConfig(clustering_method="dbscan_1d")
-    rows = group_into_rows(two_row_shelf, config=cfg)
-    assert [len(r.boxes) for r in rows] == [7, 10]
-
-
 def test_neighbor_median_resists_multi_row_poster_while_catching_single_row_edge_gap() -> None:
     """Neighbor-median shelf framing avoids poster edge FPs while keeping real edge gaps."""
     # Row 0: [0, 1000] (top full)
@@ -313,7 +307,10 @@ def test_neighbor_median_resists_multi_row_poster_while_catching_single_row_edge
     row2 = _make_row_boxes(350, 450, [(i * 100, (i + 1) * 100) for i in range(4)])
     row3 = _make_row_boxes(500, 600, [(i * 100, (i + 1) * 100) for i in range(7)])
 
-    cfg = PostprocessConfig(shelf_bound_mode="neighbor_median", gap_width_multiplier=1.5)
+    cfg = PostprocessConfig(
+        stage1_rows={"framing": {"shelf_bound_mode": "neighbor_median"}},
+        stage1_gaps={"gap_width_multiplier": 1.5},
+    )
     out = run_postprocess(row0 + row1 + row2 + row3, image_width=1000, image_height=650, config=cfg)
     assert len(out.rows) == 4
     # Row 3 (surrounded by [0,700] rows) has NO false poster gap [700,1000]
@@ -341,7 +338,8 @@ def test_gap_threshold_boundary_is_strictly_greater() -> None:
         y2=100,
         boxes=_make_row_boxes(0, 100, [(0, 100), (250, 350)]),
     )
-    assert find_gaps(exact_row, 0, 350, width_multiplier=1.5) == []
+    g_cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 1.5}).stage1_gaps
+    assert find_gaps(exact_row, 0, 350, g_cfg) == []
 
     over_row = ShelfRow(
         index=0,
@@ -349,7 +347,7 @@ def test_gap_threshold_boundary_is_strictly_greater() -> None:
         y2=100,
         boxes=_make_row_boxes(0, 100, [(0, 100), (250.1, 350.1)]),
     )
-    gaps = find_gaps(over_row, 0, 350.1, width_multiplier=1.5)
+    gaps = find_gaps(over_row, 0, 350.1, g_cfg)
     assert len(gaps) == 1
     assert (gaps[0].x1, gaps[0].x2) == pytest.approx((100.0, 250.1))
 
@@ -371,7 +369,10 @@ def test_local_neighbor_median_adapts_to_mixed_product_widths() -> None:
         ],
     )
     row = ShelfRow(index=0, y1=0, y2=100, boxes=boxes)
-    gaps = find_gaps(row, 0, 865, width_multiplier=1.5, neighbor_count=4)
+    g_cfg = PostprocessConfig(
+        stage1_gaps={"gap_width_multiplier": 1.5, "neighbor_count": 4}
+    ).stage1_gaps
+    gaps = find_gaps(row, 0, 865, g_cfg)
     assert len(gaps) == 1
     assert (gaps[0].x1, gaps[0].x2) == (80.0, 155.0)
 
@@ -379,14 +380,16 @@ def test_local_neighbor_median_adapts_to_mixed_product_widths() -> None:
 def test_edge_gaps_detected_on_left_and_right_margins() -> None:
     boxes = _make_row_boxes(50, 150, [(200, 260), (260, 320), (320, 380)])
     row = ShelfRow(index=0, y1=50, y2=150, boxes=boxes)
-    gaps = find_gaps(row, shelf_x1=0.0, shelf_x2=600.0, width_multiplier=1.5)
+    g_cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 1.5}).stage1_gaps
+    gaps = find_gaps(row, shelf_x1=0.0, shelf_x2=600.0, cfg=g_cfg)
     assert [(g.x1, g.x2) for g in gaps] == [(0.0, 200.0), (380.0, 600.0)]
 
 
 def test_single_box_row_uses_shelf_median_fallback() -> None:
     row = ShelfRow(index=0, y1=0, y2=100, boxes=[BoundingBox(x1=0, y1=0, x2=40, y2=100)])
-    assert len(find_gaps(row, 0, 120, width_multiplier=1.5)) == 1
-    assert find_gaps(row, 0, 120, width_multiplier=1.5, shelf_median_width=100.0) == []
+    g_cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 1.5}).stage1_gaps
+    assert len(find_gaps(row, 0, 120, g_cfg)) == 1
+    assert find_gaps(row, 0, 120, g_cfg, shelf_median_width=100.0) == []
 
 
 def test_overlapping_boxes_do_not_inflate_local_ref_width() -> None:
@@ -398,7 +401,8 @@ def test_overlapping_boxes_do_not_inflate_local_ref_width() -> None:
     )
     row = ShelfRow(index=0, y1=0, y2=100, boxes=boxes)
     # Free span [140, 300] = 160px; original box width = 60 -> thresh = 90
-    gaps = find_gaps(row, 0, 400, width_multiplier=1.5)
+    g_cfg = PostprocessConfig(stage1_gaps={"gap_width_multiplier": 1.5}).stage1_gaps
+    gaps = find_gaps(row, 0, 400, g_cfg)
     assert len(gaps) == 1
     assert (gaps[0].x1, gaps[0].x2) == (140.0, 300.0)
 
@@ -499,6 +503,7 @@ def test_pipeline_analyze_image_rescales_boxes_and_matches_api_schema() -> None:
     ]
     detector = FakeDetector(boxes=resized_boxes, version="test-v1")
     settings = Settings(
+        _env_file=None,
         max_image_side=1000,
         gap_width_multiplier=1.5,
         fill_rate_alert_threshold=0.8,
@@ -649,3 +654,500 @@ def test_filter_by_confidence_keeps_exact_boundary() -> None:
         BoundingBox(x1=0, y1=0, x2=10, y2=10, confidence=0.25),
     ]
     assert len(filter_by_confidence(boxes, 0.25)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Step 1A: K-first y2-baseline per-tier lines & linear_y perspective model
+# ---------------------------------------------------------------------------
+
+
+def test_y2_lines_mixed_tall_short_shelf_has_zero_fake_tilt() -> None:
+    """Short boxes on left + tall bottles on right sharing y2=300 must produce 0° tilt."""
+    boxes = [
+        # Left half: short jars (h=80, y2=300)
+        *[BoundingBox(x1=100 + i * 100, y1=220, x2=190 + i * 100, y2=300) for i in range(5)],
+        # Right half: tall bottles (h=220, y2=300)
+        *[BoundingBox(x1=600 + i * 100, y1=80, x2=690 + i * 100, y2=300) for i in range(5)],
+    ]
+    geom = estimate_shelf_rows(
+        boxes,
+        image_width=1200,
+        image_height=500,
+        config=PostprocessConfig(stage1_rows={"tilt": {"mode": "linear_y"}}),
+    )
+    assert len(geom.regions) == 1
+    assert len(geom.regions[0].row.boxes) == 10
+    assert geom.tilt_deg == 0.0
+    assert abs(geom.regions[0].angle_deg) < 0.1
+    assert geom.regions[0].baseline_y_at(600.0) == pytest.approx(300.0, abs=1.0)
+
+
+def test_y2_lines_linear_y_recovers_perspective_fan_and_gaps() -> None:
+    """5-tier perspective fan (+8° top → -12° bottom) activates linear_y and recovers gaps."""
+    angles_deg = [8.0, 3.0, -2.0, -7.0, -12.0]
+    y_mids = [260.0, 520.0, 780.0, 1040.0, 1300.0]
+    x_mid = 1000.0
+    boxes: list[BoundingBox] = []
+    for tier_idx, (ang, ym) in enumerate(zip(angles_deg, y_mids, strict=True)):
+        slope = math.tan(math.radians(ang))
+        for col in range(12):
+            if tier_idx == 2 and col in (5, 6):
+                continue  # 300px interior gap on tier 2
+            cx = 200.0 + col * 145.0
+            y2 = ym + slope * (cx - x_mid)
+            boxes.append(BoundingBox(x1=cx - 65, y1=y2 - 120, x2=cx + 65, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "framing": {"shelf_bound_mode": "row_extent"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        },
+        stage1_gaps={"gap_width_multiplier": 1.2},
+    )
+    out = run_postprocess(boxes, image_width=2000, image_height=1600, config=cfg)
+    assert out.geometry.tilt_mode_used == "linear_y"
+    assert len(out.rows) == 5
+    est_angles = [reg.angle_deg for reg in out.geometry.regions]
+    for est, expected in zip(est_angles, angles_deg, strict=True):
+        assert abs(est - expected) < 1.2
+    assert len(out.rows[2].gaps) == 1
+    assert len(out.gaps) == 1
+
+
+def test_y2_lines_linear_y_falls_back_to_global_median_conditions() -> None:
+    """linear_y must fall back to global_median on <4 tiers, small spread, or non-linear slopes."""
+    x_mid = 600.0
+
+    def _build_fan(angles: list[float]) -> list[BoundingBox]:
+        res: list[BoundingBox] = []
+        for idx, ang in enumerate(angles):
+            slope = math.tan(math.radians(ang))
+            ym = 220.0 + idx * 240.0
+            for col in range(8):
+                cx = 120.0 + col * 130.0
+                y2 = ym + slope * (cx - x_mid)
+                res.append(BoundingBox(x1=cx - 55, y1=y2 - 100, x2=cx + 55, y2=y2))
+        return res
+
+    cfg = PostprocessConfig(stage1_rows={"tilt": {"mode": "linear_y"}})
+
+    # (a) Fewer than 4 valid tiers -> fallback
+    g_few = estimate_shelf_rows(
+        _build_fan([6.0, 0.0, -6.0]), image_width=1200, image_height=1000, config=cfg
+    )
+    assert g_few.tilt_mode_used == "global_median"
+
+    # (b) Spread < 2.5° -> fallback
+    g_small = estimate_shelf_rows(
+        _build_fan([0.8, 0.4, 0.0, -0.4, -0.8]), image_width=1200, image_height=1500, config=cfg
+    )
+    assert g_small.tilt_mode_used == "global_median"
+
+    # (c) Alternating noisy slopes (linear model does not cut residual by >=30%) -> fallback
+    g_noisy = estimate_shelf_rows(
+        _build_fan([4.0, -4.0, 4.0, -4.0, 0.0]), image_width=1200, image_height=1500, config=cfg
+    )
+    assert g_noisy.tilt_mode_used == "global_median"
+
+
+def test_y2_lines_tilt_mode_flag_forces_global_median() -> None:
+    """Explicit tilt_mode='global_median' overrides linear_y even on a strong perspective fan."""
+    angles_deg = [8.0, 3.0, -2.0, -7.0, -12.0]
+    boxes: list[BoundingBox] = []
+    for idx, ang in enumerate(angles_deg):
+        slope = math.tan(math.radians(ang))
+        ym = 260.0 + idx * 260.0
+        for col in range(10):
+            cx = 200.0 + col * 150.0
+            y2 = ym + slope * (cx - 900.0)
+            boxes.append(BoundingBox(x1=cx - 65, y1=y2 - 110, x2=cx + 65, y2=y2))
+
+    cfg = PostprocessConfig(stage1_rows={"tilt": {"mode": "global_median"}})
+    geom = estimate_shelf_rows(boxes, image_width=1800, image_height=1600, config=cfg)
+    assert geom.tilt_mode_used == "global_median"
+    assert len(geom.regions) == 5
+    # All tiers share the same global median slope
+    slopes = [reg.line_slope for reg in geom.regions]
+    assert max(slopes) - min(slopes) < 1e-6
+
+
+def test_y2_lines_absorbs_sandwiched_back_row_ghost_box() -> None:
+    """A stray recessed box inside a normal 1x-pitch shelf headroom must not spawn a ghost row."""
+    boxes: list[BoundingBox] = []
+    for tier in range(4):
+        y2 = 160.0 + tier * 240.0  # uniform pitch=240, h=80, headroom=160
+        xs = [(100 + i * 100, 195 + i * 100) for i in range(8)]
+        boxes.extend(_make_row_boxes(y2 - 80, y2, xs))
+    # Single back-row box floating inside tier 2's headroom (between y2=400 and y2=640)
+    ghost = BoundingBox(x1=420, y1=450, x2=510, y2=520)
+
+    out = run_postprocess(
+        [*boxes, ghost],
+        image_width=1000,
+        image_height=1000,
+        config=PostprocessConfig(),
+    )
+    assert len(out.rows) == 4
+    assert out.gaps == []
+    assert ghost in out.rows[2].boxes
+
+
+def test_y2_lines_sparse_outlier_tier_inherits_reference_slope_without_crossing() -> None:
+    """A sparse tier with 2 noisy boxes inherits the shelf slope and never crosses neighbors."""
+    slope = math.tan(math.radians(6.0))
+    boxes: list[BoundingBox] = []
+    for ym in (200.0, 420.0, 640.0, 860.0):
+        for col in range(8):
+            cx = 120.0 + col * 110.0
+            y2 = ym + slope * (cx - 500.0)
+            boxes.append(BoundingBox(x1=cx - 45, y1=y2 - 90, x2=cx + 45, y2=y2))
+    # Sparse 5th tier below with 2 boxes at a noisy opposite tilt
+    boxes.append(BoundingBox(x1=100, y1=990, x2=190, y2=1080))
+    boxes.append(BoundingBox(x1=240, y1=960, x2=330, y2=1050))
+
+    geom = estimate_shelf_rows(
+        boxes,
+        image_width=1000,
+        image_height=1200,
+        config=PostprocessConfig(stage1_rows={"tilt": {"mode": "linear_y"}}),
+    )
+    assert len(geom.regions) == 5
+    assert abs(geom.regions[-1].angle_deg - 6.0) < 1.0
+    # Strict non-crossing top-to-bottom at both image edges
+    for x_check in (0.0, 1000.0):
+        ys = [reg.baseline_y_at(x_check) for reg in geom.regions]
+        assert ys == sorted(ys)
+
+
+def test_y2_lines_multi_column_stacked_merges_and_clip_strip_does_not_bridge() -> None:
+    """Stacked narrow packs merge via multi-column consensus; 1-column clip-strip cannot bridge."""
+    # Tier 0 (y=100..220): 8 products separated by a 55px shelf rail from Tier 1
+    tier0 = _make_row_boxes(100, 220, [(150 + i * 100, 240 + i * 100) for i in range(8)])
+    # Single vertical clip-strip at x=[50, 120] bridging Tier 0 and Tier 1 (1 column only!)
+    clip = [
+        BoundingBox(x1=50, y1=140, x2=120, y2=220),
+        BoundingBox(x1=50, y1=222, x2=120, y2=290),
+    ]
+    # Tier 1 (bottom plank y2=520): 2 stacked layers of narrow packs (w=70, h=110, ar=0.64)
+    # separated by 12px (0.11*h) across 7 columns -> multi-column touch merges into 1 tier!
+    tier1_upper = _make_row_boxes(288, 398, [(155 + i * 100, 225 + i * 100) for i in range(7)])
+    tier1_lower = _make_row_boxes(410, 520, [(150 + i * 100, 220 + i * 100) for i in range(7)])
+
+    geom = estimate_shelf_rows(
+        tier0 + clip + tier1_upper + tier1_lower,
+        image_width=1000,
+        image_height=650,
+        config=PostprocessConfig(stage1_rows={"empty_tiers": {"infer_empty_tiers": False}}),
+    )
+    assert len(geom.regions) == 2
+    assert geom.regions[0].baseline_y_at(500.0) == pytest.approx(220.0, abs=3.0)
+    # Bottom tier line must hug the lower plank (520), NOT float halfway up to upper layer (398)
+    assert geom.regions[1].baseline_y_at(500.0) == pytest.approx(520.0, abs=3.0)
+
+
+def test_y2_lines_linear_y_trapezoid_never_clips_perspective_corners() -> None:
+    """In linear_y perspective mode, left/right boundaries stay near-vertical and never clip."""
+    angles_deg = [6.0, 1.0, -4.0, -9.0, -14.0]
+    y_mids = [240.0, 500.0, 760.0, 1020.0, 1280.0]
+    x_mid = 1000.0
+    boxes: list[BoundingBox] = []
+    for ang, ym in zip(angles_deg, y_mids, strict=True):
+        slope = math.tan(math.radians(ang))
+        # True vertical shelf posts lean only +1.5° (left) and -1.5° (right)
+        x_start = 160.0 + math.tan(math.radians(1.5)) * (ym - 760.0)
+        x_end = 1840.0 + math.tan(math.radians(-1.5)) * (ym - 760.0)
+        cols = 10
+        step = (x_end - x_start) / cols
+        for col in range(cols):
+            x1 = x_start + col * step
+            x2 = x1 + step - 8.0
+            cx = 0.5 * (x1 + x2)
+            y2 = ym + slope * (cx - x_mid)
+            boxes.append(BoundingBox(x1=x1, y1=y2 - 110.0, x2=x2, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "framing": {"shelf_bound_mode": "outer_products", "vertical_edge_max_deg": 5.0},
+            "empty_tiers": {"infer_empty_tiers": False},
+        }
+    )
+    geom = estimate_shelf_rows(boxes, image_width=2000, image_height=1600, config=cfg)
+    assert geom.tilt_mode_used == "linear_y"
+    assert len(geom.regions) == 5
+    assert abs(geom.left_edge_angle_deg) <= 5.0
+    assert abs(geom.right_edge_angle_deg) <= 5.0
+    assert geom.raw_shelf_quad is not None
+    assert len(geom.raw_shelf_quad) == 4
+    assert geom.shelf_polygon is not None
+    assert 4 <= len(geom.shelf_polygon) <= 6
+    for px, py in geom.shelf_polygon:
+        assert 0.0 <= px <= 2000.0
+        assert 0.0 <= py <= 1600.0
+    # Never-Clip Invariant: every row's [x1, x2] must enclose all of its boxes
+    for reg in geom.regions:
+        assert reg.x1 <= min(b.x1 for b in reg.row.boxes) + 1e-6
+        assert reg.x2 >= max(b.x2 for b in reg.row.boxes) - 1e-6
+
+
+def test_y2_lines_bottom_exit_clips_line_and_blocks_off_canvas_gaps() -> None:
+    """Option (a): bottom-exiting baseline clamps gap search at x_exit while keeping outer boxes."""
+    w, h = 2000.0, 1400.0
+    x_mid = 1000.0
+    # 4 perspective tiers fanning smoothly; tier 3 (-24 deg) exits y=1400 around x ≈ 1050
+    tiers = [
+        (5.0, 260.0, 120.0),
+        (-4.0, 620.0, 120.0),
+        (-13.5, 990.0, 120.0),
+        (-24.0, 1420.0, 110.0),
+    ]
+    boxes: list[BoundingBox] = []
+    for t_idx, (ang, ym, bh) in enumerate(tiers):
+        slope = math.tan(math.radians(ang))
+        for col in range(12):
+            x1 = 80.0 + col * 155.0
+            x2 = x1 + 140.0
+            cx = 0.5 * (x1 + x2)
+            y2 = ym + slope * (cx - x_mid)
+            if t_idx == 3:
+                # Leave a huge empty zone at cols 2..5 (left of x_exit) + keep 2 foreground boxes
+                # at cols 0..1 clipped at bottom y2=H (mirrors val_102 bottom-left).
+                if col in (2, 3, 4, 5):
+                    continue
+                if y2 > h:
+                    boxes.append(BoundingBox(x1=x1, y1=h - 95.0, x2=x2, y2=h))
+                else:
+                    boxes.append(BoundingBox(x1=x1, y1=y2 - bh, x2=x2, y2=y2))
+            else:
+                boxes.append(BoundingBox(x1=x1, y1=y2 - bh, x2=x2, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "framing": {"shelf_bound_mode": "outer_products"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        },
+        stage1_gaps={"gap_width_multiplier": 0.75},
+    )
+    out = run_postprocess(boxes, image_width=w, image_height=h, config=cfg)
+    geom = out.geometry
+    assert geom.tilt_mode_used == "linear_y"
+    assert len(geom.regions) == 4
+
+    bot_reg = geom.regions[-1]
+    # Bottom line exits y=H near x ≈ 1045, so bot_reg.x1 stops at x_exit (NOT 80.0)
+    assert bot_reg.x1 > 800.0
+    assert bot_reg.baseline_y_at(bot_reg.x1) == pytest.approx(h, abs=2.0)
+    # Foreground bottom-left boxes outside x_exit are still kept in row.boxes
+    assert any(b.x2 < bot_reg.x1 for b in bot_reg.row.boxes)
+    # Zero edge or internal gaps emitted in the off-canvas exited zone (x < bot_reg.x1)
+    for g in bot_reg.row.gaps:
+        assert g.x1 >= bot_reg.x1 - 1e-3
+
+
+def test_y2_lines_sutherland_hodgman_clipped_polygon_and_raw_quad() -> None:
+    """Unclipped 4-vertex raw_shelf_quad is preserved while shelf_polygon is clipped to 5–6 pts."""
+    w, h = 2000.0, 1400.0
+    x_mid = 1000.0
+    # Top tier exits y=0 near top-left; bottom tier exits y=H near bottom-left
+    tiers = [
+        (6.0, 170.0),
+        (-4.0, 560.0),
+        (-14.0, 970.0),
+        (-24.0, 1420.0),
+    ]
+    boxes: list[BoundingBox] = []
+    for ang, ym in tiers:
+        slope = math.tan(math.radians(ang))
+        for col in range(12):
+            x1 = 60.0 + col * 158.0
+            x2 = x1 + 145.0
+            cx = 0.5 * (x1 + x2)
+            y2 = ym + slope * (cx - x_mid)
+            # Perspective-shrinking height from left (170 px) to right (100 px)
+            bh = 170.0 - 70.0 * (cx / w)
+            y1 = max(0.0, y2 - bh)
+            y2_c = min(h, y2)
+            if y2_c - y1 >= 40.0:
+                boxes.append(BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2_c))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "framing": {"shelf_bound_mode": "outer_products"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        }
+    )
+    geom = estimate_shelf_rows(boxes, image_width=w, image_height=h, config=cfg)
+    assert geom.tilt_mode_used == "linear_y"
+    assert geom.raw_shelf_quad is not None and len(geom.raw_shelf_quad) == 4
+    # Raw quad keeps true off-canvas bottom-left corner (y > H)
+    assert geom.raw_shelf_quad[3][1] > h
+    # Clipped polygon has 5–6 vertices all strictly within [0, W] x [0, H]
+    assert geom.shelf_polygon is not None
+    assert 5 <= len(geom.shelf_polygon) <= 6
+    for px, py in geom.shelf_polygon:
+        assert 0.0 <= px <= w
+        assert 0.0 <= py <= h
+    # Bottom exit vertex lies cleanly on y = H at interior x > 500
+    assert any(abs(py - h) <= 1e-3 and px > 500.0 for px, py in geom.shelf_polygon)
+
+
+def test_y2_lines_excludes_bottom_clipped_boxes_from_plank_fit() -> None:
+    """Bottom-border-clipped boxes (y2 == H) must not flatten a steeply sloped bottom tier."""
+    w, h = 2000.0, 1400.0
+    x_mid = 1000.0
+    # 4 tiers with true angles [+4, -4, -12, -20] deg; bottom tier has 5 clipped left boxes at y2=H
+    tiers = [(4.0, 260.0), (-4.0, 600.0), (-12.0, 960.0), (-20.0, 1340.0)]
+    boxes: list[BoundingBox] = []
+    for t_idx, (ang, ym) in enumerate(tiers):
+        slope = math.tan(math.radians(ang))
+        for col in range(11):
+            x1 = 100.0 + col * 165.0
+            x2 = x1 + 145.0
+            cx = 0.5 * (x1 + x2)
+            y2 = ym + slope * (cx - x_mid)
+            if t_idx == 3 and y2 >= h - 2.0:
+                boxes.append(BoundingBox(x1=x1, y1=h - 100.0, x2=x2, y2=h))
+            else:
+                boxes.append(BoundingBox(x1=x1, y1=y2 - 110.0, x2=x2, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        }
+    )
+    geom = estimate_shelf_rows(boxes, image_width=w, image_height=h, config=cfg)
+    assert len(geom.regions) == 4
+    assert geom.regions[-1].angle_deg == pytest.approx(-20.0, abs=3.0)
+
+
+def test_y2_lines_vanishing_point_top_edge_hugs_shrinking_bottles() -> None:
+    """Cyan top edge follows the linear_y vanishing-point pencil and hugs far-side bottles."""
+    w, h = 2000.0, 1500.0
+    x_mid = 1000.0
+    # Exact vanishing point at (x_vp = 3500, y_vp = 750) -> m = -1 / (x_vp - x_mid) = -0.0004
+    x_vp, y_vp = 3500.0, 750.0
+    y_mids = [450.0, 750.0, 1050.0, 1350.0]
+    y_top_mid = 230.0  # True top of R0 bottles at x_mid
+    boxes: list[BoundingBox] = []
+    for t_idx, ym in enumerate(y_mids):
+        slope = (y_vp - ym) / (x_vp - x_mid)
+        for col in range(12):
+            x1 = 80.0 + col * 155.0
+            x2 = x1 + 140.0
+            cx = 0.5 * (x1 + x2)
+            y2 = ym + slope * (cx - x_mid)
+            if t_idx == 0:
+                slope_top = (y_vp - y_top_mid) / (x_vp - x_mid)
+                y1 = y_top_mid + slope_top * (cx - x_mid)
+                # First 2 bottles on left get clipped at y1 = 0
+                y1_c = max(0.0, y1)
+                boxes.append(BoundingBox(x1=x1, y1=y1_c, x2=x2, y2=y2))
+            else:
+                bh = 150.0 * (x_vp - cx) / (x_vp - x_mid)
+                boxes.append(BoundingBox(x1=x1, y1=y2 - bh, x2=x2, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        }
+    )
+    geom = estimate_shelf_rows(boxes, image_width=w, image_height=h, config=cfg)
+    assert geom.tilt_mode_used == "linear_y"
+    assert geom.raw_shelf_quad is not None
+    tl, tr = geom.raw_shelf_quad[0], geom.raw_shelf_quad[1]
+    a_top = (tr[1] - tl[1]) / max(tr[0] - tl[0], 1.0)
+    # Top edge must be noticeably steeper than R0 baseline (+6.8 deg -> ~+11.7 deg)
+    assert math.degrees(math.atan(a_top)) > geom.regions[0].angle_deg + 2.5
+    # And at the far-right bottle (x ≈ 1855), the cyan top edge hugs its y1 within 20 px
+    r0_right = max(geom.regions[0].row.boxes, key=lambda b: b.center[0])
+    y_cyan_right = tl[1] + a_top * (r0_right.center[0] - tl[0])
+    assert abs(y_cyan_right - r0_right.y1) < 20.0
+
+
+def test_y2_lines_frontier_merge_four_high_stack_and_protects_thin_plank() -> None:
+    """Frontier-based stack merge consolidates 4-high stacks without over-merging thin planks."""
+    # Part A: 3 normal tiers + 1 bottom tier with a 4-high touching pallet stack
+    boxes_stack: list[BoundingBox] = []
+    for ym in (220.0, 520.0, 820.0):
+        for col in range(8):
+            x1 = 100.0 + col * 110.0
+            boxes_stack.append(BoundingBox(x1=x1, y1=ym - 110.0, x2=x1 + 95.0, y2=ym))
+    # 4-high touching stack on bottom plank y2 = 1360 (layers at 1120, 1200, 1280, 1360)
+    for layer_y2 in (1120.0, 1200.0, 1280.0, 1360.0):
+        for col in range(8):
+            x1 = 100.0 + col * 110.0
+            boxes_stack.append(BoundingBox(x1=x1, y1=layer_y2 - 78.0, x2=x1 + 95.0, y2=layer_y2))
+    cfg = PostprocessConfig(stage1_rows={"empty_tiers": {"infer_empty_tiers": False}})
+    geom_stack = estimate_shelf_rows(boxes_stack, image_width=1100, image_height=1450, config=cfg)
+    assert len(geom_stack.regions) == 4
+    assert geom_stack.regions[-1].baseline_y_at(550.0) == pytest.approx(1360.0, abs=5.0)
+
+    # Part B: 6-tier tight thin-plank shelf (val_269-like: h=155, pitch=180, gap=25 -> r≈0.16)
+    boxes_thin: list[BoundingBox] = []
+    for tier in range(6):
+        y2 = 220.0 + tier * 180.0
+        for col in range(8):
+            x1 = 80.0 + col * 110.0
+            boxes_thin.append(BoundingBox(x1=x1, y1=y2 - 155.0, x2=x1 + 95.0, y2=y2))
+    geom_thin = estimate_shelf_rows(boxes_thin, image_width=1100, image_height=1300, config=cfg)
+    assert len(geom_thin.regions) == 6
+
+
+def test_y2_lines_postfit_protects_disjoint_multibay_staggered_rows() -> None:
+    """Post-fit small-dy guard must NOT merge horizontally disjoint staggered multi-bay tiers."""
+    boxes: list[BoundingBox] = []
+    # Left bay (x in [60, 860]): 4 tiers at y2 = 260, 540, 820, 1100 (pitch = 280)
+    for y2 in (260.0, 540.0, 820.0, 1100.0):
+        for col in range(7):
+            x1 = 60.0 + col * 115.0
+            boxes.append(BoundingBox(x1=x1, y1=y2 - 110.0, x2=x1 + 100.0, y2=y2))
+    # Right bay (x in [1100, 1900]): 4 tiers staggered by +115 px (dy_mid ≈ 115 < 0.50 * 280)
+    for y2 in (375.0, 655.0, 935.0, 1215.0):
+        for col in range(7):
+            x1 = 1100.0 + col * 115.0
+            boxes.append(BoundingBox(x1=x1, y1=y2 - 110.0, x2=x1 + 100.0, y2=y2))
+
+    cfg = PostprocessConfig(
+        stage1_rows={
+            "tilt": {"mode": "linear_y"},
+            "empty_tiers": {"infer_empty_tiers": False},
+        }
+    )
+    geom = estimate_shelf_rows(boxes, image_width=2000, image_height=1400, config=cfg)
+    # Disjoint staggered tiers must remain separated (not collapsed just because dy_mid is small)
+    assert len(geom.regions) == 8
+
+
+def test_stage1_high_recall_v2_defaults_aligned_with_settings() -> None:
+    """config.yaml, PostprocessConfig(), and Settings(_env_file=None) stay strictly aligned."""
+    cfg = PostprocessConfig()
+    cfg_from_settings = PostprocessConfig.from_settings(Settings(_env_file=None))
+    for c in (cfg, cfg_from_settings):
+        assert c.stage1_filtering.conf_threshold == pytest.approx(0.3802)
+        assert c.stage1_rows.tilt.mode == "linear_y"
+        assert c.stage1_rows.tilt.max_deg == pytest.approx(28.0)
+        assert c.stage1_rows.framing.shelf_bound_mode == "outer_products"
+        assert c.stage1_gaps.gap_width_multiplier == pytest.approx(0.75)
+        assert c.stage1_rows.empty_tiers.infer_empty_tiers is False
+
+
+def test_config_yaml_override_and_validation(tmp_path: Path) -> None:
+    custom = tmp_path / "custom.yaml"
+    custom.write_text(
+        yaml.safe_dump({"stage1_gaps": {"gap_width_multiplier": 1.1}}),
+        encoding="utf-8",
+    )
+    cfg = PostprocessConfig.from_yaml(custom)
+    assert cfg.stage1_gaps.gap_width_multiplier == pytest.approx(1.1)
+    assert cfg.stage1_gaps.neighbor_count == 5
+
+    with pytest.raises(ValidationError):
+        PostprocessConfig(unknown_section={"x": 1})
+
+    over = PostprocessConfig.from_settings(Settings(_env_file=None, conf_threshold=0.5))
+    assert over.stage1_filtering.conf_threshold == pytest.approx(0.5)

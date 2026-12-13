@@ -35,7 +35,7 @@ ml = [
 ]
 dashboard = ["streamlit>=1.38", "pandas>=2.2"]
 tracking = ["mlflow>=2.16"]
-dev = ["pytest>=8.2", "pytest-cov>=5.0", "ruff>=0.6"]
+dev = ["pytest>=8.2", "pytest-cov>=5.0", "ruff>=0.6", "setuptools>=69", "wheel"]
 load = ["locust>=2.29"]
 
 [project.scripts]
@@ -43,6 +43,9 @@ shelfmon-batch = "shelfmon.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["shelfmon*", "services*"]
+
+[tool.setuptools.package-data]
+"shelfmon.postprocess" = ["config.yaml"]
 
 [tool.ruff]
 extend = "../ruff.toml"
