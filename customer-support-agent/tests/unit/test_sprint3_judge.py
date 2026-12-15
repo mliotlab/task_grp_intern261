@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
@@ -51,3 +52,23 @@ def test_http_errors_are_not_sent_to_judge():
     assert not llm.calls
     with pytest.raises(ValidationError):
         Grade(correctness=True, grounding=2, helpfulness=1, reason="bad type")
+
+
+def test_structured_judge_requests_strict_grade_schema(tmp_path):
+    llm = Mock(
+        complete=Mock(
+            return_value=LLMResponse(
+                '{"correctness":2,"grounding":2,"helpfulness":1,"reason":"Supported"}'
+            )
+        )
+    )
+    result = judge_record(llm, row(), tmp_path, structured=True)
+    assert result["status"] == "graded"
+    spec = llm.complete.call_args.kwargs["response_format"]
+    assert spec["type"] == "json_schema"
+    assert set(spec["json_schema"]["schema"]["required"]) == {
+        "correctness",
+        "grounding",
+        "helpfulness",
+        "reason",
+    }
