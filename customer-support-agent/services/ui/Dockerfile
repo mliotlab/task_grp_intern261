@@ -2,7 +2,7 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
-RUN pip install "streamlit>=1.38,<2" "httpx>=0.27,<1"
+RUN pip install "streamlit==1.67.0" "httpx==0.28.1"
 COPY services/ui ./ui
 RUN useradd --create-home appuser
 USER appuser

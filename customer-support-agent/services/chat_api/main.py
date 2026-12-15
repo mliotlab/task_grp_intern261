@@ -10,8 +10,9 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import lru_cache
+from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from services.chat_api.routers.tickets import router as tickets_router
@@ -28,6 +29,64 @@ from support_agent.schemas import ChatRequest, ChatResponse
 from support_agent.tools.defaults import default_registry
 
 logger = logging.getLogger(__name__)
+
+_CHAT_REQUEST_EXAMPLES: dict[str, dict[str, Any]] = {
+    "policy_question": {
+        "summary": "Policy RAG inquiry (FR-03)",
+        "value": {
+            "session_id": "demo-session-01",
+            "message": "Chính sách đổi trả hàng của ShopX như thế nào?",
+        },
+    },
+    "order_lookup": {
+        "summary": "Verified order lookup (FR-04)",
+        "value": {
+            "session_id": "demo-session-02",
+            "message": "Kiểm tra giúp mình đơn SX-000001, email customer001@example.com",
+        },
+    },
+}
+
+_CHAT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Agent response with citations, tool actions, and trace_id.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "session_id": "demo-session-01",
+                    "answer": "ShopX hỗ trợ đổi trả trong vòng 7 ngày kể từ ngày nhận hàng.",
+                    "citations": [
+                        {
+                            "doc_id": "return-policy",
+                            "snippet": "Khách hàng có thể yêu cầu đổi trả trong 7 ngày...",
+                            "score": 0.89,
+                        }
+                    ],
+                    "actions": [],
+                    "handoff": False,
+                    "ticket_id": None,
+                    "trace_id": "req-demo-001",
+                }
+            }
+        },
+    },
+    422: {"description": "Invalid request payload (blank or oversized session_id/message)."},
+    500: {
+        "description": "Internal server error (never leaks stack traces).",
+        "content": {
+            "application/json": {
+                "example": {
+                    "detail": "Internal server error",
+                    "trace_id": "req-demo-500",
+                }
+            }
+        },
+    },
+    503: {
+        "description": "Policy index or LLM dependency is unavailable.",
+        "content": {"application/json": {"example": {"detail": "Policy index is not ready."}}},
+    },
+}
 
 
 @lru_cache
@@ -62,7 +121,11 @@ def get_orchestrator() -> AgentOrchestrator:
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
-    app = FastAPI(title="ShopX Customer Support Agent – Chat API", version=__version__)
+    app = FastAPI(
+        title="ShopX Customer Support Agent – Chat API",
+        description="Conversational support agent with RAG citations, order lookup, and ticketing.",
+        version=__version__,
+    )
 
     @app.middleware("http")
     async def add_request_id(
@@ -88,14 +151,29 @@ def create_app() -> FastAPI:
             headers={"X-Request-ID": trace_id},
         )
 
-    @app.get("/health", tags=["ops"])
+    @app.get(
+        "/health",
+        tags=["ops"],
+        summary="Chat API health check",
+        responses={
+            200: {
+                "content": {"application/json": {"example": {"status": "ok", "version": "0.1.0"}}}
+            }
+        },
+    )
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    @app.post("/v1/chat", response_model=ChatResponse, tags=["chat"])
+    @app.post(
+        "/v1/chat",
+        response_model=ChatResponse,
+        tags=["chat"],
+        summary="Send a customer message to the support agent",
+        responses=_CHAT_RESPONSES,
+    )
     def chat(
         request: Request,
-        body: ChatRequest,
+        body: Annotated[ChatRequest, Body(openapi_examples=_CHAT_REQUEST_EXAMPLES)],
         orchestrator: AgentOrchestrator = Depends(get_orchestrator),
     ) -> ChatResponse:
         trace_id = getattr(request.state, "request_id", None)
