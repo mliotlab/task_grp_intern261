@@ -46,6 +46,7 @@ def test_numeric_claims_must_appear_in_verbatim_evidence():
     assert not policy_numbers_supported("Shipping costs 50,000 VND.", quotes)
     assert not policy_numbers_supported("Shipping takes 7 days.", quotes)
     assert policy_numbers_supported("1. Shipping is 25,000 VND.", quotes)
+    assert policy_numbers_supported("Khách có 7 ngày lịch, đến hết ngày 17.", ["7 ngày lịch"])
 
 
 @pytest.mark.parametrize(

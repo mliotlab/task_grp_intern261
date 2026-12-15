@@ -28,16 +28,23 @@ def substantive_policy_answer(answer: str) -> bool:
 
 
 def policy_numbers_supported(answer: str, quotes: list[str]) -> bool:
-    """Reject numeric values absent from the verified excerpts.
+    """Reject stated policy amounts, durations or limits absent from the excerpts.
 
-    This is a conservative value-presence check, not semantic entailment: units,
-    ranges, conditions and nonnumeric factual claims still need evaluation.
+    Calendar dates calculated from user context (e.g. day 10 + a seven-day
+    policy deadline) are not policy quantities. This check cannot establish
+    semantic entailment or validate date arithmetic.
     """
 
+    number = r"\d+(?:[.,]\d+)*"
+    quantity = re.compile(
+        rf"(?<!\w)({number}(?:\s*[-–—]\s*{number})?)\s*"
+        r"(?:%|vnd\b|d(?:ong)?\b|usd\b|(?:business |calendar )?days?\b"
+        r"|hours?\b|minutes?\b|weeks?\b|months?\b|years?\b"
+        r"|ngay\b|gio\b|phut\b|tuan\b|thang\b|nam\b|ma\b|voucher[s]?\b)"
+    )
+
     def numbers(text: str) -> set[str]:
-        # Ignore Markdown numbered-list markers, not numbers inside the claims.
-        text = re.sub(r"(?m)^\s*\d+[.)]\s+", "", text)
-        values = re.findall(r"\d+(?:[.,]\d+)*", text)
+        values = re.findall(number, text)
         return {
             re.sub(r"[.,]", "", value)
             if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", value)
@@ -46,7 +53,10 @@ def policy_numbers_supported(answer: str, quotes: list[str]) -> bool:
         }
 
     supported = set().union(*(numbers(quote) for quote in quotes))
-    return numbers(answer).issubset(supported)
+    claimed_quantities = set().union(
+        *(numbers(match.group(1)) for match in quantity.finditer(plain_text(answer)))
+    )
+    return claimed_quantities.issubset(supported)
 
 
 def original_quote(text: str, quote: str) -> str | None:
