@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from support_agent.grounding import json_payload, original_quote
+from support_agent.grounding import json_payload, original_quote, substantive_policy_answer
 from support_agent.llm import LLMResponse, MockLLM
 from support_agent.memory import InMemorySessionStore
 from support_agent.orchestrator import AgentOrchestrator
@@ -23,6 +23,16 @@ def test_evidence_normalizes_formatting_but_returns_original_span():
     assert original_quote(source, "Standard shipping is free") is None
     assert json_payload('```json\n{"answer":"ok"}\n```') == '{"answer":"ok"}'
     assert json_payload('prefix {"answer":"ok"}') == 'prefix {"answer":"ok"}'
+
+
+@pytest.mark.parametrize("answer", ["...", "No.", "Không!", "Không có thông tin nào về việc này."])
+def test_non_answers_cannot_be_grounded_by_unrelated_quotes(answer):
+    assert not substantive_policy_answer(answer)
+
+
+def test_policy_answer_with_explanation_is_preserved():
+    assert substantive_policy_answer("No. The policy requires an unopened package.")
+    assert substantive_policy_answer("Không. Chính sách yêu cầu bao bì chưa mở.")
 
 
 @pytest.mark.parametrize(

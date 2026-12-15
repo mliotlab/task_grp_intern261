@@ -18,7 +18,7 @@ from support_agent.conversation import (
     retrieval_query,
 )
 from support_agent.escalation import create_support_ticket
-from support_agent.grounding import json_payload, original_quote
+from support_agent.grounding import json_payload, original_quote, substantive_policy_answer
 from support_agent.guardrails import check_input, check_output, declines_mutation, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
@@ -307,7 +307,7 @@ class AgentOrchestrator:
             answer = reply.answer.strip()
             if (
                 result.tool_calls
-                or not answer
+                or not substantive_policy_answer(answer)
                 or not reply.evidence
                 or ORDER_ID.search(answer)
                 or EMAIL.search(answer)
