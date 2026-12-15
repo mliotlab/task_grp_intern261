@@ -18,7 +18,12 @@ from support_agent.conversation import (
     retrieval_query,
 )
 from support_agent.escalation import create_support_ticket
-from support_agent.grounding import json_payload, original_quote, substantive_policy_answer
+from support_agent.grounding import (
+    json_payload,
+    original_quote,
+    policy_numbers_supported,
+    substantive_policy_answer,
+)
 from support_agent.guardrails import check_input, check_output, declines_mutation, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
@@ -329,6 +334,9 @@ class AgentOrchestrator:
                         Citation(doc_id=chunk.doc_id, snippet=quote, score=chunk.score)
                     )
                     seen.add(key)
+            if not policy_numbers_supported(answer, [citation.snippet for citation in citations]):
+                trace.grounding_status = "unsupported_numeric_claim"
+                return _fallback(text), []
         trace.grounding_status = "supported_excerpt"
         return answer, citations
 

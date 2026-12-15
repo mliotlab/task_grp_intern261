@@ -4,7 +4,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from support_agent.grounding import json_payload, original_quote, substantive_policy_answer
+from support_agent.grounding import (
+    json_payload,
+    original_quote,
+    policy_numbers_supported,
+    substantive_policy_answer,
+)
 from support_agent.llm import LLMResponse, MockLLM
 from support_agent.memory import InMemorySessionStore
 from support_agent.orchestrator import AgentOrchestrator
@@ -33,6 +38,14 @@ def test_non_answers_cannot_be_grounded_by_unrelated_quotes(answer):
 def test_policy_answer_with_explanation_is_preserved():
     assert substantive_policy_answer("No. The policy requires an unopened package.")
     assert substantive_policy_answer("Không. Chính sách yêu cầu bao bì chưa mở.")
+
+
+def test_numeric_claims_must_appear_in_verbatim_evidence():
+    quotes = ["Phí 25.000 VND; thời gian 2–5 ngày."]
+    assert policy_numbers_supported("Shipping is 25,000 VND and takes 2–5 days.", quotes)
+    assert not policy_numbers_supported("Shipping costs 50,000 VND.", quotes)
+    assert not policy_numbers_supported("Shipping takes 7 days.", quotes)
+    assert policy_numbers_supported("1. Shipping is 25,000 VND.", quotes)
 
 
 @pytest.mark.parametrize(

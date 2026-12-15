@@ -27,6 +27,28 @@ def substantive_policy_answer(answer: str) -> bool:
     )
 
 
+def policy_numbers_supported(answer: str, quotes: list[str]) -> bool:
+    """Reject numeric values absent from the verified excerpts.
+
+    This is a conservative value-presence check, not semantic entailment: units,
+    ranges, conditions and nonnumeric factual claims still need evaluation.
+    """
+
+    def numbers(text: str) -> set[str]:
+        # Ignore Markdown numbered-list markers, not numbers inside the claims.
+        text = re.sub(r"(?m)^\s*\d+[.)]\s+", "", text)
+        values = re.findall(r"\d+(?:[.,]\d+)*", text)
+        return {
+            re.sub(r"[.,]", "", value)
+            if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", value)
+            else value.replace(",", ".")
+            for value in values
+        }
+
+    supported = set().union(*(numbers(quote) for quote in quotes))
+    return numbers(answer).issubset(supported)
+
+
 def original_quote(text: str, quote: str) -> str | None:
     quote = quote.strip()
     if not quote:
