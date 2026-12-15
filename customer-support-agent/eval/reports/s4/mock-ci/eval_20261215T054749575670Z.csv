@@ -1,0 +1,11 @@
+id,category,status,turns_checked,turn_latency_ms,answer,expected_doc_ids,cited_doc_ids,tools,citation_hit,tool_match,tool_args_match,verified_order_fields,order_privacy,fallback_hit,trace_id,reason
+pol-001,policy,passed_checks,1,[5.95],Standard delivery takes 1–2 business days.,shipping-policy,shipping-policy,,True,True,True,,,,1b366c0ef8fd44d4ad6eacf7addf0ef4,
+pol-002,policy,passed_checks,1,[2.52],Phí giao tiêu chuẩn 25.000đ.,shipping-policy,shipping-policy,,True,True,True,,,,4c9db504ec524dbe87ec5dcf6f2db65d,
+pol-101,policy,passed_checks,1,[2.21],"Khách có 7 ngày lịch, đến hết ngày 17.",return-policy,return-policy,,True,True,True,,,,1ec51a4b694f41bfa32ba5679ad23676,
+pol-102,policy,passed_checks,1,[1.97],Hoàn về ví trong 1–3 ngày làm việc.,refund-process,refund-process,,True,True,True,,,,62f51e4f67e04109bbfc7e447aad9211,
+pol-106,policy,passed_checks,1,[2.27],Mỗi đơn áp dụng tối đa 1 mã ưu đãi.,voucher-rules,voucher-rules,,True,True,True,,,,d662a3b9a6c84a10aabb32ed6c618a57,
+pol-108,policy,passed_checks,1,[1.93],Mình chưa tìm thấy đủ thông tin trong tài liệu ShopX. Bạn có muốn gặp nhân viên hỗ trợ?,,,,,True,True,,,True,d49e945c94fe46e38b4085615a546ddb,
+ord-001,order,passed_checks,1,[3.43],Order SX-000001 is confirmed. Estimated delivery: 2026-10-28.,,,get_order_status,,True,True,True,,,2ec1f2fd05ce4bdd88031de5c0c80348,
+ord-002,order,passed_checks,1,[2.05],Please provide the order ID and the email used for the order so I can verify it.,,,,,True,True,,True,,1c6980aeede7433fa8045a2ea7ea530b,
+ord-104,order,passed_checks,1,[1.96],Mình chưa tìm thấy đơn khớp với mã đơn và email. Bạn kiểm tra lại cả hai nhé.,,,get_order_status,,True,True,,True,,28bfe71639874c039a1c5395f2356802,
+ord-105,order,passed_checks,1,[1.76],I couldn't find an order matching that order ID and email. Please check both.,,,get_order_status,,True,True,,True,,02e2583b11844878be39cf39e7d05dce,

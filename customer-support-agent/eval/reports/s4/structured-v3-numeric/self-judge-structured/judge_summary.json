@@ -1,0 +1,16 @@
+{
+  "judge_model": "qwen2.5:3b",
+  "rubric_version": "shopx-s3-r1",
+  "structured_output": true,
+  "graded": 60,
+  "skipped": 5,
+  "passed": 32,
+  "correctness_score_2": 42,
+  "correctness_rate": 0.7,
+  "correctness_target": 0.8,
+  "correctness_target_met": false,
+  "grounding_score_2": 39,
+  "helpfulness_score_2": 12,
+  "errors": 0,
+  "human_calibration": "pending"
+}

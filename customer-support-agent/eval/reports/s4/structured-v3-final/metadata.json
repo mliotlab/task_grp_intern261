@@ -1,0 +1,8 @@
+{
+  "Model": "ollama/qwen2.5:3b",
+  "Prompt": "v3",
+  "Commit": "ec5b679c8bcd0799d76ac350d838fa5d1a768ccf",
+  "Dataset SHA-256": "8ccd3c455f70f0416821c8c4d335d23b88140f330de2cb62deb16dafd4710643",
+  "Local KB SHA-256": "7c3235805fb25a9fb141c36f8c985993a7e62509ab0f9e119df9565b7e7f8bb8",
+  "API": "http://127.0.0.1:63765"
+}

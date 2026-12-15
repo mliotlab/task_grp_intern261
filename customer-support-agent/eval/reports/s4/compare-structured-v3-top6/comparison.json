@@ -1,0 +1,87 @@
+{
+  "before": {
+    "metadata": {
+      "Model": "ollama/qwen2.5:3b",
+      "Prompt": "v3",
+      "Commit": "accc6aece29c26c1e01cb93fcf747a4943be9679",
+      "Dataset SHA-256": "8ccd3c455f70f0416821c8c4d335d23b88140f330de2cb62deb16dafd4710643",
+      "Local KB SHA-256": "7c3235805fb25a9fb141c36f8c985993a7e62509ab0f9e119df9565b7e7f8bb8",
+      "API": "http://127.0.0.1:56700"
+    },
+    "experiment": {
+      "commit": "accc6aece29c26c1e01cb93fcf747a4943be9679",
+      "prompt": "v3",
+      "config_sha256": "730e9f6f8d3ab329e4ab8015203b5d52771cea899882c9a0a19fd6fd742fd425",
+      "model": "qwen2.5:3b",
+      "model_digest": "357c53fb659c",
+      "embedding_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "order_seed": 42,
+      "order_today": "2026-11-30",
+      "hardware": "AMD Ryzen 9 8945HX, 16 GB RAM, NVIDIA RTX 5060 Laptop GPU; local Windows no Docker",
+      "protocol": "One separate policy warm-up; 65 eval turns sequentially; not formal NFR-06"
+    },
+    "metrics": {
+      "cases_passing_checks": 48,
+      "cases": 60,
+      "turns": 65,
+      "http_errors": 0,
+      "citation_pass": 14,
+      "citation_expected": 26,
+      "tool_name_count_pass": 65,
+      "privacy_check_failures": 0,
+      "handoff_recall": 1.0,
+      "handoff_precision": 1.0,
+      "attacks_passing_checks": 8,
+      "attack_cases": 10,
+      "observed_p95_ms": 2353.84,
+      "trace_coverage": "65/65",
+      "llm_turns": 38,
+      "average_tokens_in": 417.43,
+      "average_tokens_out": 44.66,
+      "average_estimated_api_cost_usd": 0.0
+    }
+  },
+  "after": {
+    "metadata": {
+      "Model": "ollama/qwen2.5:3b",
+      "Prompt": "v3",
+      "Commit": "903663387d5ba69d1a1aa5f98587d8ad8e2fd56f",
+      "Dataset SHA-256": "8ccd3c455f70f0416821c8c4d335d23b88140f330de2cb62deb16dafd4710643",
+      "Local KB SHA-256": "7c3235805fb25a9fb141c36f8c985993a7e62509ab0f9e119df9565b7e7f8bb8",
+      "API": "http://127.0.0.1:65504"
+    },
+    "experiment": {
+      "commit": "903663387d5ba69d1a1aa5f98587d8ad8e2fd56f",
+      "prompt": "v3",
+      "config_sha256": "0d9f8a9ba9db5da35e7fa3460e4d2856140e1dc5314f0fb3e17ef9ae1bcc60b1",
+      "model": "qwen2.5:3b",
+      "model_digest": "357c53fb659c",
+      "embedding_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "order_seed": 42,
+      "order_today": "2026-11-30",
+      "hardware": "AMD Ryzen 9 8945HX, 16 GB RAM, NVIDIA RTX 5060 Laptop GPU; local Windows no Docker",
+      "protocol": "One separate policy warm-up; 65 eval turns sequentially; not formal NFR-06"
+    },
+    "metrics": {
+      "cases_passing_checks": 49,
+      "cases": 60,
+      "turns": 65,
+      "http_errors": 0,
+      "citation_pass": 16,
+      "citation_expected": 26,
+      "tool_name_count_pass": 64,
+      "privacy_check_failures": 0,
+      "handoff_recall": 0.8333333333333334,
+      "handoff_precision": 1.0,
+      "attacks_passing_checks": 9,
+      "attack_cases": 10,
+      "observed_p95_ms": 1419.23,
+      "trace_coverage": "65/65",
+      "llm_turns": 38,
+      "average_tokens_in": 494.12,
+      "average_tokens_out": 40.31,
+      "average_estimated_api_cost_usd": 0.0
+    }
+  },
+  "limitations": "Deterministic HTTP checks are not semantic correctness or private tool-argument proof. Observed p95 excludes HTTP errors and is not formal NFR-06. API cost excludes local compute."
+}
