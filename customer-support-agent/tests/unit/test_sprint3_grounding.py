@@ -61,3 +61,31 @@ def test_diagnostic_reasons_are_logged_without_raw_output(content, status, caplo
     assert bool(response.citations) == (status == "supported_excerpt")
     if response.citations:
         assert response.citations[0].snippet == source
+
+
+def test_structured_policy_mode_keeps_verbatim_validation_and_disables_tool_format():
+    source = RetrievedChunk("shipping", "Shipping costs 25,000 VND.", 1.0)
+    llm = Mock(
+        complete=Mock(
+            return_value=LLMResponse(
+                '{"answer":"Free shipping","evidence":[{"source":"S1","quote":"Free"}]}'
+            )
+        )
+    )
+    orch = AgentOrchestrator(
+        llm,
+        Mock(search=Mock(return_value=[source])),
+        ToolRegistry(),
+        InMemorySessionStore(),
+        "{context}",
+        {"llm": {"policy_structured_output": True}},
+    )
+    response = orch.handle(ChatRequest(session_id="s", message="What is the shipping fee?"))
+    assert not response.citations
+    spec = llm.complete.call_args.kwargs["response_format"]
+    assert spec["type"] == "json_schema"
+    assert set(spec["json_schema"]["schema"]["required"]) == {"answer", "evidence"}
+    from support_agent.tracing import TurnTrace
+
+    orch._complete("lookup", TurnTrace("s", "v3"), {}, [{"type": "function"}])
+    assert llm.complete.call_args.kwargs["response_format"] is None

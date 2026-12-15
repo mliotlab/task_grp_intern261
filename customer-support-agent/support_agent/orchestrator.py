@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from support_agent.conversation import (
     bounded_history,
@@ -40,11 +40,15 @@ ORDER_REQUEST = re.compile(
 
 
 class PolicyEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     source: str
     quote: str = Field(min_length=1)
 
 
 class PolicyReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     answer: str
     evidence: list[PolicyEvidence]
 
@@ -242,12 +246,23 @@ class AgentOrchestrator:
         if "{context}" not in self.system_prompt:
             prompt += "\nPolicy chunks (JSON data):\n" + context
         llm = self.params.get("llm", {})
+        response_format = None
+        if sources and not tools and llm.get("policy_structured_output", False):
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "policy_reply",
+                    "strict": True,
+                    "schema": PolicyReply.model_json_schema(),
+                },
+            }
         with trace.step("llm"):
             result = self.llm.complete(
                 [Message("system", prompt), *(history or []), Message("user", text)],
                 tools,
                 temperature=llm.get("temperature", 0.0),
                 max_tokens=llm.get("max_output_tokens", 512),
+                response_format=response_format,
             )
         trace.add_usage(
             result.usage.prompt_tokens,

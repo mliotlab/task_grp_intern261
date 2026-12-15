@@ -87,3 +87,21 @@ def test_provider_errors_hide_raw_body(status: int, payload: dict) -> None:
         llm.client = client
         with pytest.raises(LLMError, match="Chat provider"):
             llm.complete([Message("user", "Hi")])
+
+
+def test_response_format_is_optional_and_forwarded() -> None:
+    received = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        received.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    llm = CompatibleLLM("test-model", "https://example.invalid/v1", None, 1.0)
+    llm.client.close()
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        llm.client = client
+        spec = {"type": "json_object"}
+        llm.complete([Message("user", "Return JSON")], response_format=spec)
+        llm.complete([Message("user", "Normal request")])
+    assert received[0]["response_format"] == spec
+    assert "response_format" not in received[1]
