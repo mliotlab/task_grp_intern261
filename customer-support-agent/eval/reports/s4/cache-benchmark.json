@@ -1,0 +1,19 @@
+{
+  "model": "intfloat/multilingual-e5-small",
+  "embedding_revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+  "method": "One full rebuild and one reuse rebuild on unchanged KB, each includes snapshot I/O; cached model weights on disk, local CPU embedding. Not chat NFR-06.",
+  "before": {
+    "seconds": 11.2225,
+    "chunks": 76,
+    "vector_sha256": "70ca82ec189b059ca816d03ebf5814f6a248390971684bfc91111c94add0ff84",
+    "metadata_sha256": "def45d100607288abd793791a5826ee3e670828b153eecafbb6e69399d61c73a"
+  },
+  "after": {
+    "seconds": 0.0206,
+    "chunks": 76,
+    "vector_sha256": "70ca82ec189b059ca816d03ebf5814f6a248390971684bfc91111c94add0ff84",
+    "metadata_sha256": "def45d100607288abd793791a5826ee3e670828b153eecafbb6e69399d61c73a"
+  },
+  "exact_vector_match": true,
+  "exact_metadata_match": true
+}

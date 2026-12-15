@@ -60,6 +60,50 @@ def test_index_refresh_removes_old_chunks_and_keeps_old_index_on_error(tmp_path:
     assert VectorRetriever(out, "tiny").search("refund") == []
 
 
+def test_embedding_reuse_is_revision_and_passage_scoped(tmp_path: Path) -> None:
+    pytest.importorskip("numpy")
+
+    class CountingEmbedder(TinyEmbedder):
+        def __init__(self) -> None:
+            self.batches: list[list[str]] = []
+
+        def encode(self, texts: list[str], *, query: bool = False) -> list[list[float]]:
+            if not query:
+                self.batches.append(texts)
+            return super().encode(texts, query=query)
+
+    kb, out = tmp_path / "kb", tmp_path / "index"
+    kb.mkdir()
+    refund, shipping = kb / "refund.md", kb / "shipping.md"
+    refund.write_text("Refund takes five days.", encoding="utf-8")
+    shipping.write_text("Shipping is free.", encoding="utf-8")
+    embedder = CountingEmbedder()
+    revision = "a" * 40
+
+    def rebuild(rev: str) -> int:
+        return build_index(
+            kb, out, "tiny", embedding_revision=rev, embedder=embedder, reuse_embeddings=True
+        )
+
+    assert rebuild(revision) == 2
+    first = VectorRetriever(out, "tiny", embedding_revision=revision, embedder=embedder)
+    assert rebuild(revision) == 2
+    second = VectorRetriever(out, "tiny", embedding_revision=revision, embedder=embedder)
+    assert second.search("refund") == first.search("refund")
+    assert len(embedder.batches) == 1
+
+    refund.write_text("Refund takes ten days.", encoding="utf-8")
+    assert rebuild(revision) == 2
+    assert embedder.batches[-1] == ["Refund takes ten days."]
+    shipping.unlink()
+    assert rebuild(revision) == 1
+    assert len(embedder.batches) == 2
+    assert rebuild("b" * 40) == 1
+    assert len(embedder.batches) == 3
+    with pytest.raises(ValueError, match="pinned"):
+        rebuild("main")
+
+
 def test_pdf_ingestion_uses_page_metadata(tmp_path: Path) -> None:
     pdf = pytest.importorskip("pypdf")
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
