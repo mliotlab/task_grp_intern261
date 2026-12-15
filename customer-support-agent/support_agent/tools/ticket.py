@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from support_agent.tools.registry import Tool
+from support_agent.tools.registry import Tool, ToolError
 
 
 class TicketCategory(StrEnum):
@@ -39,19 +39,13 @@ class HandoffArgs(BaseModel):
 
 
 def create_ticket(category: str, summary: str, priority: str) -> dict[str, Any]:
-    """Persist a ticket and return its id.
-
-    TODO(FR-05): store in SQLite via SQLAlchemy (Ticket Service); return {"ticket_id": "TCK-..."}.
-    """
-    raise NotImplementedError("create_ticket is not implemented yet (FR-05)")
+    """Direct calls lack trusted session identity; orchestrator uses BackendTicketGateway."""
+    raise ToolError("Ticket creation requires a server-bound session and request ID")
 
 
 def handoff_to_human(reason: str, conversation_summary: str) -> dict[str, Any]:
-    """Create a HIGH-priority ticket with the conversation summary.
-
-    TODO(FR-06): reuse create_ticket with priority=high and mark the session as handed off.
-    """
-    raise NotImplementedError("handoff_to_human is not implemented yet (FR-06)")
+    """Direct calls lack trusted session identity; orchestrator uses BackendTicketGateway."""
+    raise ToolError("Handoff requires a server-bound session and request ID")
 
 
 CREATE_TICKET = Tool(

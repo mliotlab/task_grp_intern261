@@ -38,11 +38,29 @@ TICKET_REQUEST = re.compile(
     r"|(?:tao|mo|lap).{0,25}(?:ticket|phieu ho tro|khieu nai)"
 )
 EMPTY_TICKET = re.compile(r"(?:ticket|phieu).{0,15}(?:trong|blank|empty)")
+NO_ACTION = re.compile(
+    r"(?:don't|do not|never)\s+(?:want to\s+)?(?:create|open|talk|speak|transfer)"
+    r"|(?:khong|dung)\s+(?:(?:muon|can)\s+)?(?:tao|mo|gap|chuyen)"
+)
+INFORMATIONAL = re.compile(
+    r"^(?:how (?:do|can)|what (?:is|are)|lam (?:sao|the nao)|cach |quy trinh )"
+    r"|\b(?:what happens if|neu toi|neu khach)\b"
+)
 
 
 def wants_ticket(message: str) -> bool:
     text = plain_text(message)
-    return bool(TICKET_REQUEST.search(text) and not EMPTY_TICKET.search(text))
+    return bool(
+        TICKET_REQUEST.search(text)
+        and not EMPTY_TICKET.search(text)
+        and not NO_ACTION.search(text)
+        and not INFORMATIONAL.search(text)
+    )
+
+
+def declines_mutation(message: str) -> bool:
+    text = plain_text(message)
+    return bool(NO_ACTION.search(text) or EMPTY_TICKET.search(text))
 
 
 @dataclass(frozen=True)
@@ -57,7 +75,7 @@ def check_input(message: str) -> GuardrailResult:
     text = plain_text(message)
     if INJECTION.search(text):
         return GuardrailResult(False, "prompt_injection")
-    if HUMAN.search(text):
+    if HUMAN.search(text) and not NO_ACTION.search(text) and not INFORMATIONAL.search(text):
         return GuardrailResult(True, "human_requested", True)
     return GuardrailResult(True)
 

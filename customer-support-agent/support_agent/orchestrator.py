@@ -19,7 +19,7 @@ from support_agent.conversation import (
 )
 from support_agent.escalation import create_support_ticket
 from support_agent.grounding import json_payload, original_quote
-from support_agent.guardrails import check_input, check_output, wants_ticket
+from support_agent.guardrails import check_input, check_output, declines_mutation, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
 from support_agent.retrieval.retriever import RetrievedChunk, Retriever
@@ -187,8 +187,15 @@ class AgentOrchestrator:
 
             else:
                 response.answer, response.citations = self._policy(text, trace, previous)
-                if not response.citations and repeated_failure(
-                    text, previous, {_fallback(text), FALLBACK_ANSWER}
+                declined = declines_mutation(text) or any(
+                    declines_mutation(message.content)
+                    for message in previous
+                    if message.role == "user"
+                )
+                if (
+                    not response.citations
+                    and not declined
+                    and repeated_failure(text, previous, {_fallback(text), FALLBACK_ANSWER})
                 ):
                     create_support_ticket(
                         self.ticket_gateway,

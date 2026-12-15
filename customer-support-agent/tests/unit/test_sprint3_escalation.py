@@ -103,3 +103,20 @@ def test_budget_and_wrong_session_receipt_cannot_confirm(agent):
         ticket_id="TK-000002", session_id="other", is_handoff=True, priority="high"
     )
     assert ask(orch, "Talk to a human").ticket_id is None
+
+
+def test_repeated_failure_honors_previous_decline_until_explicit_human_request(agent):
+    orch, gateway = agent
+    ask(orch, "Do not create a ticket")
+    ask(orch, "Shipping to Mars?")
+    ask(orch, "Shipping to Mars?")
+    gateway.execute.assert_not_called()
+    response = ask(orch, "Talk to a human")
+    assert response.handoff
+
+
+def test_repeating_empty_ticket_request_cannot_trigger_automatic_handoff(agent):
+    orch, gateway = agent
+    ask(orch, "Create an empty ticket")
+    ask(orch, "Create an empty ticket")
+    gateway.execute.assert_not_called()
