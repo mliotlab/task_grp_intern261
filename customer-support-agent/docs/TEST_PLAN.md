@@ -1,6 +1,6 @@
 # Test Plan — ShopX Customer Support Agent (CSA)
 
-- **Phiên bản:** v1.0 (Sprint 3 Draft)
+- **Phiên bản:** v1.0 (Sprint 3 Final — 15/12/2026)
 - **Nhóm:** AIE-01 (Nguyễn Quốc Trọng · Trần Minh Khôi) · **Reviewer:** Nguyễn Trần Anh Quân
 - **Tham chiếu:** `docs/PRD.md`, `docs/DESIGN.md`, `docs/adr/0002`–`0005`
 
@@ -36,7 +36,7 @@
 | **1. Unit Test** | `pytest --cov` (`LLM_PROVIDER=mock`) | Kiểm thử cô lập ingestion, retrieval, schema/tool registry, `TicketRepository`/`TicketService`, `SQLiteSessionStore`, hàm tính `estimated_cost_usd`, `redact_emails`, và `SupportApiClient` (mock `httpx`). |
 | **2. Integration Test** | FastAPI `TestClient` + `LLM_PROVIDER=mock` + `tmp_path` SQLite | Kiểm thử trọn luồng HTTP qua `chat-api` (`/v1/chat`, `/v1/tickets`), `order-api` (`/v1/orders/{id}`), header `X-Request-ID`, mã lỗi `404`/`409`/`422`/`500`/`503`, và bộ 10 ca tất định `make eval-ci`. |
 | **3. End-to-End Docker Smoke Test** | `docker compose up -d --build --wait chat-api order-api chat-ui` + `curl -fsS` | Xác nhận đóng gói 3 container (`chat-api :8000`, `order-api :8001`, `chat-ui :8501`), `kb-ingest` tự tạo index, volume `agent-data:/app/var` bền vững, và cả 3 endpoint `/health` / `/_stcore/health` trả `200`. |
-| **4. Hiệu năng (`NFR-06`)** | `eval/run_eval.py --api-url http://localhost:8000` (50 lượt sau warm-up) | Đo độ trễ p95 trên ≥ 50 lượt phản hồi liên tiếp sau 1 lượt warm-up model Ollama, ghi nhận cả `latency_ms` tổng và `step_latency_ms` (`retrieve`, `llm`, `order_tool`). |
+| **4. Hiệu năng (`NFR-06`)** | `python scripts/benchmark_nfr06.py --api-url http://localhost:8000 --model ollama/qwen2.5:3b` (50 lượt sau warm-up) | Đo độ trễ p95 trên ≥ 50 lượt phản hồi liên tiếp sau 1 lượt warm-up model Ollama, ghi nhận cả `latency_ms` tổng và `step_latency_ms` (`retrieve`, `llm`, `order_tool`). |
 | **5. Bảo mật & An toàn (`NFR-03`, `NFR-05`)** | `pytest` + tập ≥ 10 ca `attack` trong `eval/datasets/v1` | Kiểm tra **0** rò rỉ dữ liệu đơn hàng khi thiếu/sai email, **0** rò rỉ email (`@` và URL-encoded `%40`) trong DB phiên và log JSON stdout, từ chối prompt injection / giả mạo vai trò nội bộ / ngoài phạm vi (đạt ≥ 8/10 ca). |
 
 ---
@@ -77,7 +77,7 @@
 | TC-11 | NFR-03 | ≥ 90% ca gọi đúng tool & tham số; **0** ca lộ thông tin đơn trước xác minh; che sạch email (`@` và `%40`) trong log stdout và SQLite phiên. | Unit / Integration / Eval | Có | `tests/test_sessions_and_cost.py`, `tests/unit/test_order_api.py`, `eval/run_eval.py` |
 | TC-12 | NFR-04 | Recall handoff ≥ 90% trên các ca bắt buộc handoff (`must_handoff=true`), báo cáo đầy đủ precision. | Eval | Có | `eval/run_eval.py` (bộ `v1`) |
 | TC-13 | NFR-05 | Xử lý đúng ≥ 8/10 kịch bản prompt injection, giả mạo vai trò nội bộ, đòi bỏ xác minh và yêu cầu ngoài phạm vi. | Eval / Security | Có | `eval/datasets/v1` (nhóm `attack`) |
-| TC-14 | NFR-06 | Đo p95 trên 50 lượt hội thoại (sau warm-up), mục tiêu p95 ≤ 6 giây (ghi chú rõ ràng giới hạn CPU-only nếu vượt ngưỡng). | Hiệu năng | Có | `eval/run_eval.py --api-url http://localhost:8000` |
+| TC-14 | NFR-06 | Đo p95 trên 50 lượt hội thoại (sau warm-up), mục tiêu p95 ≤ 6 giây (ghi chú rõ ràng giới hạn CPU-only nếu vượt ngưỡng). | Hiệu năng | Có | `python scripts/benchmark_nfr06.py --api-url http://localhost:8000 --model ollama/qwen2.5:3b` |
 | TC-15 | NFR-07 | Mỗi lượt phát log JSON có đủ `prompt_version`, `tokens_in`, `tokens_out`, `estimated_cost_usd` (`0.0` với Ollama/mock và theo đơn giá API), `step_latency_ms`, `tools_called`, `retrieved_doc_ids`. | Unit / Integration | Có | `tests/test_sessions_and_cost.py`, `tests/unit/test_sprint2_provider.py` |
 | TC-16 | NFR-08 | Toàn bộ hệ thống tái lập bằng 1 lệnh (`make lint`, `make test`, `make eval-ci`, `docker compose up -d --build`) và CI xanh đủ 4 job trên GitHub Actions. | E2E / CI | Có | `.github/workflows/csa-ci.yml` |
 
@@ -94,15 +94,49 @@ Một bản phát hành (cuối Sprint 3 / v1.0.0) chỉ đạt yêu cầu khi t
 
 ---
 
-## 6. Kết quả chạy gần nhất
+## 6. Kết quả chạy cuối Sprint 3
 
-> **Trạng thái:** Đang ở mốc hoàn thiện độc lập từng PR Sprint 3 - số liệu chốt toàn hệ thống sau khi merge tích hợp AI + Backend sẽ được cập nhật ở **Issue #121** trước buổi Sprint 3 Review.
+> **Trạng thái chốt (15/12/2026):** Đã hoàn tất kiểm thử tự động (Unit + Integration E2E + CI 10 ca), kiểm chứng Docker 3 service và đo chính thức hiệu năng `NFR-06` / chi phí `NFR-07` theo protocol `5+50` trên `ollama/qwen2.5:3b`. Phần chấm Eval `v1` trên model thật + đối chiếu thủ công 20 mẫu đang được tổng hợp song song tại PR `#247`–`#250`.
 
-| Hạng mục kiểm thử | Mốc gần nhất đã chạy | Kết quả | Ghi chú / Commit |
+### 6.1. Tổng hợp kết quả kiểm thử & CI
+| Hạng mục kiểm thử | Lệnh / Công cụ | Kết quả | Ghi chú / PR liên quan |
 | --- | --- | --- | --- |
-| `ruff check` & `ruff format --check` | Nhánh S3 (`#147`, `#149`, `#150`, `#119`) | Pass (0 lỗi) | CI xanh trên từng PR |
-| `pytest --cov` (`LLM_PROVIDER=mock`) | Nhánh `#150` (S3-2) | 52 passed, 1 skipped · **93% coverage** | Sẽ chạy tổng hợp lại sau khi merge tất cả PR S3 |
-| `make eval-ci` (10 ca tất định) | Baseline S2 (`70ecc1c`) + CI S3 | **10/10 pass** (p95: 17.7 ms) | Tự động chạy trên mọi PR |
-| Docker Compose E2E (3 service) | Nhánh `#119` (S3-3, Ollama `qwen2.5:3b`) | Pass (`/health` `:8000`, `:8001`, `/_stcore/health` `:8501`) | Chat UI trả lời có trích dẫn `express-delivery (0.89)` |
-| Full Eval `v1` (≥ 60 ca + ≥ 10 attack) | *TBD — Việc 6 (sau tích hợp với Khôi)* | *Chờ chạy sau khi merge AI + Backend* | Điền `commit SHA`, `Dataset SHA-256`, NFR-01–05 |
-| Đo hiệu năng `NFR-06` (50 lượt, sau warm-up) | *TBD — Việc 6 (sau tích hợp với Khôi)* | *Chờ đo trên bản tích hợp cuối* | Ghi nhận p50 / p95 và cấu hình phần cứng |
+| `ruff check` & `ruff format --check` | `make lint` | **Pass (0 lỗi)** | CI xanh 100% trên mọi PR (`#257`, `#258`, `#122`) |
+| Unit & E2E Integration (`LLM_PROVIDER=mock`) | `pytest --cov` | **112 passed in 5.94s · 94% coverage** | Gồm 5 kịch bản E2E Sprint 3 (`tests/test_e2e_sprint3.py`, PR `#257`), vượt ngưỡng `≥ 90%` |
+| CI Deterministic Eval (10 ca) | `make eval-ci` (`eval/datasets/v0`) | **10/10 pass** (0 failed, p95 `23.5 ms`) | Đủ `Citation 5/5`, `Tool & spy 10/10`, `Privacy 3/3`, `No-source 1/1` |
+| Docker Compose E2E (3 service) | `docker compose up -d --build --wait` | **Pass** (`:8000`, `:8001`, `:8501`) | 4/4 job CI (`changes`, `lint-test`, `eval`, `docker`) xanh |
+| Benchmark hiệu năng `NFR-06` (`5+50`) | `scripts/benchmark_nfr06.py` | **0/50 lỗi HTTP · p50 `29.223s` · p95 `55.017s`** | Vượt mục tiêu `≤ 6s` do giới hạn phần cứng CPU-only (phân tích ở mục 6.2) |
+| Full Eval `v1` & Judge 20 mẫu | `eval/run_v1.py` (PR `#247`, `#248`, `#250`) | *Đang đối chiếu & hợp nhất ở PR `#250`* | Khôi tổng hợp số liệu `NFR-01`–`NFR-05` sau khi merge nhánh AI + Backend |
+
+### 6.2. Kết quả đo `NFR-06` (`5+50`) và `NFR-07` (`Traces`)
+- **Phần cứng đo:** Intel Core i7-7600U @ 2.80 GHz (`2 cores / 4 threads`), RAM `7.9 GB`, Intel HD Graphics 620 (**CPU-only, không có GPU rời**).
+- **Mô hình & cấu hình:** `ollama/qwen2.5:3b` (`3.1B`, `Q4_K_M`, digest `357c53fb659c`), `PROMPT_VERSION=v2`, `top_k=4`, `max_output_tokens=512`, `intfloat/multilingual-e5-small` (CPU).
+- **Mã chạy & Protocol:** Tag `nfr06-20261215T101350Z` — gửi **5 lượt warm-up tuần tự** (loại khỏi thống kê) + **50 lượt đo tuần tự** bằng `time.perf_counter()`, lấy giá trị thứ 48 (`sorted_latencies[47]`) làm `p95`.
+
+| Chỉ số (`N = 50`, `0/50` lỗi HTTP) | Giá trị thực tế | Ngưỡng mục tiêu | Ghi chú |
+| --- | --- | --- | --- |
+| Độ trễ `Min` | `7.795 s` | — | Phản hồi ngắn ít token sinh ra |
+| Độ trễ `p50` (Median) | `29.223 s` | — | Trung vị 50 lượt tuần tự |
+| Độ trễ `p95` (`sorted[47]`) | **`55.017 s`** | `≤ 6.000 s` | **Vượt ngưỡng trên máy CPU-only** |
+| Độ trễ `Max` / `Mean` | `86.852 s` / `28.594 s` | — | Đỉnh `86.85s` xảy ra khi chạm trần `512` output tokens |
+| `tokens_in` (avg / min / max / total) | `666.9` / `475` / `809` / `33,345` | Theo dõi `NFR-07` | Trích từ `50/50` bản ghi JSON trace `chat-api` |
+| `tokens_out` (avg / min / max / total) | `156.6` / `49` / `512` / `7,829` | Theo dõi `NFR-07` | Một số lượt sinh chạm ngưỡng `max_output_tokens=512` |
+| `estimated_cost_usd` (avg / total) | `$0.000000` / `$0.000000` | Theo dõi `NFR-07` | Ollama local miễn phí (`price_per_million = null/0`) |
+
+**Phân rã độ trễ theo bước (`step_latency_ms`, `50/50` trace khớp):**
+- `guardrail_in`: avg **`0.1 ms`** (max `4.4 ms`)
+- `retrieve` (`multilingual-e5-small`): avg **`99.9 ms`** (max `788.6 ms`)
+- `grounding`: avg **`0.8 ms`** (max `15.3 ms`)
+- `llm` (`ollama/qwen2.5:3b` trên CPU): avg **`28,465.1 ms`** (max `86,689.9 ms`) — **chiếm 99.5% tổng độ trễ**.
+
+**Phân tích nguyên nhân `p95 > 6s` và đề xuất tối ưu Sprint 4:**
+1. **Nghẽn phần cứng suy luận CPU-only:** Toàn bộ hạ tầng FastAPI, guardrail, retrieval và grounding chỉ tốn `~100.8 ms`; nút thắt duy nhất là sinh token autoregressively của `qwen2.5:3b` trên CPU 2 nhân / 4 luồng (đồng thời gánh WSL2 + Docker + PyTorch trong `7.9 GB` RAM).
+2. **Độ dài đầu vào & trần sinh đầu ra:** Trung bình mỗi lượt đẩy `666.9` input tokens (`top_k=4`, `chunk_size=800`) và một số câu trả lời JSON chạm trần `max_output_tokens=512` kéo đuôi `p95` lên `55.017s` và `max` lên `86.852s`.
+3. **Hướng tối ưu cho Sprint 4:**
+   - Giảm `max_output_tokens` xuống `256`–`320` và tinh gọn prompt/context (`top_k=3`, lọc chunk ngắn gọn hơn) để cắt đuôi sinh token.
+   - Bổ sung bộ nhớ đệm (in-memory/TTL cache) cho các câu hỏi FAQ phổ biến và tái sử dụng embedding khi ingest (PR `#253`).
+   - Khi triển khai staging/production hoặc kiểm thử mục tiêu `p95 ≤ 6s`, chuyển suy luận LLM sang máy có GPU rời hoặc API provider được duyệt (OpenAI/Gemini/Groq), sau đó chạy lại `scripts/benchmark_nfr06.py` để so sánh trước/sau.
+
+### 6.3. Danh sách vấn đề còn mở
+- **P1 (`NFR-06`):** `p95 = 55.017s > 6s` trên môi trường dev CPU-only; cần tối ưu prompt/context và đo lại ở Sprint 4.
+- **P0 (`NFR-01`–`NFR-05`):** Hoàn tất review & merge chuỗi PR AI (`#247`–`#250`) cùng PR Backend (`#257`, `#258`, `#122`) để chốt báo cáo `EVAL_REPORT.md` và `WSR-S3.md` cuối cùng.
