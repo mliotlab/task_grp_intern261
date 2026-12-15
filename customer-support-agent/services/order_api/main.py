@@ -13,9 +13,9 @@ import logging
 import re
 from datetime import date
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Path, Query
 from pydantic import BaseModel, EmailStr, ValidationError
 
 from support_agent import __version__
@@ -104,10 +104,21 @@ def load_orders() -> dict[str, Order]:
         raise OrderFixtureError("Order fixture is invalid") from exc
 
 
-app = FastAPI(title="ShopX Order API (mock)", version=__version__)
+app = FastAPI(
+    title="ShopX Order API (mock)",
+    description="Synthetic order lookup service verifying order_id and customer email (FR-04).",
+    version=__version__,
+)
 
 
-@app.get("/health", tags=["ops"])
+@app.get(
+    "/health",
+    tags=["ops"],
+    summary="Order API health check",
+    responses={
+        200: {"content": {"application/json": {"example": {"status": "ok", "orders_loaded": 100}}}}
+    },
+)
 def health() -> dict[str, str | int]:
     try:
         orders_loaded = len(load_orders())
@@ -116,18 +127,53 @@ def health() -> dict[str, str | int]:
     return {"status": "ok", "orders_loaded": orders_loaded}
 
 
-@app.get("/v1/orders/{order_id}", response_model=OrderStatus, tags=["orders"])
-def get_order(order_id: str, email: EmailStr = Query(...)) -> OrderStatus:
+@app.get(
+    "/v1/orders/{order_id}",
+    response_model=OrderStatus,
+    tags=["orders"],
+    summary="Look up order status after email verification",
+    responses={
+        200: {
+            "content": {
+                "application/json": {
+                    "example": {
+                        "order_id": "SX-000001",
+                        "status": "shipped",
+                        "estimated_delivery": "2026-12-05",
+                        "carrier": "GHN",
+                    }
+                }
+            }
+        },
+        404: {
+            "description": "Order not found or email mismatch (generic error prevents leakage).",
+            "content": {"application/json": {"example": {"detail": "Order not found"}}},
+        },
+        422: {"description": "Missing or malformed email query parameter."},
+        503: {
+            "description": "Synthetic order fixture is missing or unreadable.",
+            "content": {"application/json": {"example": {"detail": "Order data unavailable"}}},
+        },
+    },
+)
+def get_order(
+    order_id: Annotated[str, Path(description="ShopX order ID.", examples=["SX-000001"])],
+    email: Annotated[
+        EmailStr,
+        Query(
+            description="Customer email matching the order.",
+            examples=["customer001@example.com"],
+        ),
+    ],
+) -> OrderStatus:
     """Return the order status only if `order_id` and `email` match (FR-04, NFR-03)."""
     try:
         orders = load_orders()
     except OrderFixtureError as exc:
         raise HTTPException(status_code=503, detail="Order data unavailable") from exc
-
     order = orders.get(order_id)
     if order is None or normalize_email(str(order.email)) != normalize_email(str(email)):
         raise HTTPException(status_code=404, detail="Order not found")
-
     return OrderStatus(
         order_id=order.order_id,
         status=order.status,

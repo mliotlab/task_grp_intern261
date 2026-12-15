@@ -1,0 +1,10 @@
+# Local secrets & runtime databases (belt-and-suspenders alongside root .gitignore)
+.env
+.env.*
+!.env.example
+backups/
+var/*.db
+
+# Auto-generated local eval outputs (use `git add -f` only for intentional baseline snapshots)
+eval/reports/eval_*.md
+eval/reports/eval_*.csv
