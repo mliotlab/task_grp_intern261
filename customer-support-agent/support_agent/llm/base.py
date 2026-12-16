@@ -51,4 +51,5 @@ class LLMClient(Protocol):
         *,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse: ...

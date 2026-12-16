@@ -79,6 +79,7 @@ class CompatibleLLM:
         *,
         temperature: float = 0.0,
         max_tokens: int = 512,
+        response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         body = {
             "model": self.model,
@@ -88,6 +89,8 @@ class CompatibleLLM:
         }
         if tools:
             body["tools"] = tools
+        if response_format is not None:
+            body["response_format"] = response_format
         try:
             response = self.client.post(self.endpoint, json=body)
             response.raise_for_status()

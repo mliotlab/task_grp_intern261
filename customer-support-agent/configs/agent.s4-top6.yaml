@@ -1,0 +1,18 @@
+# S4 retrieval experiment: change only top_k from 4 to 6.
+llm:
+  temperature: 0.1
+  max_output_tokens: 512
+  price_per_million_input_tokens: null
+  price_per_million_output_tokens: null
+  policy_structured_output: true
+
+agent:
+  max_history_turns: 6
+  max_tool_steps: 5
+  handoff_after_failed_turns: 2
+
+retrieval:
+  top_k: 6
+  chunk_size: 800
+  chunk_overlap: 120
+  min_score: 0.3

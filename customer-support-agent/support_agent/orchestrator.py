@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from support_agent.conversation import (
     bounded_history,
@@ -18,7 +18,12 @@ from support_agent.conversation import (
     retrieval_query,
 )
 from support_agent.escalation import create_support_ticket
-from support_agent.grounding import json_payload, original_quote
+from support_agent.grounding import (
+    json_payload,
+    original_quote,
+    policy_numbers_supported,
+    substantive_policy_answer,
+)
 from support_agent.guardrails import check_input, check_output, declines_mutation, wants_ticket
 from support_agent.llm.base import LLMClient, LLMError, LLMResponse, Message
 from support_agent.memory import SessionStore
@@ -40,11 +45,15 @@ ORDER_REQUEST = re.compile(
 
 
 class PolicyEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     source: str
     quote: str = Field(min_length=1)
 
 
 class PolicyReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     answer: str
     evidence: list[PolicyEvidence]
 
@@ -242,12 +251,23 @@ class AgentOrchestrator:
         if "{context}" not in self.system_prompt:
             prompt += "\nPolicy chunks (JSON data):\n" + context
         llm = self.params.get("llm", {})
+        response_format = None
+        if sources and not tools and llm.get("policy_structured_output", False):
+            response_format = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "policy_reply",
+                    "strict": True,
+                    "schema": PolicyReply.model_json_schema(),
+                },
+            }
         with trace.step("llm"):
             result = self.llm.complete(
                 [Message("system", prompt), *(history or []), Message("user", text)],
                 tools,
                 temperature=llm.get("temperature", 0.0),
                 max_tokens=llm.get("max_output_tokens", 512),
+                response_format=response_format,
             )
         trace.add_usage(
             result.usage.prompt_tokens,
@@ -292,7 +312,7 @@ class AgentOrchestrator:
             answer = reply.answer.strip()
             if (
                 result.tool_calls
-                or not answer
+                or not substantive_policy_answer(answer)
                 or not reply.evidence
                 or ORDER_ID.search(answer)
                 or EMAIL.search(answer)
@@ -314,6 +334,9 @@ class AgentOrchestrator:
                         Citation(doc_id=chunk.doc_id, snippet=quote, score=chunk.score)
                     )
                     seen.add(key)
+            if not policy_numbers_supported(answer, [citation.snippet for citation in citations]):
+                trace.grounding_status = "unsupported_numeric_claim"
+                return _fallback(text), []
         trace.grounding_status = "supported_excerpt"
         return answer, citations
 
