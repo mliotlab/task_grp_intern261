@@ -46,7 +46,8 @@ test-results/
 **/runs/
 **/mlruns/
 **/wandb/
-**/var/                # runtime data: uploads, SQLite files, vector stores, annotated images
+# runtime data: uploads, SQLite files, vector stores, annotated images
+**/var/
 *.sqlite
 *.sqlite3
 *.db
