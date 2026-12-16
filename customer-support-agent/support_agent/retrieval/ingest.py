@@ -102,6 +102,7 @@ def build_index(
     chunk_size: int = 800,
     overlap: int = 120,
     embedder: Embedder | None = None,
+    reuse_embeddings: bool = False,
 ) -> int:
     """Build and publish a complete snapshot, replacing stale or deleted chunks."""
     if not 0 <= overlap < chunk_size:
@@ -109,5 +110,12 @@ def build_index(
     chunks = [
         chunk for doc in load_documents(kb_dir) for chunk in chunk_text(doc, chunk_size, overlap)
     ]
-    write_index(vector_store_dir, chunks, embedding_model, embedding_revision, embedder)
+    write_index(
+        vector_store_dir,
+        chunks,
+        embedding_model,
+        embedding_revision,
+        embedder,
+        reuse_embeddings=reuse_embeddings,
+    )
     return len(chunks)

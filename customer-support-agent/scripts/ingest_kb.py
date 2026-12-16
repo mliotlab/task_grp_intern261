@@ -11,6 +11,11 @@ from support_agent.retrieval.ingest import build_index, chunk_text, load_documen
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--reuse-embeddings",
+        action="store_true",
+        help="Reuse unchanged passages from the previous index (requires EMBEDDING_REVISION).",
+    )
     args = parser.parse_args()
     settings = get_settings()
     params = settings.agent_params()["retrieval"]
@@ -30,6 +35,7 @@ def main() -> None:
         embedding_revision=settings.embedding_revision or None,
         chunk_size=params["chunk_size"],
         overlap=params["chunk_overlap"],
+        reuse_embeddings=args.reuse_embeddings,
     )
     print(f"Indexed {count} chunks into {settings.vector_store_dir}")
 

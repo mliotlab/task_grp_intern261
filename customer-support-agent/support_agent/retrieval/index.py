@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Protocol
+from zipfile import BadZipFile
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -48,22 +50,65 @@ def normalized_vectors(vectors: list[list[float]], expected: int) -> NDArray:
     return matrix / norms
 
 
+def _passage(chunk: Chunk) -> str:
+    section = chunk.metadata.get("section")
+    return f"{section}\n{chunk.text}" if section else chunk.text
+
+
+def _cached_passages(directory: Path, model: str, revision: str) -> dict[str, NDArray]:
+    """Read reusable vectors only from a compatible, valid published snapshot."""
+    import numpy as np
+
+    from support_agent.retrieval.ingest import Chunk
+
+    try:
+        with np.load(directory / INDEX_FILENAME, allow_pickle=False) as snapshot:
+            info = json.loads(snapshot["metadata"].item())
+            vectors = snapshot["vectors"]
+        if (info["version"], info["model"], info["revision"]) != (INDEX_VERSION, model, revision):
+            return {}
+        chunks = [Chunk(**chunk) for chunk in info["chunks"]]
+        if (
+            vectors.ndim != 2
+            or not vectors.shape[1]
+            or len(chunks) != len(vectors)
+            or not np.isfinite(vectors).all()
+            or not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
+        ):
+            return {}
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile):
+        return {}
+    return {_passage(chunk): vector for chunk, vector in zip(chunks, vectors, strict=True)}
+
+
 def write_index(
     directory: Path,
     chunks: list[Chunk],
     model: str,
     revision: str | None,
     embedder: Embedder | None,
+    *,
+    reuse_embeddings: bool = False,
 ) -> None:
     import numpy as np
 
+    if reuse_embeddings and not (revision and re.fullmatch(r"[0-9a-fA-F]{40}", revision)):
+        raise ValueError("Embedding reuse requires a pinned 40-character embedding revision.")
     if chunks:
-        embedder = embedder or SentenceEmbedder(model, revision)
-        passages = []
-        for chunk in chunks:
-            section = chunk.metadata.get("section")
-            passages.append(f"{section}\n{chunk.text}" if section else chunk.text)
-        vectors = normalized_vectors(embedder.encode(passages), len(chunks))
+        passages = [_passage(chunk) for chunk in chunks]
+        if reuse_embeddings and revision:
+            cached = _cached_passages(directory, model, revision)
+            missing = list(dict.fromkeys(passage for passage in passages if passage not in cached))
+            if missing:
+                embedder = embedder or SentenceEmbedder(model, revision)
+                encoded = normalized_vectors(embedder.encode(missing), len(missing))
+                if cached and encoded.shape[1] != next(iter(cached.values())).shape[0]:
+                    raise ValueError("Cached embedding dimensions differ; rebuild without reuse.")
+                cached.update(zip(missing, encoded, strict=True))
+            vectors = np.stack([cached[passage] for passage in passages])
+        else:
+            embedder = embedder or SentenceEmbedder(model, revision)
+            vectors = normalized_vectors(embedder.encode(passages), len(passages))
     else:
         vectors = np.empty((0, 0), dtype=np.float32)
 
