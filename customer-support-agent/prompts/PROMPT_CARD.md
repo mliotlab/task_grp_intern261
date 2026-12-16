@@ -17,8 +17,8 @@ nhân viên đã kết nối. Không truy cập dữ liệu người dùng thậ
 | --- | --- |
 | LLM được mentor chốt | Ollama `qwen2.5:3b`, digest `357c53fb659c` (Q4_K_M), [ADR-0002](../docs/adr/0002-llm-provider.md) |
 | Provider mặc định repo | `mock` cho CI; `PROMPT_VERSION=v2` trong .env.example. Model mặc định cấu hình mock không phải model chạy thật |
-| Baseline S4 | [v3.md](system/v3.md), `configs/agent.yaml`, commit db55f68 |
-| Candidate đang đánh giá | v3 + [agent.s4-structured.yaml](../configs/agent.s4-structured.yaml) + guardrails code mới; lần cuối commit `ec5b679` |
+| Baseline S4 | [v3.md](system/v3.md), `configs/agent.yaml`, commit đo `db55f68` (PR #247, #248, #249) |
+| Candidate đang đánh giá | v3 + [agent.s4-structured.yaml](../configs/agent.s4-structured.yaml) + guardrails code mới; lần cuối commit đo `ec5b679` (PR #252). Bảng đối chiếu commit ở [Evaluation Report S4](../docs/EVAL_REPORT.md), mục 3 |
 | Prompt thử nghiệm | [v4.md](system/v4.md) rút gọn; [v5.md](system/v5.md) nhấn mạnh thiếu nguồn. Không promote vì regression handoff |
 | Tool schema | [tools/v1.json](tools/v1.json); registry/Pydantic là contract runtime, chỉ tool lookup được cung cấp ở luồng order; ticket/handoff do server quyết định |
 | Generation | Temperature 0.1; max output 512; 4096 context ghi từ Ollama trong lần đo |
@@ -99,6 +99,7 @@ một biến; lưu metadata, results JSONL, Markdown và comparison CSV; đọc 
 tool, handoff, citation, correctness, cost/latency. Dùng dev set riêng để phát triển, không lấy test
 case vào few-shot. Review và CI xanh trước merge. Chỉ cập nhật `PROMPT_VERSION` và cấu hình release
 khi các gate đạt hoặc mentor phê duyệt ngoại lệ có ghi nhận. Rollback bằng prompt/config cũ và
-restart Chat API; nếu đổi embedding model phải full rebuild index rồi restart.
+restart Chat API; nếu đổi embedding model phải full rebuild index rồi restart. Lệnh Docker Compose cho
+rebuild index và restart nằm ở [Runbook](../docs/RUNBOOK.md), mục 3 và 4.
 
 Xem [AI handoff](../docs/SPRINT_4_AI_HANDOFF.md) để chạy lại và cung cấp evidence cho release.

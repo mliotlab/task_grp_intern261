@@ -125,6 +125,24 @@ tính trung bình token và chi phí API cho toàn bộ 65 lượt; local Ollama
 điện/máy. Các lần chạy có độ biến thiên runtime/model; một lần mỗi cấu hình không đủ để khẳng định
 cải thiện độ trễ dài hạn. Xem [evidence directory](../eval/reports/s4/).
 
+Commit trong `metadata.json` là commit thật lúc đo, nằm ở nhánh nguồn cục bộ của Khôi nên không tra
+được trên GitHub. Giữ nguyên metadata và dùng bảng dưới để tìm đúng thay đổi; tra theo số PR vì squash
+merge không đưa commit con vào main.
+
+| Lần chạy | Commit đo | PR | Commit trong PR |
+| --- | --- | --- | --- |
+| baseline | `db55f68` | #247, #248, #249 | `2ce073e` (cùng code runtime, config, prompt, KB) |
+| prompt-v4 | `eb11510` | #252 | `706288b` |
+| structured-v3 | `406d81d` | #252 | `0aa83a2` |
+| structured-v5 | `db19d9c` | #252 | `3d2f75f` |
+| structured-v3-safety | `accc6ae` | #252 | `2d3504f` |
+| structured-v3-top6 | `9036633` | #252 | `12a1bc8` |
+| structured-v3-numeric | `254b478` | #252 | `e423f28` |
+| structured-v3-final | `ec5b679` | #252 | `c851038` |
+
+Mỗi cặp commit ở #252 có cùng nội dung patch. Ba lần chạy cuối (top6, numeric, final) đo trên cây code
+có thêm cache embedding opt-in của #253.
+
 ## 4. Kết quả trước/sau
 
 Bảng dưới ghi **deterministic HTTP checks**, không diễn giải 48/60 thành semantic correctness.
@@ -242,7 +260,8 @@ Judge schema trên code cuối: 60 graded, 5 skip lượt giữa, 0 error, groun
 (`support_agent/` và `services/`, config omit UI), Ruff check + format pass (143 file), validate
 60 case / 65 lượt, reduced mock eval 10/10 (citation 5/5, tool args spy 10/10).
 Lần thử gate rộng làm giảm mock 9/10; sau fix phạm vi kiểm đại lượng đã trở lại 10/10.
-Chưa phải CI GitHub main hoặc Docker smoke.
+Chưa phải CI GitHub main hoặc Docker smoke. Output mock không lưu cùng evidence model thật: chạy lại bằng
+`make eval-ci`, hoặc xem artifact `csa-eval-report` của CSA CI.
 
 Giữ default v2/config cũ, code hardening và config candidate để review, cần tiếp tục xử lý citation,
 judge/human và benchmark trước release.
