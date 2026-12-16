@@ -1,11 +1,15 @@
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
+from eval import review
 from eval.judge import Grade, fingerprint, judge_record
 from support_agent.llm import LLMResponse, MockLLM, ToolCall
+from support_agent.llm.compatible import CompatibleLLM
 
 
 def row():
@@ -72,3 +76,36 @@ def test_structured_judge_requests_strict_grade_schema(tmp_path):
         "helpfulness",
         "reason",
     }
+
+
+def test_endpoint_without_schema_support_records_errors_and_keeps_going(tmp_path, monkeypatch):
+    """A provider that rejects response_format must not abort the run or score a zero."""
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "second" in body["messages"][-1]["content"]:
+            grade = '{"correctness":2,"grounding":2,"helpfulness":1,"reason":"Supported"}'
+            return httpx.Response(200, json={"choices": [{"message": {"content": grade}}]})
+        assert body["response_format"]["type"] == "json_schema"
+        return httpx.Response(400, json={"error": "response_format is not supported"})
+
+    def build(*args):
+        llm = CompatibleLLM(*args)
+        llm.client = httpx.Client(transport=httpx.MockTransport(reply))
+        return llm
+
+    results = tmp_path / "results.jsonl"
+    rows = [row(), row() | {"id": "pol-2", "answer": "second"}, row() | {"id": "pol-3"}]
+    results.write_text("".join(json.dumps(item) + "\n" for item in rows), encoding="utf-8")
+    argv = ["review", "--results", str(results), "--out", str(tmp_path), "--judge-structured"]
+    argv += ["--judge-model", "local", "--judge-base-url", "http://judge.test/v1"]
+    monkeypatch.setattr("eval.review.CompatibleLLM", build)
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit) as stopped:
+        review.main()
+    assert stopped.value.code == 1
+    graded = [json.loads(line) for line in (tmp_path / "judge.jsonl").read_text().splitlines()]
+    assert [item["status"] for item in graded] == ["error", "graded", "error"]
+    assert graded[0]["error"] == "LLMError" and graded[0]["passed"] is None
+    summary = json.loads((tmp_path / "judge_summary.json").read_text())
+    assert (summary["graded"], summary["errors"], summary["correctness_rate"]) == (1, 2, 1.0)
