@@ -25,6 +25,14 @@ class TurnExpectation(BaseModel):
     def coherent(self) -> TurnExpectation:
         if self.handoff and (self.tools != ["handoff_to_human"] or self.ticket != "required"):
             raise ValueError("Handoff requires the handoff tool and a persisted ticket")
+        if "handoff_to_human" in self.tools and not self.handoff:
+            raise ValueError("The handoff tool requires a handoff expectation")
+        if "create_ticket" in self.tools and self.ticket != "required":
+            raise ValueError("Ticket creation requires a persisted ticket expectation")
+        if self.ticket == "required" and not set(self.tools).intersection(
+            {"create_ticket", "handoff_to_human"}
+        ):
+            raise ValueError("A persisted ticket requires a ticket or handoff tool")
         if self.order == "verified" and (not self.order_id or self.tools != ["get_order_status"]):
             raise ValueError("Verified order requires an order ID and lookup tool")
         return self
@@ -46,6 +54,18 @@ class EvalCaseV1(EvalCase):
             raise ValueError("Root expected_tool must describe the final turn")
         if last.handoff != self.must_handoff or last.doc_ids != self.expected_doc_ids:
             raise ValueError("Root handoff/doc IDs must describe the final turn")
+        if self.expected_tool is None and self.expected_tool_args is not None:
+            raise ValueError("Tool arguments require an expected tool")
+        if self.expected_tool == "create_ticket" and not (self.expected_tool_args or {}).get(
+            "category"
+        ):
+            raise ValueError("Ticket creation requires an expected category")
+        if self.expected_tool == "get_order_status":
+            args = self.expected_tool_args or {}
+            if not args.get("order_id") or not args.get("email"):
+                raise ValueError("Order lookup requires an expected order ID and email")
+            if last.order_id and args["order_id"] != last.order_id:
+                raise ValueError("Root order arguments must match the final-turn order ID")
         return self
 
 
