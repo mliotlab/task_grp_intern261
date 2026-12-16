@@ -50,6 +50,27 @@ def test_numeric_claims_must_appear_in_verbatim_evidence():
 
 
 @pytest.mark.parametrize(
+    "answer,quote,supported",
+    [
+        ("Giảm 1,5% giá trị đơn", "giảm 1.5%", True),
+        ("Giảm 1.5% giá trị đơn", "giảm 15%", False),
+        ("Đơn từ 500k được miễn phí", "Orders from 500,000 VND", True),
+        ("Đơn từ 500 nghìn đồng được miễn phí", "đơn từ 500.000đ", True),
+        ("Đơn từ 500 ngàn đồng được miễn phí", "đơn từ 500.000đ", True),
+        ("Hoàn tối đa 1,5 triệu", "tối đa 1.500.000 VND", True),
+        ("Phí 20-30k", "phí từ 20.000 đến 30.000 VND", True),
+        ("Đơn từ 999k được miễn phí", "Orders from 500,000 VND", False),
+        ("Đơn từ 999 nghìn đồng được miễn phí", "đơn từ 500.000đ", False),
+        ("Hoàn tối đa 15 triệu đồng", "tối đa 1.500.000 VND", False),
+        ("Ship costs 50 thousand VND", "25,000 VND", False),
+        ("Có 3 ngân hàng hỗ trợ trả góp", "Các ngân hàng hỗ trợ trả góp", True),
+    ],
+)
+def test_shortened_and_decimal_amounts_are_compared_by_value(answer, quote, supported):
+    assert policy_numbers_supported(answer, [quote]) is supported
+
+
+@pytest.mark.parametrize(
     "content,status",
     [
         ("not-json", "invalid_json"),
