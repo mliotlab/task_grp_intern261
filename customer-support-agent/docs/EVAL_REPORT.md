@@ -28,13 +28,33 @@ Windows, Python 3.12.10. Ruff kiểm theo target Python 3.11 của repo.
 | S3 với Qwen thật, 60 ca | Chưa đo |
 | LLM-as-judge thật | Chưa đo |
 | 20 mẫu do hai người chấm tay | Chưa chấm |
-| NFR-06, 5 warm-up + 50 lượt | Trọng đo, chưa có kết quả S3 |
+| NFR-06, 5 warm-up + 50 lượt | p95 55,017 giây, chưa đạt (Trọng đo ngày 15/12, xem bảng bên dưới) |
 
 Kiểm thử SQLite dùng đúng các module Backend ở PR đang mở, không gộp chúng vào nhánh AI:
 repository blob c788da9, schemas 0290ac6, service f907a09, sessions 195fff4.
 Kiểm việc lưu và truy xuất ticket, retry cùng request chỉ có một row, tách session,
 lưu high priority/reason/summary, che email, history qua restart và lỗi DB không báo thành công.
 Coverage 93% là coverage runtime trong cấu hình kiểm chung, không phải tuyên bố coverage toàn bộ Backend.
+
+### NFR-06 và NFR-07 chính thức (Trọng đo ngày 15/12/2026)
+
+Nguồn: `scripts/benchmark_nfr06.py` và mục 6.2 của Test Plan trong [#259](https://github.com/mliotlab/task_grp_intern261/pull/259), tag `nfr06-20261215T101350Z`.
+Intel Core i7-7600U (2 nhân, 4 luồng), RAM 7,9 GB, CPU-only; Ollama qwen2.5:3b Q4_K_M, digest
+`357c53fb659c`, prompt v2, top_k 4, max output 512. 5 lượt warm-up bị loại, 50 lượt tuần tự, 0 lỗi HTTP.
+
+| Chỉ số | Kết quả | Ngưỡng |
+| --- | --- | --- |
+| Min / p50 / mean | 7,795 / 29,223 / 28,594 giây | Không có |
+| **p95 (phần tử 48/50)** | **55,017 giây** | ≤6 giây: **chưa đạt** |
+| Max | 86,852 giây | Không có |
+| Token vào mỗi lượt (trung bình, min–max) | 666,9 (475–809); tổng 33.345 | NFR-07 |
+| Token ra mỗi lượt (trung bình, min–max) | 156,6 (49–512); tổng 7.829 | NFR-07 |
+| Chi phí API | $0 (Ollama local) | Trong ngân sách |
+| Trace khớp | 50/50 | Đủ trường NFR-07 |
+
+Bước LLM trung bình 28.465,1 ms, chiếm 99,5% độ trễ; retrieve 99,9 ms, grounding 0,8 ms,
+guardrail_in 0,1 ms. Nút thắt là suy luận trên CPU. Không so trực tiếp số này với observed p95 đo trên
+máy có GPU, vì khác phần cứng và cách đo.
 
 ## Cách diễn giải kết quả
 
@@ -58,9 +78,10 @@ Tập v0 và KB giữ nguyên hash đối chứng:
 2. Chạy lại v0 bằng v2/v3 trên cùng model/index để đối chiếu bảy lỗi citation.
 3. Chạy 60 ca v1 với provider thật, ghi commit/model/prompt/hash và phân tích lỗi.
 4. Hai người chấm thật mỗi người 10 mẫu, so judge với human và báo agreement/kappa.
-5. Trọng kiểm thêm concurrent writes/idempotency, session isolation, log và benchmark NFR-06.
+5. Merge E2E test của Trọng ([#257](https://github.com/mliotlab/task_grp_intern261/pull/257)); đo lại NFR-06 sau tối ưu.
 
-Backend hiện sinh ticket ID qua MAX(seq)+1 ở transaction riêng; cần kiểm race khi tạo đồng thời.
+Backend sinh ticket ID qua MAX(seq)+1; race khi tạo đồng thời và retry cùng key đã có test
+`test_concurrent_*` trong `tests/test_tickets.py` trên main.
 AI xác nhận an toàn khi DB lỗi, nhưng không coi kiểm retry tuần tự là bằng chứng cho concurrency.
 Phiên này Docker daemon và Ollama không sẵn sàng, GitHub connector chỉ đọc được.
 Chưa xác nhận giảm bảy lỗi citation hay đạt NFR bằng model thật.
