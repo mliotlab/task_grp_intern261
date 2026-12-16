@@ -98,6 +98,7 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
     dimension_matches = Counter()
     dimension_counts = Counter()
     reviewers = Counter()
+    unjudged = []
     seen = set()
     for label in labels:
         key = label["id"], str(label["turn"])
@@ -119,6 +120,7 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
         )
         judge = judges.get(key)
         if not judge or judge["status"] != "graded":
+            unjudged.append({"id": key[0], "turn": key[1], "reviewer": label["reviewer"]})
             continue
         if judge["fingerprint"] != label["fingerprint"]:
             raise ValueError("Judge and human reviewed different results")
@@ -143,6 +145,8 @@ def calibration(rows: list[dict], judgments: list[dict], labels: list[dict]) -> 
         "compared": count,
         "required": 20,
         "reviewers": dict(reviewers),
+        # Scored by a human but excluded because the judge has no grade for the same turn.
+        "human_scored_without_judge_grade": unjudged,
         "agreement": agreement,
         "cohen_kappa": kappa,
         "dimension_agreement": {
