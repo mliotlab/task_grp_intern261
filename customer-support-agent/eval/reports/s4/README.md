@@ -23,6 +23,10 @@ structured grading results; neither is independent, approved human-calibrated ac
 The CSV human review templates have blank scores. Use the most recent candidate's template for
 actual human grading; do not combine rows with different fingerprints.
 
+`structured-v3-review` repeats the final configuration after the review fixes in #249 and #252.
+It is a regression check only: human grading stays on the `structured-v3-final` template, whose
+answers the reviewers are already scoring.
+
 `cache-benchmark.json` compares a full and reuse index rebuild with identical KB/revision; equality
 is checked via SHA-256 of arrays and metadata. This measures ingestion time, not chat p95.
 
