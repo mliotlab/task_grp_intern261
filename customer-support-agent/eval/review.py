@@ -175,6 +175,11 @@ def main() -> None:
     modes.add_argument("--judge-model")
     parser.add_argument("--judge-base-url")
     parser.add_argument("--judge-timeout", type=float, default=120)
+    parser.add_argument(
+        "--judge-structured",
+        action="store_true",
+        help="Request a JSON Schema grade from a compatible judge endpoint.",
+    )
     parser.add_argument("--kb-dir", type=Path, default=Path("kb"))
     args = parser.parse_args()
     rows = load_rows(args.results)
@@ -198,7 +203,10 @@ def main() -> None:
             args.judge_model, args.judge_base_url, judge_api_key(), args.judge_timeout
         )
         try:
-            judgments = [judge_record(llm, row, args.kb_dir) for row in rows]
+            judgments = [
+                judge_record(llm, row, args.kb_dir, structured=args.judge_structured)
+                for row in rows
+            ]
         finally:
             llm.client.close()
         (args.out / "judge.jsonl").write_text(
@@ -211,6 +219,7 @@ def main() -> None:
         summary = {
             "judge_model": args.judge_model,
             "rubric_version": RUBRIC_VERSION,
+            "structured_output": args.judge_structured,
             "graded": len(scored),
             "skipped": sum(row["status"] == "skipped" for row in judgments),
             "passed": sum(row["passed"] for row in scored),

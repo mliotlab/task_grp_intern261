@@ -62,7 +62,7 @@ def fingerprint(row: dict) -> str:
     ).hexdigest()
 
 
-def judge_record(llm: LLMClient, row: dict, kb_dir: Path) -> dict:
+def judge_record(llm: LLMClient, row: dict, kb_dir: Path, *, structured: bool = False) -> dict:
     result = {
         "id": row["id"],
         "turn": row["turn"],
@@ -91,10 +91,23 @@ def judge_record(llm: LLMClient, row: dict, kb_dir: Path) -> dict:
     }
     payload["policy_sources"] = sources
     try:
+        response_format = (
+            {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "shopx_grade",
+                    "strict": True,
+                    "schema": Grade.model_json_schema(),
+                },
+            }
+            if structured
+            else None
+        )
         response = llm.complete(
             [Message("system", RUBRIC), Message("user", json.dumps(payload, ensure_ascii=False))],
             temperature=0,
             max_tokens=512,
+            response_format=response_format,
         )
         if response.tool_calls:
             raise ValueError("Judge proposed a tool call")
