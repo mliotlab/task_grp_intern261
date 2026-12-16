@@ -20,12 +20,20 @@ changes and latencies. Reproduce comparisons with `python -m eval.compare_runs B
 The historical runs are preserved even when the configuration was rejected. The same-model
 `self-judge` and `self-judge-structured` artifacts demonstrate the unstructured grading error and
 structured grading results; neither is independent, approved human-calibrated acceptance.
-The CSV human review templates have blank scores. Use the most recent candidate's template for
-actual human grading; do not combine rows with different fingerprints.
+The CSV human review templates have blank scores; do not combine rows with different fingerprints.
+
+`structured-v3-final/human-review/` holds the 20 completed ratings (10 by Khoi, 10 by Trong) and
+`calibration.json`, the comparison with the same-model structured judge:
+
+- Pass/fail agreement is 12/20 (60%) and Cohen's kappa is 0.175, so the judge is not calibrated.
+- Humans scored 13/20 answers fully correct. Samples are drawn evenly across case categories, not
+  in proportion to the dataset, so this is not an estimate for all 60 cases.
+- Khoi changed the grounding score of `ses-205` and `pol-107` from 0 to 2 after a rubric check:
+  a refusal without policy claims needs no citation. Overall, correctness and helpfulness results
+  were already visible, the grounding comparison was not. Pass/fail results are unaffected.
 
 `structured-v3-review` repeats the final configuration after the review fixes in #249 and #252.
-It is a regression check only: human grading stays on the `structured-v3-final` template, whose
-answers the reviewers are already scoring.
+It is a regression check only: human ratings belong to the `structured-v3-final` answers.
 
 `cache-benchmark.json` compares a full and reuse index rebuild with identical KB/revision; equality
 is checked via SHA-256 of arrays and metadata. This measures ingestion time, not chat p95.

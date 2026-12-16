@@ -1,0 +1,27 @@
+{
+  "status": "complete",
+  "compared": 20,
+  "required": 20,
+  "reviewers": {
+    "Khoi": 10,
+    "Trong": 10
+  },
+  "human_scored_without_judge_grade": [],
+  "agreement": 0.6,
+  "cohen_kappa": 0.17525773195876282,
+  "dimension_agreement": {
+    "correctness": {
+      "compared": 20,
+      "exact_agreement": 0.6
+    },
+    "grounding": {
+      "compared": 20,
+      "exact_agreement": 0.65
+    },
+    "helpfulness": {
+      "compared": 20,
+      "exact_agreement": 0.3
+    }
+  },
+  "note": "Human versus judge agreement; does not measure inter-human agreement."
+}
