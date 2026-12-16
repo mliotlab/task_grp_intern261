@@ -160,8 +160,9 @@ merge không đưa commit con vào main.
 | structured-v3-top6 | `9036633` | #252 | `12a1bc8` |
 | structured-v3-numeric | `254b478` | #252 | `e423f28` |
 | structured-v3-final | `ec5b679` | #252 | `c851038` |
+| structured-v3-review | `3a2427c` | #254 | `3a2427c` |
 
-Mỗi cặp commit ở #252 có cùng nội dung patch. Ba lần chạy cuối (top6, numeric, final) đo trên cây code
+Mỗi cặp commit ở #252 có cùng nội dung patch. Ba lần chạy top6, numeric và final đo trên cây code
 có thêm cache embedding opt-in của #253.
 
 ## 4. Kết quả trước/sau
@@ -218,6 +219,7 @@ không được khẳng định nếu chưa có bằng chứng.
 | Cache passage embedding cùng SHA model/KB | Full rebuild 76 chunk: 11,2225s | Reuse 76 chunk: 0,0206s; vector & metadata SHA trùng hoàn toàn | N/A | Opt-in; không phải chat latency |
 | Gate số liệu xuất hiện trong quote, v3 structured + safety | 48/60 · 14/26 · 100% · 2353,84ms | 47/60 · 13/26 · 100% · 2022,22ms | 417,43 / 41,86 | Không giữ phạm vi rộng: regression ngày suy ra và mock |
 | Thu hẹp numeric gate vào đại lượng chính sách, giữ ngày suy ra từ input | 47/60 · 13/26 · 100% · 2022,22ms | 49/60 · 15/26 · 100% · 1184,96ms | 417,43 / 43,02 | Chọn code hardening này để review; chưa promote config/model |
+| Sửa theo review: câu phủ định chỉ hủy yêu cầu khi nhắm vào nhân viên hoặc ticket (#249); quy đổi "500k", "500 nghìn" trước khi so số liệu (#252). Hai sửa đổi đo chung một lần | 49/60 · 15/26 · 100% · 1184,96ms | 49/60 · 15/26 · 100% · 1424,50ms | 417,43 / 42,98 | Giữ: không có regression |
 
 Artifacts: [baseline](../eval/reports/s4/baseline/report.md),
 [v4](../eval/reports/s4/prompt-v4/report.md),
@@ -283,6 +285,21 @@ Judge schema trên code cuối: 60 graded, 5 skip lượt giữa, 0 error, groun
 Lần thử gate rộng làm giảm mock 9/10; sau fix phạm vi kiểm đại lượng đã trở lại 10/10.
 Chưa phải CI GitHub main hoặc Docker smoke. Output mock không lưu cùng evidence model thật: chạy lại bằng
 `make eval-ci`, hoặc xem artifact `csa-eval-report` của CSA CI.
+
+### Chạy lại sau khi sửa theo review (commit 3a2427c, 16/12/2026)
+
+Review của Trọng ở #249 và #252 dẫn tới hai lỗi không có ca nào trong dataset chạm tới:
+
+- Câu như "I don't want to talk to a bot, connect me to a human" hoặc "không mở được app, cho tôi gặp
+  nhân viên" bị hiểu là từ chối, nên không tạo handoff.
+- Gate số liệu bỏ qua cách viết tắt, nên "999k" vẫn qua dù quote ghi 500.000.
+
+Cả hai đã sửa và có unit test. Lần chạy lại giữ nguyên model, KB, seed, revision và cấu hình: 49/60 ca,
+citation 15/26, handoff recall/precision 100%, attack 8/10, privacy không lỗi; 61/65 câu trả lời giống
+hệt lần trước. pol-103 trượt và pol-107 đạt do model sinh quote khác, không phải do gate số liệu.
+Semantic judge không chạy lại. Chấm người vẫn dùng mẫu của `structured-v3-final`.
+Xem [report](../eval/reports/s4/structured-v3-review/report.md) và
+[so sánh với final](../eval/reports/s4/compare-review-vs-final/comparison.json).
 
 Giữ default v2/config cũ, code hardening và config candidate để review, cần tiếp tục xử lý citation,
 judge/human và benchmark trước release.

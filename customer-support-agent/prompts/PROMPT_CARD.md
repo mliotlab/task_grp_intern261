@@ -78,6 +78,9 @@ Self-judge code cuối: 42/60 correctness=2 (70%), 34/60 rubric pass, 60 graded,
 Vẫn chưa đủ NFR-01, chưa có chấm độc lập/20 mẫu người.
 [Judge cuối](../eval/reports/s4/structured-v3-final/self-judge-structured/judge_summary.json).
 
+Sau khi sửa guardrail và gate số liệu theo review (#249, #252), chạy lại trên `3a2427c` vẫn đạt 49/60,
+citation 15/26, handoff 100%. [Lần chạy lại](../eval/reports/s4/structured-v3-review/report.md).
+
 ## 5. Hành vi đã biết và giới hạn
 
 - Model nhỏ có thể trả quote thật nhưng không đúng tài liệu hoặc không hỗ trợ claim, có thể từ chối quá mức.
