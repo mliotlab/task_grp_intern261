@@ -92,6 +92,16 @@ Bốn PR đầu phục hồi đúng thay đổi Sprint 3 đã review nhưng chư
 | [#245](https://github.com/mliotlab/task_grp_intern261/issues/245) | `test(csa): record real-model eval and blinded review evidence` | `test/245-csa-s4-eval-evidence` | main |
 | [#246](https://github.com/mliotlab/task_grp_intern261/issues/246) | `docs(csa): document Sprint 4 evaluation and prompt limitations` | `docs/246-csa-s4-eval-report-prompt-card` | Nhánh issue #240 (chỉ để review) |
 
+Issue và PR của Trọng:
+
+| Issue | Nội dung | PR |
+| --- | --- | --- |
+| [#121](https://github.com/mliotlab/task_grp_intern261/issues/121) | E2E test với mock LLM; DESIGN v2 | [#257](https://github.com/mliotlab/task_grp_intern261/pull/257), [#258](https://github.com/mliotlab/task_grp_intern261/pull/258) |
+| [#122](https://github.com/mliotlab/task_grp_intern261/issues/122) | Benchmark NFR-06 và NFR-07, chốt Test Plan | [#259](https://github.com/mliotlab/task_grp_intern261/pull/259) |
+| [#260](https://github.com/mliotlab/task_grp_intern261/issues/260) | Runbook vận hành | [#268](https://github.com/mliotlab/task_grp_intern261/pull/268) |
+| [#261](https://github.com/mliotlab/task_grp_intern261/issues/261) | Đóng gói platform, pin dependency, OpenAPI | [#269](https://github.com/mliotlab/task_grp_intern261/pull/269) |
+| [#262](https://github.com/mliotlab/task_grp_intern261/issues/262) | README chạy trong 15 phút và license | [#270](https://github.com/mliotlab/task_grp_intern261/pull/270) |
+
 **Quy tắc merge:** không merge PR vào nhánh tạm. Với PR đang phụ thuộc, sau khi PR trước
 đã squash merge vào main, rebase/cherry-pick đúng phần còn lại lên main, retarget base thành main,
 kiểm lại diff, chạy CI và lấy approval mới trước khi merge. PR docs/evidence/cache độc lập có

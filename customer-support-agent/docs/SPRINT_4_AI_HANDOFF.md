@@ -14,6 +14,18 @@ Kế hoạch và phân công: [SPRINT_4_WORK_PLAN](SPRINT_4_WORK_PLAN.md). Kết
 
 ## 2. Chạy lại AI eval
 
+**Điều kiện:** nhiều lệnh và file dưới đây chưa có trên `main`. Merge đủ các PR sau rồi mới chạy:
+
+| Lệnh hoặc file | Cần merge trước |
+| --- | --- |
+| `eval/datasets/v1`, `python -m eval.run_v1` trên đủ 60 ca | [#247](https://github.com/mliotlab/task_grp_intern261/pull/247), [#249](https://github.com/mliotlab/task_grp_intern261/pull/249) |
+| `python -m eval.review` (`--prepare-human`, `--compare-human`) | [#248](https://github.com/mliotlab/task_grp_intern261/pull/248) |
+| `configs/agent.s4-structured.yaml`, prompt v4 và v5 | [#252](https://github.com/mliotlab/task_grp_intern261/pull/252) |
+| `python -m scripts.ingest_kb --reuse-embeddings` | [#253](https://github.com/mliotlab/task_grp_intern261/pull/253) |
+| `python -m eval.compare_runs`, cờ `--judge-structured` | [#254](https://github.com/mliotlab/task_grp_intern261/pull/254) |
+| Kết quả trong `eval/reports/s4/` | [#255](https://github.com/mliotlab/task_grp_intern261/pull/255); riêng `cache-benchmark.json` ở [#253](https://github.com/mliotlab/task_grp_intern261/pull/253) |
+| `docs/EVAL_REPORT.md`, `prompts/PROMPT_CARD.md` | [#250](https://github.com/mliotlab/task_grp_intern261/pull/250), [#256](https://github.com/mliotlab/task_grp_intern261/pull/256) |
+
 Checkout candidate cần có cả code S3 phục hồi và code S4. Không ghi secret vào repo.
 Trong `customer-support-agent/`, cài các extra `.[dev,rag,llm]` theo môi trường hiện hành.
 Dùng chính model qwen2.5:3b được chốt ở ADR-0002; xác nhận model digest và revision trong
@@ -82,6 +94,17 @@ Bỏ flag reuse để full rebuild khi đổi model/revision, thay đổi quy t�
 sự cố. Cache chỉ tái sử dụng passage y hệt trong index cùng model/revision/version; index được
 publish atomically, không dùng cache nếu snapshot hỏng. Restart Chat API để load snapshot mới.
 Cùng Trọng cập nhật Runbook/README chính thức về thao tác này.
+
+Với Docker Compose, `services/chat_api/Dockerfile` copy `kb/` vào image. Sau khi thêm hoặc sửa tài liệu,
+phải build lại image trước khi nạp index, nếu không container vẫn dùng KB cũ:
+
+```powershell
+docker compose build kb-ingest chat-api
+docker compose run --rm kb-ingest python -m scripts.ingest_kb
+docker compose up -d --force-recreate chat-api
+```
+
+Quy trình đầy đủ nằm ở `docs/RUNBOOK.md`, mục 3 ([#268](https://github.com/mliotlab/task_grp_intern261/pull/268)).
 
 ## 4. Judge và 20 mẫu mù
 
