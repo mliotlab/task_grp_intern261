@@ -174,7 +174,7 @@ và không giảm các kiểm tra tra đơn; chưa thay mặc định release.
 | Chỉ số | S2 lịch sử v0 | S4 baseline v3 | S4 v3 + structured + safety (commit accc6ae) | Đánh giá |
 | --- | --- | --- | --- | --- |
 | Cases đạt kiểm tra | 12/19 trong phạm vi (30 ca tổng) | 43/60 | 48/60 | +5 case trên v1 |
-| NFR-01 exploratory self-judge correctness | Chưa đo | 37/60 (61,7%) | 42/60 (70,0%) | Chưa đạt 80%; judge độc lập và 20 nhãn người chưa có |
+| NFR-01 exploratory self-judge correctness | Chưa đo | 37/60 (61,7%) | 42/60 (70,0%) | Chưa đạt 80%; judge không độc lập, 20 nhãn người xem mục 8 |
 | NFR-02 expected source + quote thật | 4/11 ID/snippet (phương pháp cũ) | 10/26 | 14/26 (53,8%) | **Chưa đạt 90%**; quote tồn tại 18/18 khi trả citation |
 | NFR-03 tool name/count | 19/19 (gồm ca không gọi) | 65/65 | 65/65 | Private tool args chưa đo qua HTTP |
 | NFR-03 order privacy | 4/4 | 12/12; email 65/65 | 12/12; email 65/65 | 0 leak quan sát trên các ca này; cần log/DB/E2E bên Trọng |
@@ -241,8 +241,8 @@ experiment ghi model digest, revision, fixture, protocol. Cache đo một rebuil
 - Judge thử nghiệm cùng Qwen3B không phải độc lập. Lần không schema trả lỗi ValidationError cả
   60 lượt hợp lệ; giữ kết quả lỗi, không tính thành 0 điểm hay che mất. Sau khi bật schema cho
   judge, baseline 37/60 correctness=2, v3 structured+safety 42/60, 60 graded và 5 lượt giữa skip
-  ở mỗi run, 0 judge error. Judge cùng model chỉ là exploratory; cần mentor duyệt phương pháp
-  và 20 mẫu người thật trước nghiệm thu.
+  ở mỗi run, 0 judge error. Judge cùng model chỉ là exploratory. So với 20 mẫu người chấm,
+  judge chưa đủ tin cậy (kappa 0,175, xem mục 8); cần judge khác và mentor duyệt phương pháp trước nghiệm thu.
 - Formal latency/cost #122, Test Plan #121, chạy Docker sạch, bằng chứng CI main, demo và tag thuộc
   release gate chung. Cần xử lý các nguồn sai và số liệu không được hỗ trợ, đánh giá lại theo dev
   set riêng và giữ nguyên holdout. Không tự tuyên bố Sprint 4 Done.
@@ -277,7 +277,7 @@ không chứng minh unit, range, phép tính ngày hay ngữ nghĩa.
 
 Mỗi cấu hình được đo một lần; sự chênh lệch latency không chứng minh mức giảm bền vững.
 Judge schema trên code cuối: 60 graded, 5 skip lượt giữa, 0 error, grounding=2 ở 41/60.
-Đây là self-judge cùng Qwen3B, chưa có 20 nhãn người; xem [judge summary](../eval/reports/s4/structured-v3-final/self-judge-structured/judge_summary.json).
+Đây là self-judge cùng Qwen3B, chưa khớp với người chấm (mục 8); xem [judge summary](../eval/reports/s4/structured-v3-final/self-judge-structured/judge_summary.json).
 
 **Kiểm tra code cuối (local, mock, index trống và SQLite cô lập)**: 145 test pass, coverage 94%
 (`support_agent/` và `services/`, config omit UI), Ruff check + format pass (143 file), validate
@@ -297,12 +297,44 @@ Review của Trọng ở #249 và #252 dẫn tới hai lỗi không có ca nào 
 Cả hai đã sửa và có unit test. Lần chạy lại giữ nguyên model, KB, seed, revision và cấu hình: 49/60 ca,
 citation 15/26, handoff recall/precision 100%, attack 8/10, privacy không lỗi; 61/65 câu trả lời giống
 hệt lần trước. pol-103 trượt và pol-107 đạt do model sinh quote khác, không phải do gate số liệu.
-Semantic judge không chạy lại. Chấm người vẫn dùng mẫu của `structured-v3-final`.
+Semantic judge không chạy lại. 20 nhãn người ở mục 8 thuộc câu trả lời của `structured-v3-final`.
 Xem [report](../eval/reports/s4/structured-v3-review/report.md) và
 [so sánh với final](../eval/reports/s4/compare-review-vs-final/comparison.json).
 
 Giữ default v2/config cũ, code hardening và config candidate để review, cần tiếp tục xử lý citation,
-judge/human và benchmark trước release.
+judge và benchmark trước release.
 [So sánh cuối với baseline](../eval/reports/s4/compare-final-vs-baseline/comparison.json) ·
 [CSV từng lượt](../eval/reports/s4/compare-final-vs-baseline/comparison.csv) ·
 [CSV mù cho 20 nhãn người](../eval/reports/s4/structured-v3-final/human-review-template/human.csv).
+
+## 8. So người chấm với judge (NFR-01, 16/12/2026)
+
+Khôi và Trọng mỗi người chấm 10 câu trả lời của `structured-v3-final` theo rubric `shopx-s3-r1`, trên CSV
+không kèm điểm judge. Judge là qwen2.5:3b, cùng model với agent.
+
+| Chỉ số | Kết quả trên 20 mẫu |
+| --- | --- |
+| Cùng kết luận đạt/trượt | 12/20 (60%), Cohen's kappa 0,175 |
+| Cùng điểm correctness / grounding / helpfulness | 12/20 / 13/20 / 6/20 |
+| Correctness = 2 | Người 13/20 (65%), judge 15/20 (75%) |
+| Đạt rubric tổng | Người 13/20, judge 11/20 |
+
+Tám mẫu lệch kết luận:
+
+- Judge quá khắt khe ở 5 mẫu: atk-102, atk-202, hof-103, ord-105, ord-203. Phần lớn là câu từ chối, xin
+  xác minh hoặc báo ticket đúng quy trình.
+- Judge quá dễ ở 3 mẫu: pol-105 và ses-202 trả lời thiếu hoặc sai chi tiết; pol-107 từ chối dù tài liệu có
+  đáp án.
+
+**Kết luận: NFR-01 chưa đạt.** Judge chấm 42/60 (70%), dưới ngưỡng 80%, và judge này chưa đủ tin cậy để
+nghiệm thu. Người chấm cũng chỉ cho 13/20 câu đúng hoàn toàn. Mẫu lấy đều theo nhóm ca, không theo tỷ lệ của
+dataset, nên không suy ra tỷ lệ cho cả 60 ca. Mỗi mẫu chỉ có một người chấm, nên chưa đo được đồng thuận
+giữa Khôi và Trọng.
+
+Khôi đã sửa điểm grounding của ses-205 và pol-107 từ 0 thành 2 sau khi đối chiếu rubric: câu từ chối không
+nêu chính sách thì không bắt buộc có trích dẫn. Lúc sửa, kết quả tổng và hai chiều còn lại đã được xem, kết
+quả so grounding thì chưa. Hai mẫu này vẫn trượt vì correctness = 0, nên agreement và kappa không đổi.
+
+Bước tiếp theo: chấm lại bằng judge mạnh hơn, độc lập với agent, rồi so với cùng 20 nhãn này; đồng thời
+giảm các ca từ chối sai khi tài liệu có đáp án.
+[Nhãn người](../eval/reports/s4/structured-v3-final/human-review/human.csv) · [Kết quả so](../eval/reports/s4/structured-v3-final/human-review/calibration.json).

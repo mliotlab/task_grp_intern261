@@ -61,10 +61,10 @@ kiểm mutation request, idempotency, session và receipt hợp lệ. Guardrail 
 | Tokens input/output mean | 417,43 / 42,80 | 417,43 / 44,66 | NFR-07 cost trace đầy đủ |
 | API charge local | $0 | $0 | Không bao gồm chi phí máy/điện |
 | Exploratory self-judge correctness | 37/60 (61,7%) | 42/60 (70,0%) | ≥80%; không phải judge độc lập |
-| Human calibration | 0/20 | 0/20 | Chờ Khôi + Trọng |
+| Human calibration | Không chấm | Không chấm | 20/20 trên code cuối, kappa 0,175 (bên dưới) |
 
 Judge sử dụng qwen2.5:3b giống agent, rubric `shopx-s3-r1`, JSON Schema mode, 60 graded, 5 intermediate
-skip, 0 errors, không có validation độc lập bằng người. Lần judge không schema 60 lỗi ValidationError
+skip, 0 errors. Hai lượt chạy trong bảng không có nhãn người. Lần judge không schema 60 lỗi ValidationError
 được lưu riêng. Không dùng tỷ lệ này để tuyên bố NFR-01 pass. [Candidate judge](../eval/reports/s4/structured-v3-safety/self-judge-structured/judge_summary.json).
 
 Code cuối sau thu hẹp numeric gate (ec5b679) đạt **49/60** deterministic, **15/26** expected citation,
@@ -75,7 +75,8 @@ không bị chặn chỉ vì không có nguyên văn trong quote.
 [Final run](../eval/reports/s4/structured-v3-final/report.md) ·
 [Blank human review](../eval/reports/s4/structured-v3-final/human-review-template/human.csv).
 Self-judge code cuối: 42/60 correctness=2 (70%), 34/60 rubric pass, 60 graded, 5 skip, 0 error.
-Vẫn chưa đủ NFR-01, chưa có chấm độc lập/20 mẫu người.
+So với 20 mẫu Khôi và Trọng chấm, judge cùng kết luận 12/20 (60%), kappa 0,175; người cho 13/20 câu đúng
+hoàn toàn. Judge này chưa đủ tin cậy và **NFR-01 chưa đạt**. [Kết quả so](../eval/reports/s4/structured-v3-final/human-review/calibration.json).
 [Judge cuối](../eval/reports/s4/structured-v3-final/self-judge-structured/judge_summary.json).
 
 Sau khi sửa guardrail và gate số liệu theo review (#249, #252), chạy lại trên `3a2427c` vẫn đạt 49/60,
@@ -92,8 +93,8 @@ citation 15/26, handoff 100%. [Lần chạy lại](../eval/reports/s4/structured
   cung cấp thông tin ngoài ShopX, không được tạo ticket khi người dùng từ chối.
 - Giá local API 0 không nghĩa tổng chi phí vận hành 0. Latency phụ thuộc model/hardware, warm-up và
   tải; formal 50 lượt của #122 và Docker/clean clone còn chờ.
-- Không coi kết quả judge tự chấm hay mock CI là chất lượng sản phẩm. Khôi/Trọng cần tự chấm 10+10
-  mẫu theo CSV mù, mentor chốt judge và model/phương pháp trước release.
+- Không coi kết quả judge tự chấm hay mock CI là chất lượng sản phẩm. Judge qwen2.5:3b
+  lệch với người ở 8/20 mẫu; cần judge khác, mentor chốt model và phương pháp trước release.
 
 ## 6. Quy trình thay đổi, rollout và rollback
 
