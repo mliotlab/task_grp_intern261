@@ -77,6 +77,14 @@ def test_calibration_uses_matching_answers_and_valid_completed_scores():
         result["dimension_agreement"][field]["exact_agreement"] == 1
         for field in ("correctness", "grounding", "helpfulness")
     )
+    assert result["human_scored_without_judge_grade"] == []
+    judges[3] |= {"status": "error", "grade": None, "passed": None}
+    partial = calibration(rows, judges[:-1], labels)
+    assert partial["status"] == "pending" and partial["compared"] == 18
+    assert partial["human_scored_without_judge_grade"] == [
+        {"id": "case-3", "turn": "1", "reviewer": "Khoi"},
+        {"id": "case-19", "turn": "1", "reviewer": "Trong"},
+    ]
     labels[0]["fingerprint"] = "stale"
     with pytest.raises(ValueError, match="stale"):
         calibration(rows, judges, labels)
